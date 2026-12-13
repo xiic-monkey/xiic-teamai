@@ -1,0 +1,1393 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>teamai 工作台 · 界面设计稿</title>
+<style>
+/* ===================================================================
+   设计令牌 —— 一处定义，全局引用
+   深色为默认（开发者工具的常态），浅色是同一套语义的另一取值。
+   =================================================================== */
+:root {
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --sp-1: 4px; --sp-2: 6px; --sp-3: 8px; --sp-4: 12px;
+  --sp-5: 16px; --sp-6: 20px; --sp-7: 24px; --sp-8: 32px;
+  --font: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --t-fast: 120ms cubic-bezier(.2,.8,.3,1);
+}
+:root[data-theme="dark"] {
+  --bg: #0d0f13;
+  --panel: #12151b;
+  --panel-2: #171b23;
+  --raised: #1d222c;
+  --hover: #222834;
+  --line: #242a35;
+  --line-soft: #1c212a;
+  --text: #e7eaf0;
+  --text-2: #a2abbb;
+  --text-3: #6c7585;
+  --accent: #4c8dff;
+  --accent-hover: #6ba0ff;
+  --accent-soft: rgba(76,141,255,.13);
+  --accent-line: rgba(76,141,255,.42);
+  --ok: #3fb950;
+  --ok-soft: rgba(63,185,80,.13);
+  --warn: #d99a2b;
+  --warn-soft: rgba(217,154,43,.13);
+  --danger: #f2555a;
+  --danger-soft: rgba(242,85,90,.13);
+  --neutral: #7d8797;
+  --shadow-1: 0 1px 2px rgba(0,0,0,.32);
+  --shadow-2: 0 8px 28px -8px rgba(0,0,0,.55);
+  --scrim: rgba(6,8,11,.62);
+}
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --panel-2: #fbfbfd;
+  --raised: #ffffff;
+  --hover: #eef1f6;
+  --line: #e2e6ee;
+  --line-soft: #edeff4;
+  --text: #14181f;
+  --text-2: #5b6472;
+  --text-3: #8a93a3;
+  --accent: #2f6fe4;
+  --accent-hover: #245cc4;
+  --accent-soft: rgba(47,111,228,.09);
+  --accent-line: rgba(47,111,228,.35);
+  --ok: #1f883d;
+  --ok-soft: rgba(31,136,61,.10);
+  --warn: #b4760f;
+  --warn-soft: rgba(180,118,15,.12);
+  --danger: #d13438;
+  --danger-soft: rgba(209,52,56,.10);
+  --neutral: #8a93a3;
+  --shadow-1: 0 1px 2px rgba(16,24,40,.06);
+  --shadow-2: 0 10px 30px -10px rgba(16,24,40,.18);
+  --scrim: rgba(20,24,31,.35);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, textarea { font: inherit; color: inherit; }
+::selection { background: var(--accent-soft); }
+svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+svg.i.sm { width: 14px; height: 14px; }
+svg.i.lg { width: 18px; height: 18px; }
+
+/* 滚动条 */
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 3px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background: var(--text-3); background-clip: content-box; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* ===================================================================
+   外壳：导航栏 · 侧边栏 · 主区 · 详情面板
+   =================================================================== */
+.app {
+  display: grid;
+  grid-template-columns: 56px 268px minmax(0,1fr) 480px;
+  height: 100dvh;
+  background: var(--bg);
+}
+.app.no-detail { grid-template-columns: 56px 268px minmax(0,1fr); }
+
+/* ---------- 导航栏 ---------- */
+.rail {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; align-items: center;
+  padding: var(--sp-4) 0 var(--sp-3);
+  gap: var(--sp-2);
+}
+.rail-mark {
+  width: 32px; height: 32px; border-radius: 9px;
+  background: linear-gradient(150deg, var(--accent), #7b5cff);
+  display: grid; place-items: center;
+  color: #fff; font-weight: 700; font-size: 15px; letter-spacing: -.02em;
+  box-shadow: var(--shadow-1);
+  margin-bottom: var(--sp-4);
+}
+.rail-btn {
+  position: relative;
+  width: 38px; height: 38px; border-radius: 10px;
+  display: grid; place-items: center;
+  background: transparent; border: 0; cursor: pointer;
+  color: var(--text-3);
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.rail-btn:hover { background: var(--hover); color: var(--text-2); }
+.rail-btn.active { background: var(--accent-soft); color: var(--accent); }
+.rail-btn.active::before {
+  content: ""; position: absolute; left: -9px; top: 50%; translate: 0 -50%;
+  width: 3px; height: 18px; border-radius: 0 3px 3px 0; background: var(--accent);
+}
+.rail-badge {
+  position: absolute; top: 3px; right: 3px;
+  min-width: 15px; height: 15px; padding: 0 4px;
+  border-radius: 999px; background: var(--danger); color: #fff;
+  font-size: 10px; line-height: 15px; text-align: center; font-weight: 600;
+  border: 2px solid var(--panel);
+}
+.rail-spacer { flex: 1; }
+.rail-status {
+  width: 34px; padding: 6px 0; border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  color: var(--text-3); font-size: 10px; white-space: nowrap;
+}
+.rail-status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.rail-status.busy .dot { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+
+/* ---------- 侧边栏 ---------- */
+.sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex; flex-direction: column;
+  min-height: 0;
+}
+.side-head {
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  display: flex; align-items: center; gap: var(--sp-2);
+}
+.side-title { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-3) var(--sp-4); }
+.side-group { margin-bottom: var(--sp-5); }
+.side-label {
+  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); padding: 0 var(--sp-2) var(--sp-2);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.side-row {
+  width: 100%; display: flex; align-items: center; gap: var(--sp-3);
+  padding: 7px var(--sp-2); border-radius: var(--radius-sm);
+  background: transparent; border: 0; cursor: pointer; text-align: left;
+  color: var(--text-2); font-size: 13px;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.side-row:hover { background: var(--hover); color: var(--text); }
+.side-row.active { background: var(--accent-soft); color: var(--text); }
+.side-row .count { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.side-row.active .count { color: var(--accent); }
+.side-row .check { width: 14px; height: 14px; color: var(--accent); opacity: 0; }
+.side-row.on .check { opacity: 1; }
+.side-foot {
+  border-top: 1px solid var(--line);
+  padding: var(--sp-3) var(--sp-4);
+  display: flex; align-items: center; gap: var(--sp-2);
+  color: var(--text-3); font-size: 11.5px;
+}
+
+/* ---------- 主区 ---------- */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
+.topbar {
+  flex: none; height: 52px;
+  display: flex; align-items: center; gap: var(--sp-4);
+  padding: 0 var(--sp-5); overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.topbar h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: -.01em; white-space: nowrap; flex: none; }
+.topbar-sub { color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.search {
+  display: flex; align-items: center; gap: var(--sp-2);
+  height: 32px; padding: 0 10px; min-width: 180px; flex: 0 1 320px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); color: var(--text-3);
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.search:focus-within { border-color: var(--accent-line); background: var(--panel-2); }
+.search input { border: 0; background: transparent; outline: none; width: 100%; color: var(--text); }
+.search input::placeholder { color: var(--text-3); }
+.kbd {
+  font-family: var(--mono); font-size: 10.5px; color: var(--text-3);
+  border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; background: var(--panel-2);
+}
+.spacer { flex: 1; }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 12px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--panel); color: var(--text-2);
+  cursor: pointer; font-size: 12.5px; white-space: nowrap;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.btn:hover { background: var(--hover); color: var(--text); border-color: var(--text-3); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.ghost { background: transparent; border-color: transparent; }
+.btn.ghost:hover { background: var(--hover); }
+.btn.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.btn.ok:hover { background: var(--ok-soft); }
+.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.btn.danger:hover { background: var(--danger-soft); }
+.btn.icon { width: 30px; padding: 0; justify-content: center; }
+
+.view { flex: 1; min-height: 0; display: none; flex-direction: column; }
+.view.active { display: flex; }
+
+/* ===================================================================
+   看板
+   =================================================================== */
+.board-wrap { flex: 1; min-height: 0; display: flex; }
+.board {
+  flex: 1; min-width: 0;
+  display: flex; gap: var(--sp-4); align-items: flex-start;
+  padding: var(--sp-5); overflow-x: auto; overflow-y: hidden;
+}
+.col {
+  width: 284px; flex: 0 0 284px;
+  max-height: 100%; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.col.drop-hover { border-color: var(--accent-line); background: var(--accent-soft); }
+.col-head {
+  flex: none; display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+.col-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.col-name { font-size: 12.5px; font-weight: 600; }
+.col-count {
+  margin-left: auto; font-size: 11.5px; color: var(--text-3);
+  background: var(--panel-2); border-radius: 999px; padding: 1px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.col-body {
+  flex: 1; min-height: 40px; overflow-y: auto;
+  padding: 0 10px 10px; display: flex; flex-direction: column; gap: var(--sp-3);
+}
+.col-empty {
+  border: 1px dashed var(--line); border-radius: var(--radius);
+  padding: var(--sp-5) var(--sp-3); text-align: center;
+  color: var(--text-3); font-size: 12px;
+}
+.col-add {
+  flex: none; border-top: 1px solid var(--line-soft);
+  padding: var(--sp-2) 10px;
+}
+.col-add .btn { width: 100%; justify-content: center; }
+
+/* 卡片 */
+.card {
+  background: var(--panel-2); border: 1px solid var(--line-soft);
+  border-radius: var(--radius); padding: 10px 12px;
+  cursor: grab; position: relative;
+  transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
+}
+.card:hover { border-color: var(--line); background: var(--raised); transform: translateY(-1px); box-shadow: var(--shadow-1); }
+.card.selected { border-color: var(--accent-line); background: var(--accent-soft); }
+.card.selected:hover { transform: none; }
+.card.dragging { opacity: .4; }
+.card-top { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.card-key { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.card-title { font-size: 13px; line-height: 1.45; color: var(--text); }
+.card-foot { display: flex; align-items: center; gap: 6px; margin-top: 9px; }
+.card-flags { display: flex; gap: 5px; margin-top: 8px; flex-wrap: wrap; }
+
+.prio { width: 12px; height: 12px; flex: none; color: var(--text-3); }
+.prio.p1 { color: var(--danger); }
+.prio.p2 { color: var(--warn); }
+.prio.p3 { color: var(--accent); }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; line-height: 1.6; padding: 1px 7px;
+  border-radius: 999px; border: 1px solid var(--line);
+  color: var(--text-2); background: var(--panel); white-space: nowrap;
+}
+.chip.accent { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.chip.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 38%, transparent); background: var(--warn-soft); }
+.chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, transparent); background: var(--ok-soft); }
+.chip.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, transparent); background: var(--danger-soft); }
+.chip.ghost { border-color: transparent; background: transparent; color: var(--text-3); padding-left: 0; }
+
+.avatar {
+  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  display: grid; place-items: center;
+  font-size: 10px; font-weight: 600; color: #fff;
+  background: var(--neutral);
+}
+.avatar.me { background: var(--accent); }
+.avatar.bot { background: #7b5cff; border-radius: 6px; }
+.avatar.lin { background: #d9730d; }
+.meta-time { margin-left: auto; font-size: 11px; color: var(--text-3); }
+
+/* ===================================================================
+   详情面板
+   =================================================================== */
+.detail {
+  background: var(--panel); border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+}
+.app.no-detail .detail { display: none; }
+.detail-head { flex: none; padding: var(--sp-4) var(--sp-5) var(--sp-3); border-bottom: 1px solid var(--line); }
+.detail-kicker { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: 7px; }
+.detail-title { font-size: 15.5px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; margin: 0 0 8px; }
+.detail-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--text-3); }
+.detail-meta b { color: var(--text-2); font-weight: 500; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
+
+.perm {
+  margin: var(--sp-3) var(--sp-5) 0;
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, transparent);
+  background: var(--warn-soft);
+  border-radius: var(--radius); padding: var(--sp-4);
+}
+.perm-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--warn); }
+.perm-desc { font-size: 12px; color: var(--text-2); margin: 6px 0 10px; }
+.perm-actions { display: flex; gap: var(--sp-2); }
+
+.tabs { flex: none; display: flex; gap: 2px; padding: var(--sp-3) var(--sp-5) 0; border-bottom: 1px solid var(--line); }
+.tab {
+  position: relative; background: none; border: 0; cursor: pointer;
+  padding: 7px 10px 10px; font-size: 12.5px; color: var(--text-3);
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.tab:hover { color: var(--text-2); }
+.tab.active { color: var(--text); }
+.tab.active::after {
+  content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px;
+  background: var(--accent); border-radius: 2px 2px 0 0;
+}
+.tab .n { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.detail-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-4) var(--sp-5); }
+
+.section-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin: var(--sp-5) 0 var(--sp-3); }
+.section-label:first-child { margin-top: 0; }
+.prose { font-size: 13px; line-height: 1.65; color: var(--text-2); white-space: pre-wrap; }
+.kv { display: grid; grid-template-columns: 84px 1fr; gap: 8px var(--sp-4); font-size: 12.5px; }
+.kv dt { color: var(--text-3); }
+.kv dd { margin: 0; color: var(--text-2); }
+
+/* 日志流 */
+.log { font-family: var(--mono); font-size: 11.5px; line-height: 1.7; }
+.log-line { display: flex; gap: 10px; padding: 2px 0; border-bottom: 1px solid var(--line-soft); }
+.log-line:last-child { border-bottom: 0; }
+.log-t { color: var(--text-3); flex: none; width: 44px; text-align: right; }
+.log-x { color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.log-line.thought .log-x { color: var(--text-3); font-style: italic; }
+.log-line.tool .log-x { color: var(--accent); }
+.log-line.err .log-x { color: var(--danger); }
+.log-line.perm .log-x { color: var(--warn); }
+
+/* 评论 */
+.comment { display: flex; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--line-soft); }
+.comment:last-child { border-bottom: 0; }
+.comment-main { min-width: 0; flex: 1; }
+.comment-head { display: flex; align-items: baseline; gap: 7px; font-size: 12px; color: var(--text-3); margin-bottom: 3px; }
+.comment-head b { color: var(--text); font-weight: 600; font-size: 12.5px; }
+.comment-text { font-size: 13px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; }
+
+/* 动态 */
+.timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+.timeline::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 1px; background: var(--line); }
+.timeline li { position: relative; padding: 0 0 var(--sp-5) var(--sp-6); font-size: 12.5px; color: var(--text-2); }
+.timeline li::before {
+  content: ""; position: absolute; left: 1px; top: 5px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--panel); border: 2px solid var(--text-3);
+}
+.timeline li.on::before { border-color: var(--accent); }
+.timeline .t { color: var(--text-3); font-size: 11.5px; display: block; margin-top: 2px; }
+
+/* 输入区 */
+.composer {
+  flex: none; border-top: 1px solid var(--line);
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  display: flex; flex-direction: column; gap: var(--sp-3);
+  background: var(--panel);
+}
+.composer textarea {
+  width: 100%; min-height: 62px; resize: vertical;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 9px 11px; outline: none; font-size: 13px; line-height: 1.6; color: var(--text);
+}
+.composer textarea:focus { border-color: var(--accent-line); }
+.composer-bar { display: flex; align-items: center; gap: var(--sp-3); }
+.hint { font-size: 11.5px; color: var(--text-3); }
+.hint code { font-family: var(--mono); font-size: 11px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+
+/* ===================================================================
+   收件箱 / 聊天 / 智能体 / 设置
+   =================================================================== */
+.page { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5); }
+.page-inner { max-width: 880px; margin: 0 auto; }
+.page-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.page-head h2 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -.015em; }
+.page-head p { margin: 0; color: var(--text-3); font-size: 12.5px; }
+
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
+.row {
+  display: flex; align-items: center; gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer; background: transparent; border-left: 0; border-right: 0; border-top: 0;
+  width: 100%; text-align: left;
+  transition: background var(--t-fast);
+}
+.row:last-child { border-bottom: 0; }
+.row:hover { background: var(--hover); }
+.row.unread { background: var(--accent-soft); }
+.row.unread:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.row-mark { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.row-mark.read { background: transparent; }
+.row-main { flex: 1; min-width: 0; }
+.row-title { font-size: 13.5px; color: var(--text); }
+.row-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; display: flex; gap: 8px; align-items: center; }
+.row-time { font-size: 11.5px; color: var(--text-3); flex: none; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: var(--sp-4); }
+.agent-card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3);
+}
+.agent-top { display: flex; align-items: center; gap: var(--sp-3); }
+.agent-name { font-size: 14px; font-weight: 600; }
+.agent-status { font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px; }
+.agent-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-4); font-size: 12px; color: var(--text-3); }
+.agent-grid b { display: block; color: var(--text-2); font-weight: 500; font-size: 12.5px; margin-top: 1px; }
+.bar { height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+
+.chat-wrap { flex: 1; min-height: 0; display: flex; }
+.chat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-5) var(--sp-6); }
+.msg { display: flex; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.msg-main { min-width: 0; flex: 1; }
+.msg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+.msg-head b { font-size: 12.5px; font-weight: 600; }
+.msg-head span { font-size: 11.5px; color: var(--text-3); }
+.msg-bubble {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 9px 12px; font-size: 13px; line-height: 1.6; color: var(--text-2);
+  display: inline-block; max-width: 100%;
+}
+.msg.mine .msg-bubble { background: var(--accent-soft); border-color: var(--accent-line); }
+.msg-actions { margin-top: 6px; display: flex; gap: 6px; }
+.msg-actions .btn { height: 26px; font-size: 11.5px; padding: 0 9px; }
+
+.setting-block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); margin-bottom: var(--sp-4); overflow: hidden; }
+.setting-head { padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; }
+.setting-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.setting-row:last-child { border-bottom: 0; }
+.setting-row .k { color: var(--text-3); width: 120px; flex: none; }
+.setting-row .v { color: var(--text-2); font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.switch { width: 38px; height: 21px; border-radius: 999px; background: var(--accent); position: relative; cursor: pointer; border: 0; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 19px; width: 17px; height: 17px; border-radius: 50%; background: #fff; transition: left var(--t-fast); }
+.switch.off { background: var(--line); }
+.switch.off::after { left: 2px; }
+
+/* ===================================================================
+   浮层：模态 / 命令面板 / 提示
+   =================================================================== */
+.scrim { position: fixed; inset: 0; background: var(--scrim); display: none; z-index: 40; }
+.scrim.show { display: block; }
+.modal {
+  position: fixed; z-index: 50; left: 50%; top: 14vh; translate: -50% 0;
+  width: min(620px, calc(100vw - 48px));
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2); display: none; flex-direction: column;
+}
+.modal.show { display: flex; }
+.modal-head { padding: var(--sp-5) var(--sp-5) var(--sp-3); }
+.modal-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.modal-head p { margin: 4px 0 0; color: var(--text-3); font-size: 12.5px; }
+.modal-body { padding: 0 var(--sp-5) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-4); }
+.field label { display: block; font-size: 11.5px; color: var(--text-3); margin-bottom: 5px; }
+.field input[type=text], .field textarea, .field select {
+  width: 100%; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 8px 10px; outline: none; font-size: 13px; color: var(--text);
+}
+.field input:focus, .field textarea:focus, .field select:focus { border-color: var(--accent-line); }
+.field textarea { min-height: 84px; resize: vertical; line-height: 1.6; }
+.seg { display: inline-flex; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 2px; gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--text-3); font-size: 12px; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+.seg button.on { background: var(--raised); color: var(--text); box-shadow: var(--shadow-1); }
+.modal-foot { display: flex; gap: var(--sp-3); justify-content: flex-end; padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--line-soft); }
+
+.palette {
+  position: fixed; z-index: 50; left: 50%; top: 12vh; translate: -50% 0;
+  width: min(560px, calc(100vw - 48px));
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2); display: none; flex-direction: column; overflow: hidden;
+}
+.palette.show { display: flex; }
+.palette-input { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line-soft); }
+.palette-input input { flex: 1; background: none; border: 0; outline: none; font-size: 14px; }
+.palette-list { max-height: 340px; overflow-y: auto; padding: var(--sp-2); }
+.palette-item { display: flex; align-items: center; gap: var(--sp-3); padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; color: var(--text-2); }
+.palette-item:hover, .palette-item.on { background: var(--hover); color: var(--text); }
+.palette-item .kbd { margin-left: auto; }
+
+.toasts { position: fixed; right: var(--sp-5); bottom: var(--sp-5); z-index: 60; display: flex; flex-direction: column; gap: var(--sp-3); }
+.toast {
+  background: var(--raised); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm); padding: 10px 14px; font-size: 12.5px; color: var(--text);
+  box-shadow: var(--shadow-2); animation: slide .22s cubic-bezier(.2,.8,.3,1);
+}
+.toast.ok { border-left-color: var(--ok); }
+.toast.warn { border-left-color: var(--warn); }
+@keyframes slide { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+
+/* 窄屏：详情面板变浮层，主区留给看板 */
+@media (max-width: 1359px) {
+  .app, .app.no-detail { grid-template-columns: 56px 236px minmax(0,1fr); }
+  .detail { position: fixed; right: 0; top: 0; bottom: 0; width: min(460px, 92vw); z-index: 30; box-shadow: var(--shadow-2); }
+}
+@media (max-width: 1500px) { .topbar-sub { display: none; } }
+@media (max-width: 1024px) {
+  .app, .app.no-detail { grid-template-columns: 56px minmax(0,1fr); }
+  .sidebar { display: none; }
+}
+</style>
+</head>
+<body>
+
+<!-- 图标精灵：全部 inline SVG，随 currentColor 走 -->
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/><path d="M12 8V4"/><path d="M8 4h8"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.5 10 19 14 21 14 12.5 22 3"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9"/></symbol>
+  <symbol id="i-corner" viewBox="0 0 24 24"><polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+</svg>
+
+<div class="app" id="app">
+
+  <!-- 导航栏 -->
+  <nav class="rail">
+    <div class="rail-mark">T</div>
+    <button class="rail-btn active" data-view="board" title="看板"><svg class="i"><use href="#i-board"/></svg></button>
+    <button class="rail-btn" data-view="inbox" title="收件箱"><svg class="i"><use href="#i-inbox"/></svg><span class="rail-badge" id="railInbox">3</span></button>
+    <button class="rail-btn" data-view="chat" title="聊天"><svg class="i"><use href="#i-chat"/></svg></button>
+    <button class="rail-btn" data-view="agents" title="智能体"><svg class="i"><use href="#i-bot"/></svg></button>
+    <button class="rail-btn" data-view="settings" title="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
+    <div class="rail-spacer"></div>
+    <button class="rail-btn" id="themeBtn" title="切换主题"><svg class="i" id="themeIcon"><use href="#i-sun"/></svg></button>
+    <div class="rail-status" id="runtimeStatus"><span class="dot"></span>2 台在线</div>
+  </nav>
+
+  <!-- 侧边栏：随视图切换内容 -->
+  <aside class="sidebar">
+    <div class="side-head">
+      <div class="side-title" id="sideTitle">看板</div>
+      <div class="spacer"></div>
+      <button class="btn ghost icon" id="sideToggle" title="折叠侧栏"><svg class="i sm"><use href="#i-panel"/></svg></button>
+    </div>
+    <div class="side-scroll" id="sideScroll"></div>
+    <div class="side-foot"><svg class="i sm"><use href="#i-git"/></svg><span id="sideFoot">teamai · main</span></div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <header class="topbar">
+      <h1 id="viewTitle">看板</h1>
+      <span class="topbar-sub" id="viewSub"></span>
+      <div class="search">
+        <svg class="i sm"><use href="#i-search"/></svg>
+        <input id="search" placeholder="搜索任务、编号、评论…">
+        <span class="kbd">/</span>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn" id="filterBtn"><svg class="i sm"><use href="#i-filter"/></svg>筛选</button>
+      <button class="btn primary" id="newIssueBtn"><svg class="i sm"><use href="#i-plus"/></svg>新建任务</button>
+    </header>
+
+    <!-- 看板 -->
+    <section class="view active" id="view-board">
+      <div class="board-wrap"><div class="board" id="board"></div></div>
+    </section>
+
+    <!-- 收件箱 -->
+    <section class="view" id="view-inbox">
+      <div class="page"><div class="page-inner">
+        <div class="page-head">
+          <div>
+            <h2>收件箱</h2>
+            <p>需要你处理的通知：评审请求、@ 提及、运行失败</p>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn" id="readAllBtn">全部已读</button>
+        </div>
+        <div class="list" id="inboxList"></div>
+      </div></div>
+    </section>
+
+    <!-- 聊天 -->
+    <section class="view" id="view-chat">
+      <div class="chat-wrap">
+        <div class="chat-main">
+          <div class="chat-scroll" id="chatScroll"></div>
+          <div class="composer">
+            <textarea id="chatInput" placeholder="说点什么…（@智能体 可以直接派活）"></textarea>
+            <div class="composer-bar">
+              <span class="hint">Enter 发送 · Shift+Enter 换行</span>
+              <div class="spacer"></div>
+              <button class="btn primary" id="chatSend"><svg class="i sm"><use href="#i-send"/></svg>发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 智能体 -->
+    <section class="view" id="view-agents">
+      <div class="page"><div class="page-inner">
+        <div class="page-head">
+          <div>
+            <h2>智能体</h2>
+            <p>可用的 agent CLI 与它们当前的负载</p>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn"><svg class="i sm"><use href="#i-plus"/></svg>添加</button>
+        </div>
+        <div class="cards" id="agentCards"></div>
+        <div class="section-label">运行时</div>
+        <div class="list" id="runtimeList"></div>
+      </div></div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="view" id="view-settings">
+      <div class="page"><div class="page-inner">
+        <div class="page-head"><div><h2>设置</h2><p>工作区、运行时与偏好</p></div></div>
+        <div id="settingsBody"></div>
+      </div></div>
+    </section>
+  </main>
+
+  <!-- 详情面板 -->
+  <aside class="detail" id="detail">
+    <div class="detail-head" id="detailHead"></div>
+    <div id="permSlot"></div>
+    <div class="tabs" id="detailTabs"></div>
+    <div class="detail-body" id="detailBody"></div>
+    <div class="composer" id="detailComposer">
+      <textarea id="commentInput" placeholder="写评论…@名字 会把球交给对方"></textarea>
+      <div class="composer-bar">
+        <span class="hint">写 <code>@小码</code> 会立即派活给对方</span>
+        <div class="spacer"></div>
+        <button class="btn primary" id="commentSend"><svg class="i sm"><use href="#i-send"/></svg>评论</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- 新建任务 -->
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="modalNew">
+  <div class="modal-head">
+    <h3>新建任务</h3>
+    <p id="modalNewSub">建在「排队」列 · 一句话说清要做什么</p>
+  </div>
+  <div class="modal-body">
+    <div class="field"><label>标题</label><input type="text" id="newTitle" placeholder="一句话说清要做什么"></div>
+    <div class="field"><label>描述</label><textarea id="newBody" placeholder="补充背景、验收标准（可留空）"></textarea></div>
+    <div class="field"><label>优先级</label>
+      <div class="seg" id="prioSeg">
+        <button data-p="1">紧急</button><button data-p="2" class="on">高</button><button data-p="3">中</button><button data-p="4">低</button>
+      </div>
+    </div>
+    <div class="field"><label>负责人</label>
+      <select id="newAssignee"><option value="">未指派</option><option>我</option><option>林舟</option></select>
+    </div>
+  </div>
+  <div class="modal-foot">
+    <button class="btn" id="newCancel">取消</button>
+    <button class="btn primary" id="newSubmit">创建任务</button>
+  </div>
+</div>
+
+<!-- 命令面板 -->
+<div class="palette" id="palette">
+  <div class="palette-input">
+    <svg class="i"><use href="#i-command"/></svg>
+    <input id="paletteInput" placeholder="输入命令或搜索…">
+  </div>
+  <div class="palette-list" id="paletteList"></div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+/* ===================================================================
+   数据（设计稿用样例，字段与真实模型一致）
+   =================================================================== */
+const STATES = [
+  { id: 'todo',    name: '排队',   cat: 'backlog',     color: 'var(--neutral)' },
+  { id: 'doing',   name: '执行中', cat: 'in_progress', color: 'var(--accent)' },
+  { id: 'review',  name: '待评审', cat: 'in_review',   color: 'var(--warn)' },
+  { id: 'done',    name: '完成',   cat: 'done',        color: 'var(--ok)' },
+  { id: 'cancel',  name: '已取消', cat: 'cancelled',   color: 'var(--text-3)' },
+];
+
+let issues = [
+  { key: 'TT-128', title: '登录页在弱网下白屏', state: 'todo',    prio: 2, assignee: '我',   agent: null,     labels: ['登录'], time: '刚刚',   comments: 3, body: '弱网下首屏请求没回来，骨架屏没兜住，直接白屏。\n\n验收：3G 限速下首屏 3 秒内出骨架，超时要有兜底文案。' },
+  { key: 'TT-127', title: '把 WebSocket 重连改成指数退避', state: 'todo', prio: 3, assignee: '林舟', agent: null, labels: ['服务端'], time: '12 分钟前', comments: 1, body: '现在断线后固定 2 秒重连，服务端重启时会被打挂。' },
+  { key: 'TT-124', title: '导出报表缺少分页', state: 'doing',   prio: 3, assignee: '我',   agent: '小码',  labels: ['报表'],   time: '1 分钟前', comments: 2, body: '导出超过 500 行就截断，前端没提示。', running: true },
+  { key: 'TT-121', title: '补一条权限回放的端到端测试', state: 'doing', prio: 4, assignee: '林舟', agent: 'codex', labels: ['测试'], time: '8 分钟前', comments: 0, body: '复用 fake_agent 夹具，走 HTTP 接口回复权限。' },
+  { key: 'TT-119', title: '设计稿切到新配色', state: 'review',  prio: 2, assignee: '林舟', agent: '小码', labels: ['设计'], time: '3 分钟前', comments: 4, body: '深浅两套令牌都过了对比度检查。' },
+  { key: 'TT-117', title: 'token 成本按 provider 拆分统计', state: 'review', prio: 3, assignee: '我', agent: 'codex', labels: ['用量'], time: '25 分钟前', comments: 1, body: '成本用 int64 ticks 存，1e-10 USD 一格。' },
+  { key: 'TT-110', title: '首次启动引导', state: 'todo',        prio: 4, assignee: null, agent: null, labels: [], time: '昨天', comments: 0, body: '第一次打开时告诉人下一步干什么。' },
+  { key: 'TT-104', title: '看板列宽支持拖拽调整', state: 'done', prio: 4, assignee: '林舟', agent: '小码', labels: ['看板'], time: '2 天前', comments: 2, body: '' },
+  { key: 'TT-99',  title: 'MCP 工具描述里的中文标点', state: 'done', prio: 3, assignee: '我', agent: null, labels: ['MCP'], time: '3 天前', comments: 0, body: '' },
+  { key: 'TT-95',  title: '旧库迁移脚本要能回滚', state: 'cancel', prio: 3, assignee: '我', agent: null, labels: ['存储'], time: '5 天前', comments: 3, body: '' },
+  { key: 'TT-92',  title: 'CLI --server 模式补 chat 命令', state: 'todo', prio: 2, assignee: '我', agent: null, labels: ['CLI'], time: '刚刚', comments: 1, body: 'issue / comment / dispatch / inbox / chat 五个命令两种后端行为要一致。' },
+  { key: 'TT-88',  title: '运行时断线后任务卡在执行中', state: 'doing', prio: 1, assignee: '我', agent: '小码', labels: ['服务端'], time: '5 分钟前', comments: 2, body: 'daemon 断线时运行记录没人收尾。', pending: true },
+];
+
+const LOGS = [
+  { t: '00:01', k: 'sys',  x: 'run 开始 · provider mcode · 分支 TT-88' },
+  { t: '00:02', k: 'tool', x: 'tool_call  read  src/service/remote.rs' },
+  { t: '00:04', k: 'text', x: '我先看一下派发路径，确认断线时运行记录是怎么收尾的。' },
+  { t: '00:09', k: 'thought', x: '需要确认 daemon 断开时服务端有没有把运行标记为失败。' },
+  { t: '00:12', k: 'tool', x: 'tool_result  命中 3 处 · 读 crates/teamai-service/src/remote.rs' },
+  { t: '00:15', k: 'perm', x: '⚠ 请求权限：写入 src/service/remote.rs（待你确认）' },
+  { t: '00:21', k: 'err',  x: '上一条运行失败：Agent 进程提前退出，没留下结果' },
+];
+
+const COMMENTS = [
+  { who: '林舟', me: false, time: '32 分钟前', text: '这条先别派，小码在忙另一个任务。' },
+  { who: '我',   me: true,  time: '28 分钟前', text: '@小码 先看 dispatch 的落库顺序，别改状态机。' },
+  { who: '小码', me: false, time: '27 分钟前', text: '收到，我先读 remote.rs 的派发路径。' },
+  { who: '我',   me: true,  time: '5 分钟前',  text: '需要改权限策略那部分吗？' },
+];
+
+const ACTIVITY = [
+  { x: '创建了任务', t: '昨天 09:12', on: false },
+  { x: '指派给 林舟', t: '昨天 09:14', on: false },
+  { x: '状态 排队 → 执行中', t: '昨天 09:31', on: true },
+  { x: '开始执行 · 运行 run_8a2f', t: '昨天 09:31', on: true },
+  { x: '请求权限：写入 remote.rs', t: '今天 09:44', on: true },
+];
+
+const INBOX = [
+  { id: 'i1', kind: 'review', title: '设计稿切到新配色 等你评审', sub: 'TT-119 · 小码', time: '3 分钟前', unread: true, issue: 'TT-119' },
+  { id: 'i2', kind: 'perm',   title: '小码 请求写入 remote.rs', sub: 'TT-88 · 权限确认', time: '5 分钟前', unread: true, issue: 'TT-88' },
+  { id: 'i3', kind: 'mention',title: '林舟 在「导出报表缺少分页」里 @了你', sub: 'TT-124 · 评论', time: '1 小时前', unread: true, issue: 'TT-124' },
+  { id: 'i4', kind: 'fail',   title: '上一条运行失败，已自动重试 1 次', sub: 'TT-121 · codex', time: '昨天', unread: false, issue: 'TT-121' },
+  { id: 'i5', kind: 'review', title: 'token 成本按 provider 拆分统计 等你评审', sub: 'TT-117 · codex', time: '昨天', unread: false, issue: 'TT-117' },
+];
+
+const THREADS = [
+  { id: 't1', title: '线上告警处理', count: 12, active: true, msgs: [
+    { who: '林舟', me: false, time: '10:04', text: '构建机 2 的运行时有两次掉线，看下日志？' },
+    { who: '我', me: true, time: '10:06', text: '掉线时任务还在跑吗？我这边看板上是「执行中」。' },
+    { who: '小码', me: false, time: '10:07', text: '我在 TT-124 上，会顺手看看 daemon 的重连。' },
+    { who: '我', me: true, time: '10:09', text: '@小码 那这条你先记着，别打断手上的任务。' },
+  ]},
+  { id: 't2', title: '发布检查清单', count: 6, active: false, msgs: [] },
+  { id: 't3', title: '设计评审', count: 4, active: false, msgs: [] },
+];
+
+const AGENTS = [
+  { name: '小码', provider: 'mcode', status: 'busy', label: '忙碌', active: 1, max: 2, run: 'TT-124 导出报表缺少分页' },
+  { name: 'codex', provider: 'codex', status: 'idle', label: '空闲', active: 0, max: 1, run: null },
+  { name: '审阅员', provider: 'mcode', status: 'offline', label: '离线', active: 0, max: 1, run: null },
+];
+
+const RUNTIMES = [
+  { name: '本机', host: 'macbook.local', status: 'online', label: '在线', apps: ['mcode', 'codex'] },
+  { name: '构建机 2', host: 'ci-02.lan', status: 'busy', label: '忙碌', apps: ['mcode'] },
+];
+
+const SETTINGS = [
+  { title: '工作区', rows: [
+    ['名称', 'teamai'], ['标识', 'teamai'], ['我', '我 · Owner'],
+    ['仓库', '/Users/xiic/RustroverProjects/xiic-teamai'], ['任务总数', '128'],
+  ]},
+  { title: '状态列', rows: [
+    ['列', '排队 / 执行中 / 待评审 / 完成 / 已取消'],
+    ['迁移', '只认 StateCategory，列名与颜色可自定义'],
+  ]},
+  { title: '用量', rows: [
+    ['累计 token', '1,284,993'], ['上下文占用', '42%'], ['累计成本', '$0.1285'],
+  ]},
+  { title: '集成', rows: [
+    ['MCP', '12 个工具 · stdio'], ['服务端', 'http://127.0.0.1:8787 · 令牌已设置'],
+    ['远程 runtime', '2 台在线 · 1 台忙碌'],
+  ]},
+];
+
+/* ===================================================================
+   状态与工具
+   =================================================================== */
+const state = {
+  view: 'board',
+  selected: 'TT-88',
+  detailTab: 'detail',
+  thread: 't1',
+  query: '',
+  filters: new Set(),
+  prio: 2,
+  theme: 'dark',
+};
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const icon = (n, cls = '') => `<svg class="i ${cls}"><use href="#i-${n}"/></svg>`;
+
+const stateOf = id => STATES.find(s => s.id === id);
+const issueOf = key => issues.find(i => i.key === key);
+const prioMark = p => `<svg class="i prio p${p}"><use href="#i-flag"/></svg>`;
+const prioName = p => ({1:'紧急',2:'高',3:'中',4:'低'}[p] || '普通');
+
+function avatar(name, bot) {
+  if (bot) return `<span class="avatar bot">${name.slice(0,1)}</span>`;
+  if (!name) return `<span class="avatar" style="background:var(--text-3)">–</span>`;
+  if (name === '我') return `<span class="avatar me">我</span>`;
+  return `<span class="avatar lin">${name.slice(0,1)}</span>`;
+}
+
+function toast(msg, kind = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s'; setTimeout(() => el.remove(), 260); }, 2600);
+}
+
+/* ===================================================================
+   渲染：侧栏
+   =================================================================== */
+const SIDE = {
+  board: () => `
+    <div class="side-group">
+      <div class="side-label">视图</div>
+      <button class="side-row active">${icon('board','sm')}全部任务<span class="count">${issues.length}</span></button>
+      <button class="side-row">${icon('clock','sm')}最近更新<span class="count">4</span></button>
+      <button class="side-row">${icon('alert','sm')}待我确认<span class="count">1</span></button>
+      <button class="side-row">${icon('user','sm')}指派给我<span class="count">6</span></button>
+    </div>
+    <div class="side-group">
+      <div class="side-label">负责人</div>
+      ${['我','林舟'].map(n => `
+        <button class="side-row ${state.filters.has('as:'+n) ? 'on' : ''}" data-filter="as:${n}">
+          ${icon('check','sm check')}${avatar(n)} ${n}<span class="count">${issues.filter(i => i.assignee === n).length}</span>
+        </button>`).join('')}
+    </div>
+    <div class="side-group">
+      <div class="side-label">智能体</div>
+      ${['小码','codex'].map(n => `
+        <button class="side-row ${state.filters.has('ag:'+n) ? 'on' : ''}" data-filter="ag:${n}">
+          ${icon('check','sm check')}${avatar(n, true)} ${n}<span class="count">${issues.filter(i => i.agent === n).length}</span>
+        </button>`).join('')}
+    </div>
+    <div class="side-group">
+      <div class="side-label">项目</div>
+      <button class="side-row">${icon('panel','sm')}teamai 工具<span class="count">${issues.length}</span></button>
+    </div>`,
+  inbox: () => `
+    <div class="side-group">
+      <div class="side-label">收件箱</div>
+      <button class="side-row active">${icon('inbox','sm')}全部<span class="count">${INBOX.length}</span></button>
+      <button class="side-row">${icon('dot','sm')}未读<span class="count">${INBOX.filter(i => i.unread).length}</span></button>
+      <button class="side-row">${icon('check','sm')}已读<span class="count">${INBOX.filter(i => !i.unread).length}</span></button>
+    </div>
+    <div class="side-group">
+      <div class="side-label">类型</div>
+      <button class="side-row">${icon('check','sm')}评审请求<span class="count">2</span></button>
+      <button class="side-row">${icon('comment','sm')}@ 提及<span class="count">1</span></button>
+      <button class="side-row">${icon('alert','sm')}权限确认<span class="count">1</span></button>
+      <button class="side-row">${icon('x','sm')}运行失败<span class="count">1</span></button>
+    </div>`,
+  chat: () => `
+    <div class="side-group">
+      <div class="side-label">会话</div>
+      ${THREADS.map(t => `
+        <button class="side-row ${state.thread === t.id ? 'active' : ''}" data-thread="${t.id}">
+          ${icon('chat','sm')}${esc(t.title)}<span class="count">${t.count}</span>
+        </button>`).join('')}
+      <div style="padding:8px 8px 0"><button class="btn" style="width:100%;justify-content:center" id="newThreadBtn">${icon('plus','sm')}新会话</button></div>
+    </div>`,
+  agents: () => `
+    <div class="side-group">
+      <div class="side-label">智能体</div>
+      ${AGENTS.map(a => `
+        <button class="side-row">${avatar(a.name, true)} ${a.name}<span class="count">${a.active}/${a.max}</span></button>`).join('')}
+    </div>
+    <div class="side-group">
+      <div class="side-label">运行时</div>
+      ${RUNTIMES.map(r => `
+        <button class="side-row"><span class="rail-status ${r.status === 'busy' ? 'busy' : ''}" style="width:8px;padding:0"><span class="dot"></span></span>${r.name}<span class="count">${r.label}</span></button>`).join('')}
+    </div>`,
+  settings: () => `
+    <div class="side-group">
+      <div class="side-label">分区</div>
+      <button class="side-row active">${icon('sliders','sm')}常规</button>
+      <button class="side-row">${icon('cpu','sm')}运行时</button>
+      <button class="side-row">${icon('zap','sm')}用量与成本</button>
+      <button class="side-row">${icon('activity','sm')}集成</button>
+    </div>`,
+};
+
+function renderSide() {
+  $('#sideScroll').innerHTML = SIDE[state.view]();
+  $('#sideTitle').textContent = {board:'看板',inbox:'收件箱',chat:'聊天',agents:'智能体',settings:'设置'}[state.view];
+  $$('#sideScroll [data-filter]').forEach(b => b.onclick = () => {
+    const f = b.dataset.filter;
+    state.filters.has(f) ? state.filters.delete(f) : state.filters.add(f);
+    renderSide(); renderBoard();
+  });
+  $$('#sideScroll [data-thread]').forEach(b => b.onclick = () => {
+    state.thread = b.dataset.thread;
+    renderSide(); renderChat();
+  });
+  const nb = $('#newThreadBtn');
+  if (nb) nb.onclick = () => toast('已新建会话（设计稿）', 'ok');
+}
+
+/* ===================================================================
+   渲染：看板
+   =================================================================== */
+function matches(i) {
+  if (state.query) {
+    const q = state.query.toLowerCase();
+    if (!(i.title + i.key + i.body + i.labels.join('')).toLowerCase().includes(q)) return false;
+  }
+  for (const f of state.filters) {
+    if (f.startsWith('as:') && i.assignee !== f.slice(3)) return false;
+    if (f.startsWith('ag:') && i.agent !== f.slice(3)) return false;
+  }
+  return true;
+}
+
+function cardHtml(i) {
+  const st = stateOf(i.state);
+  const flags = [];
+  if (i.pending) flags.push(`<span class="chip warn">${icon('alert','sm')}待确认</span>`);
+  if (i.running) flags.push(`<span class="chip accent">${icon('play','sm')}运行中</span>`);
+  if (i.comments) flags.push(`<span class="chip ghost">${icon('comment','sm')}${i.comments}</span>`);
+  return `
+    <article class="card ${state.selected === i.key ? 'selected' : ''}" draggable="true" data-key="${i.key}">
+      <div class="card-top">
+        ${prioMark(i.prio)}
+        <span class="card-key">${i.key}</span>
+        <span class="spacer"></span>
+        ${i.labels.map(l => `<span class="chip ghost">${esc(l)}</span>`).join('')}
+      </div>
+      <div class="card-title">${esc(i.title)}</div>
+      <div class="card-foot">
+        ${avatar(i.assignee)}
+        ${i.agent ? avatar(i.agent, true) : ''}
+        <span class="meta-time">${i.time}</span>
+      </div>
+      ${flags.length ? `<div class="card-flags">${flags.join('')}</div>` : ''}
+    </article>`;
+}
+
+function renderBoard() {
+  const html = STATES.map(st => {
+    const items = issues.filter(i => i.state === st.id && matches(i));
+    const body = items.length
+      ? items.map(cardHtml).join('')
+      : `<div class="col-empty">拖到这里</div>`;
+    return `
+      <section class="col" data-col="${st.id}">
+        <header class="col-head">
+          <span class="col-dot" style="background:${st.color}"></span>
+          <span class="col-name">${st.name}</span>
+          <span class="col-count">${items.length}</span>
+        </header>
+        <div class="col-body">${body}</div>
+        <div class="col-add"><button class="btn ghost" data-add="${st.id}">${icon('plus','sm')}添加任务</button></div>
+      </section>`;
+  }).join('');
+  $('#board').innerHTML = html;
+
+  $$('#board .card').forEach(c => {
+    c.onclick = () => { state.selected = c.dataset.key; renderBoard(); renderDetail(); };
+    c.ondragstart = e => { c.classList.add('dragging'); e.dataTransfer.setData('text/plain', c.dataset.key); };
+    c.ondragend = () => c.classList.remove('dragging');
+  });
+  $$('#board .col').forEach(col => {
+    col.ondragover = e => { e.preventDefault(); col.classList.add('drop-hover'); };
+    col.ondragleave = () => col.classList.remove('drop-hover');
+    col.ondrop = e => {
+      e.preventDefault(); col.classList.remove('drop-hover');
+      const key = e.dataTransfer.getData('text/plain');
+      const i = issueOf(key);
+      if (!i) return;
+      i.state = col.dataset.col;
+      toast(`${key} 已移动到「${stateOf(i.state).name}」`, 'ok');
+      renderBoard(); renderSide(); renderDetail();
+    };
+  });
+  $$('#board [data-add]').forEach(b => b.onclick = () => openModal(b.dataset.add));
+}
+
+/* ===================================================================
+   渲染：详情面板
+   =================================================================== */
+function renderDetail() {
+  const i = issueOf(state.selected);
+  const head = $('#detailHead'), perm = $('#permSlot'), tabs = $('#detailTabs'), body = $('#detailBody');
+  if (!i) {
+    head.innerHTML = `<div class="detail-title">没有选中任务</div>`;
+    perm.innerHTML = ''; tabs.innerHTML = ''; body.innerHTML = '';
+    return;
+  }
+  const st = stateOf(i.state);
+  head.innerHTML = `
+    <div class="detail-kicker">
+      ${prioMark(i.prio)}
+      <span class="card-key">${i.key}</span>
+      <span class="chip" style="color:${st.color};border-color:color-mix(in srgb, ${st.color} 40%, transparent)">${st.name}</span>
+      <span class="chip ghost">${prioName(i.prio)}优先级</span>
+      <span class="spacer"></span>
+      <button class="btn ghost icon" title="关闭">${icon('x','sm')}</button>
+    </div>
+    <h2 class="detail-title">${esc(i.title)}</h2>
+    <div class="detail-meta">
+      <span>负责人 <b>${i.assignee || '未指派'}</b></span>
+      <span>智能体 <b>${i.agent || '未指派'}</b></span>
+      <span>评论 <b>${i.comments}</b></span>
+      ${i.running ? `<span>运行 <b style="color:var(--accent)">● 进行中</b></span>` : ''}
+    </div>
+    <div class="detail-actions">
+      ${i.running
+        ? `<button class="btn danger">${icon('x','sm')}取消运行</button>`
+        : `<button class="btn primary">${icon('play','sm')}派给 小码</button>
+           <button class="btn">${icon('corner','sm')}移动到</button>`}
+      ${st.cat === 'in_review'
+        ? `<button class="btn ok">${icon('check','sm')}通过</button><button class="btn danger">${icon('x','sm')}要求修改</button>`
+        : ''}
+    </div>`;
+
+  perm.innerHTML = i.pending ? `
+    <div class="perm">
+      <div class="perm-title">${icon('alert','sm')}需要确认：写入 src/service/remote.rs</div>
+      <div class="perm-desc">小码 正在等待你的决定 · 10 分钟内不处理会自动取消</div>
+      <div class="perm-actions">
+        <button class="btn ok" data-perm="allow-once">${icon('check','sm')}允许一次</button>
+        <button class="btn" data-perm="allow-always">始终允许</button>
+        <button class="btn danger" data-perm="reject">${icon('x','sm')}拒绝</button>
+      </div>
+    </div>` : '';
+
+  const tabDefs = [['detail','详情',null],['log','日志',LOGS.length],['comment','评论',COMMENTS.length],['activity','动态',ACTIVITY.length]];
+  tabs.innerHTML = tabDefs.map(([k,n,c]) => `
+    <button class="tab ${state.detailTab === k ? 'active' : ''}" data-tab="${k}">${n}${c !== null ? `<span class="n">${c}</span>` : ''}</button>`).join('');
+
+  if (state.detailTab === 'detail') {
+    body.innerHTML = `
+      <div class="section-label">描述</div>
+      <div class="prose">${esc(i.body || '（无描述）')}</div>
+      <div class="section-label">属性</div>
+      <dl class="kv">
+        <dt>编号</dt><dd>${i.key}</dd>
+        <dt>状态</dt><dd>${st.name}</dd>
+        <dt>优先级</dt><dd>${prioName(i.prio)}</dd>
+        <dt>负责人</dt><dd>${i.assignee || '未指派'}</dd>
+        <dt>标签</dt><dd>${i.labels.join('、') || '—'}</dd>
+        <dt>分支</dt><dd>${i.key.toLowerCase().replace('-', '-')}</dd>
+      </dl>
+      <div class="section-label">最近运行</div>
+      <dl class="kv">
+        <dt>状态</dt><dd style="color:${i.running ? 'var(--accent)' : 'var(--text-2)'}">${i.running ? '● 运行中' : '已失败（已重试 1 次）'}</dd>
+        <dt>耗时</dt><dd>21s</dd>
+        <dt>用量</dt><dd>12,884 tok · $0.0013</dd>
+        <dt>运行时</dt><dd>本机 · mcode</dd>
+      </dl>`;
+  } else if (state.detailTab === 'log') {
+    body.innerHTML = `<div class="log">${LOGS.map(l => `
+      <div class="log-line ${l.k === 'err' ? 'err' : l.k === 'tool' ? 'tool' : l.k === 'perm' ? 'perm' : l.k === 'thought' ? 'thought' : ''}">
+        <span class="log-t">${l.t}</span><span class="log-x">${esc(l.x)}</span>
+      </div>`).join('')}</div>`;
+  } else if (state.detailTab === 'comment') {
+    body.innerHTML = COMMENTS.map(c => `
+      <div class="comment">
+        ${avatar(c.who, c.who === '小码')}
+        <div class="comment-main">
+          <div class="comment-head"><b>${c.who}</b>${c.time}</div>
+          <div class="comment-text">${esc(c.text)}</div>
+        </div>
+      </div>`).join('');
+  } else {
+    body.innerHTML = `<ul class="timeline">${ACTIVITY.map(a => `
+      <li class="${a.on ? 'on' : ''}">${esc(a.x)}<span class="t">${a.t}</span></li>`).join('')}</ul>`;
+  }
+
+  $$('#detailTabs [data-tab]').forEach(t => t.onclick = () => { state.detailTab = t.dataset.tab; renderDetail(); });
+  $$('#permSlot [data-perm]').forEach(b => b.onclick = () => {
+    i.pending = false;
+    toast(`已回复：小码继续执行（${b.dataset.perm}）`, 'ok');
+    renderDetail(); renderBoard(); renderInbox();
+  });
+  $$('#detailHead [data-perm]').forEach(b => b.onclick = () => {});
+}
+
+/* ===================================================================
+   渲染：收件箱 / 聊天 / 智能体 / 设置
+   =================================================================== */
+function renderInbox() {
+  $('#inboxList').innerHTML = INBOX.map(i => `
+    <button class="row ${i.unread ? 'unread' : ''}" data-inbox="${i.id}" data-issue="${i.issue}">
+      <span class="row-mark ${i.unread ? '' : 'read'}"></span>
+      <span class="row-main">
+        <span class="row-title">${esc(i.title)}</span>
+        <span class="row-sub"><span class="chip ${i.kind === 'perm' ? 'warn' : i.kind === 'fail' ? 'danger' : ''}">${i.sub.split(' · ')[1] || i.sub}</span>${i.sub}</span>
+      </span>
+      <span class="row-time">${i.time}</span>
+    </button>`).join('');
+  $$('#inboxList [data-inbox]').forEach(b => b.onclick = () => {
+    const item = INBOX.find(x => x.id === b.dataset.inbox);
+    item.unread = false;
+    state.selected = b.dataset.issue;
+    state.view = 'board';
+    switchView('board');
+    toast('已定位到 ' + b.dataset.issue);
+  });
+  const unread = INBOX.filter(i => i.unread).length;
+  $('#railInbox').textContent = unread;
+  $('#railInbox').style.display = unread ? '' : 'none';
+}
+
+function renderChat() {
+  const t = THREADS.find(x => x.id === state.thread) || THREADS[0];
+  $('#chatScroll').innerHTML = t.msgs.map(m => `
+    <div class="msg ${m.me ? 'mine' : ''}">
+      ${avatar(m.who, m.who === '小码')}
+      <div class="msg-main">
+        <div class="msg-head"><b>${m.who}</b><span>${m.time}</span></div>
+        <div class="msg-bubble">${esc(m.text)}</div>
+        <div class="msg-actions"><button class="btn" data-dispatch="1">${icon('corner','sm')}派活</button></div>
+      </div>
+    </div>`).join('');
+  $$('#chatScroll [data-dispatch]').forEach(b => b.onclick = () => {
+    const key = 'TT-' + (130 + issues.length);
+    issues.push({ key, title: '从聊天派出的任务：' + t.title, state: 'todo', prio: 3, assignee: '我', agent: '小码', labels: ['聊天'], time: '刚刚', comments: 0, body: '由聊天消息转成的任务。' });
+    toast(`已创建任务 ${key}`, 'ok');
+    renderBoard(); renderSide();
+  });
+  $('#chatScroll').scrollTop = $('#chatScroll').scrollHeight;
+}
+
+function renderAgents() {
+  $('#agentCards').innerHTML = AGENTS.map(a => `
+    <div class="agent-card">
+      <div class="agent-top">
+        ${avatar(a.name, true)}
+        <div>
+          <div class="agent-name">${a.name}</div>
+          <div class="agent-status" style="color:${a.status === 'busy' ? 'var(--accent)' : a.status === 'idle' ? 'var(--ok)' : 'var(--text-3)'}">
+            ${a.status === 'busy' ? '●' : '○'} ${a.label}
+          </div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn ghost icon">${icon('more','sm')}</button>
+      </div>
+      <div class="agent-grid">
+        <div>provider<b>${a.provider}</b></div>
+        <div>并发<b>${a.active} / ${a.max}</b></div>
+      </div>
+      <div class="bar"><i style="width:${Math.round(a.active / a.max * 100)}%"></i></div>
+      ${a.run ? `<div class="chip accent">${icon('play','sm')}${a.run}</div>` : ''}
+    </div>`).join('');
+  $('#runtimeList').innerHTML = RUNTIMES.map(r => `
+    <div class="row" style="cursor:default">
+      <span class="row-mark ${r.status === 'online' ? '' : 'read'}" style="background:${r.status === 'busy' ? 'var(--accent)' : 'var(--ok)'}"></span>
+      <span class="row-main">
+        <span class="row-title">${r.name}</span>
+        <span class="row-sub">${r.host} · ${r.apps.map(a => `<span class="chip ghost">${a}</span>`).join('')}</span>
+      </span>
+      <span class="row-time">${r.label}</span>
+    </div>`).join('');
+}
+
+function renderSettings() {
+  $('#settingsBody').innerHTML = SETTINGS.map(block => `
+    <div class="setting-block">
+      <div class="setting-head">${block.title}</div>
+      ${block.rows.map(([k, v]) => `<div class="setting-row"><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}
+    </div>`).join('') + `
+    <div class="setting-block">
+      <div class="setting-head">外观</div>
+      <div class="setting-row"><span class="k">主题</span><span class="v">跟随系统 / 深色 / 浅色</span>
+        <span class="spacer"></span><button class="switch" id="themeSwitch"></button></div>
+      <div class="setting-row"><span class="k">密度</span><span class="v">紧凑</span></div>
+    </div>`;
+  $('#themeSwitch').onclick = toggleTheme;
+}
+
+/* ===================================================================
+   视图切换 / 模态 / 命令面板
+   =================================================================== */
+function switchView(v) {
+  state.view = v;
+  $$('.rail-btn[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  $$('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
+  $('#app').classList.toggle('no-detail', v !== 'board');
+  $('#viewTitle').textContent = {board:'看板',inbox:'收件箱',chat:'聊天',agents:'智能体',settings:'设置'}[v];
+  $('#viewSub').textContent = {board:'12 个任务 · 2 台运行时在线',inbox:'',chat:'与团队和智能体的对话',agents:'3 个智能体',settings:''}[v];
+  $('#search').style.display = v === 'board' ? '' : 'none';
+  renderSide();
+  if (v === 'inbox') renderInbox();
+  if (v === 'chat') renderChat();
+  if (v === 'agents') renderAgents();
+  if (v === 'settings') renderSettings();
+  if (v === 'board') { renderBoard(); renderDetail(); }
+}
+
+function openModal(stateId) {
+  state.prio = 2;
+  $$('#prioSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === '2'));
+  const st = stateOf(stateId);
+  $('#modalNewSub').textContent = `建在「${st ? st.name : '排队'}」列 · 一句话说清要做什么`;
+  $('#newTitle').value = '';
+  $('#newBody').value = '';
+  $('#modalNew').classList.add('show');
+  $('#scrim').classList.add('show');
+  setTimeout(() => $('#newTitle').focus(), 30);
+}
+function closeModal() {
+  $('#modalNew').classList.remove('show');
+  if (!$('#palette').classList.contains('show')) $('#scrim').classList.remove('show');
+}
+
+const COMMANDS = [
+  { k: '看板', v: 'board', ic: 'board', hint: '1' },
+  { k: '收件箱', v: 'inbox', ic: 'inbox', hint: '2' },
+  { k: '聊天', v: 'chat', ic: 'chat', hint: '3' },
+  { k: '智能体', v: 'agents', ic: 'bot', hint: '4' },
+  { k: '设置', v: 'settings', ic: 'sliders', hint: '5' },
+  { k: '新建任务', v: 'new', ic: 'plus', hint: 'C' },
+  { k: '切换主题', v: 'theme', ic: 'sun', hint: 'T' },
+  { k: '聚焦搜索', v: 'search', ic: 'search', hint: '/' },
+];
+function renderPalette(q = '') {
+  const list = COMMANDS.filter(c => !q || c.k.includes(q) || c.v.includes(q));
+  $('#paletteList').innerHTML = list.map((c, i) => `
+    <div class="palette-item ${i === 0 ? 'on' : ''}" data-cmd="${c.v}">${icon(c.ic,'sm')}${c.k}<span class="kbd">${c.hint}</span></div>`).join('');
+  $$('#paletteList [data-cmd]').forEach(el => el.onclick = () => { runCommand(el.dataset.cmd); });
+}
+function runCommand(cmd) {
+  closePalette();
+  if (cmd === 'new') return openModal('todo');
+  if (cmd === 'theme') return toggleTheme();
+  if (cmd === 'search') return $('#search').focus();
+  switchView(cmd);
+}
+function openPalette() {
+  $('#paletteInput').value = '';
+  renderPalette('');
+  $('#palette').classList.add('show');
+  $('#scrim').classList.add('show');
+  setTimeout(() => $('#paletteInput').focus(), 30);
+}
+function closePalette() {
+  $('#palette').classList.remove('show');
+  if (!$('#modalNew').classList.contains('show')) $('#scrim').classList.remove('show');
+}
+function toggleTheme() {
+  state.theme = state.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = state.theme;
+  $('#themeIcon').innerHTML = `<use href="#i-${state.theme === 'dark' ? 'sun' : 'moon'}"/>`;
+  toast(state.theme === 'dark' ? '已切到深色' : '已切到浅色');
+}
+
+/* ===================================================================
+   事件绑定
+   =================================================================== */
+$$('.rail-btn[data-view]').forEach(b => b.onclick = () => switchView(b.dataset.view));
+$('#themeBtn').onclick = toggleTheme;
+$('#newIssueBtn').onclick = () => openModal('todo');
+$('#newCancel').onclick = closeModal;
+$('#scrim').onclick = () => { closeModal(); closePalette(); };
+$('#newSubmit').onclick = () => {
+  const title = $('#newTitle').value.trim();
+  if (!title) { $('#newTitle').focus(); return; }
+  const n = 130 + issues.length;
+  const key = 'TT-' + n;
+  issues.unshift({ key, title, state: 'todo', prio: state.prio, assignee: $('#newAssignee').value || null,
+    agent: null, labels: [], time: '刚刚', comments: 0, body: $('#newBody').value.trim() });
+  closeModal();
+  toast(`已创建 ${key}`, 'ok');
+  renderBoard(); renderSide();
+};
+$$('#prioSeg button').forEach(b => b.onclick = () => {
+  state.prio = Number(b.dataset.p);
+  $$('#prioSeg button').forEach(x => x.classList.toggle('on', x === b));
+});
+$('#search').oninput = e => { state.query = e.target.value.trim(); renderBoard(); };
+$('#readAllBtn').onclick = () => { INBOX.forEach(i => i.unread = false); renderInbox(); toast('已全部标记为已读', 'ok'); };
+$('#commentSend').onclick = () => {
+  const v = $('#commentInput').value.trim();
+  if (!v) return;
+  $('#commentInput').value = '';
+  toast('评论已发送' + (v.includes('@小码') ? ' · 小码 会接手这条任务' : ''), 'ok');
+};
+$('#chatSend').onclick = () => {
+  const v = $('#chatInput').value.trim();
+  if (!v) return;
+  $('#chatInput').value = '';
+  const t = THREADS.find(x => x.id === state.thread);
+  t.msgs.push({ who: '我', me: true, time: '刚刚', text: v });
+  t.count++;
+  renderChat(); renderSide();
+};
+$('#paletteInput').oninput = e => renderPalette(e.target.value.trim());
+
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
+  if (e.key === 'Escape') { closeModal(); closePalette(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') { e.preventDefault(); openModal('todo'); return; }
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+    e.preventDefault(); $('#search').focus();
+  }
+  if (!document.activeElement.matches('input, textarea') && '12345'.includes(e.key)) {
+    switchView(['board','inbox','chat','agents','settings'][Number(e.key) - 1]);
+  }
+});
+
+/* 启动 */
+window.addEventListener('error', e => { document.title = 'ERR:' + e.message + ' @' + e.lineno + ':' + e.colno; });
+switchView('board');
+renderInbox();
+</script>
+</body>
+</html>

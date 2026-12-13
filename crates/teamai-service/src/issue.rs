@@ -1,0 +1,482 @@
+//! 任务的写操作：创建、改字段、迁移状态、评论、评审。
+//!
+//! 每个方法都做三件事的固定组合：写库 → 记活动 → 广播事件。
+//! 这样 UI 永远只需要订阅事件流，不会出现「界面和数据库不一致」。
+
+use crate::{ServiceError, ServiceResult, Team};
+use teamai_core::collab::{InboxItem, InboxKind};
+use teamai_core::event::{DomainEvent, EventKind};
+use teamai_core::exec::{Review, ReviewVerdict};
+use teamai_core::ids::*;
+use teamai_core::issue::{
+    Activity, ActivityKind, Comment, Issue, IssuePriority, Label,
+};
+use teamai_core::workflow::StateCategory;
+
+/// 建任务的入参。除标题外都可省。
+#[derive(Debug, Clone, Default)]
+pub struct NewIssue {
+    pub title: String,
+    pub body: String,
+    pub project_id: Option<ProjectId>,
+    /// 不传就落到「排队」列
+    pub state_id: Option<StateId>,
+    pub priority: IssuePriority,
+    pub assignee: Option<MemberId>,
+    pub parent: Option<IssueId>,
+    pub squad_id: Option<SquadId>,
+    pub labels: Vec<LabelId>,
+    pub due_at: Option<i64>,
+    pub estimate: Option<i32>,
+}
+
+impl NewIssue {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            priority: IssuePriority::None,
+            ..Default::default()
+        }
+    }
+
+    pub fn body(mut self, body: impl Into<String>) -> Self {
+        self.body = body.into();
+        self
+    }
+
+    pub fn project(mut self, project: ProjectId) -> Self {
+        self.project_id = Some(project);
+        self
+    }
+
+    pub fn assignee(mut self, member: MemberId) -> Self {
+        self.assignee = Some(member);
+        self
+    }
+
+    pub fn priority(mut self, p: IssuePriority) -> Self {
+        self.priority = p;
+        self
+    }
+
+    pub fn label(mut self, label: LabelId) -> Self {
+        self.labels.push(label);
+        self
+    }
+}
+
+impl Team {
+    // ------------------------------------------------------------ 创建
+
+    pub fn create_issue(&self, new: NewIssue) -> ServiceResult<Issue> {
+        let state_id = match new.state_id {
+            Some(s) => {
+                // 校验列存在，避免写进一个幽灵状态
+                let _ = self.state(s)?;
+                s
+            }
+            None => self.state_of_category(StateCategory::Todo)?,
+        };
+        if let Some(p) = new.project_id {
+            let _ = self.project(p)?;
+        }
+        let mut issue = Issue::new(
+            self.workspace().id,
+            new.project_id,
+            0,
+            new.title,
+            state_id,
+        );
+        issue.body = new.body;
+        issue.priority = new.priority;
+        issue.assignee = new.assignee;
+        issue.creator = Some(self.me().id);
+        issue.parent = new.parent;
+        issue.squad_id = new.squad_id;
+        issue.labels = new.labels;
+        issue.due_at = new.due_at;
+        issue.estimate = new.estimate;
+        issue.validate()?;
+
+        self.store().insert_issue(&mut issue)?;
+        self.record(issue.id, ActivityKind::Created)?;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::IssueCreated {
+                    issue: issue.id,
+                    title: issue.title.clone(),
+                },
+            )
+            .with_issue(issue.id),
+        )?;
+
+        // 指派给别人时顺手投一条收件箱
+        if let Some(assignee) = issue.assignee
+            && assignee != self.me().id
+        {
+            self.deliver_inbox(
+                InboxItem::new(
+                    self.workspace().id,
+                    assignee,
+                    InboxKind::Assigned,
+                    format!("新任务：{}", issue.title),
+                )
+                .with_issue(issue.id),
+            )?;
+        }
+        Ok(issue)
+    }
+
+    // ------------------------------------------------------------ 字段
+
+    pub fn set_title(&self, id: IssueId, title: impl Into<String>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        issue.title = title.into();
+        issue.updated_at = teamai_core::time::now_ms();
+        issue.validate()?;
+        self.store().update_issue(&issue)?;
+        self.record(
+            id,
+            ActivityKind::TitleChanged {
+                title: issue.title.clone(),
+            },
+        )?;
+        self.publish_updated(id)?;
+        Ok(issue)
+    }
+
+    pub fn set_body(&self, id: IssueId, body: impl Into<String>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        issue.body = body.into();
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.record(id, ActivityKind::BodyChanged)?;
+        self.publish_updated(id)?;
+        Ok(issue)
+    }
+
+    pub fn set_priority(&self, id: IssueId, priority: IssuePriority) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        issue.priority = priority;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.record(id, ActivityKind::PriorityChanged { to: priority })?;
+        self.publish_updated(id)?;
+        Ok(issue)
+    }
+
+    pub fn set_due(&self, id: IssueId, due_at: Option<i64>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        issue.due_at = due_at;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.publish_updated(id)?;
+        Ok(issue)
+    }
+
+    pub fn set_estimate(&self, id: IssueId, estimate: Option<i32>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        issue.estimate = estimate;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.publish_updated(id)?;
+        Ok(issue)
+    }
+
+    pub fn assign(&self, id: IssueId, assignee: Option<MemberId>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        let previous = issue.assignee;
+        issue.assignee = assignee;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.record(id, ActivityKind::Assigned { to: assignee })?;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::IssueAssigned {
+                    issue: id,
+                    to: assignee,
+                },
+            )
+            .with_issue(id),
+        )?;
+        if let Some(to) = assignee
+            && Some(to) != previous
+            && to != self.me().id
+        {
+            self.deliver_inbox(
+                InboxItem::new(
+                    self.workspace().id,
+                    to,
+                    InboxKind::Assigned,
+                    format!("指派给你：{}", issue.title),
+                )
+                .with_issue(id),
+            )?;
+        }
+        Ok(issue)
+    }
+
+    pub fn add_label(&self, id: IssueId, label: LabelId) -> ServiceResult<Issue> {
+        self.store().add_issue_label(id, label)?;
+        self.record(id, ActivityKind::LabelAdded { label })?;
+        self.publish_updated(id)?;
+        self.issue(id)
+    }
+
+    pub fn remove_label(&self, id: IssueId, label: LabelId) -> ServiceResult<Issue> {
+        self.store().remove_issue_label(id, label)?;
+        self.record(id, ActivityKind::LabelRemoved { label })?;
+        self.publish_updated(id)?;
+        self.issue(id)
+    }
+
+    pub fn delete_issue(&self, id: IssueId) -> ServiceResult<()> {
+        if !self.store().delete_issue(id)? {
+            return Err(ServiceError::not_found("任务", id));
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ 状态
+
+    pub fn move_issue(&self, id: IssueId, target: StateId) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        let states = self.states()?;
+        let (from, to) = issue.transition(&states, target)?;
+        self.store().update_issue(&issue)?;
+        self.record(
+            id,
+            ActivityKind::StateChanged {
+                from: from.id,
+                to: to.id,
+            },
+        )?;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::IssueStateChanged {
+                    issue: id,
+                    from: from.id,
+                    to: to.id,
+                },
+            )
+            .with_issue(id),
+        )?;
+        Ok(issue)
+    }
+
+    pub fn move_issue_to(&self, id: IssueId, category: StateCategory) -> ServiceResult<Issue> {
+        let target = self.state_of_category(category)?;
+        self.move_issue(id, target)
+    }
+
+    // ------------------------------------------------------------ 评论
+
+    pub fn comment(&self, id: IssueId, body: impl Into<String>) -> ServiceResult<Comment> {
+        let issue = self.issue(id)?;
+        let body = body.into();
+        if body.trim().is_empty() {
+            return Err(ServiceError::invalid("评论不能为空"));
+        }
+        let comment = Comment::new(id, Some(self.me().id), body.clone());
+        self.store().insert_comment(&comment)?;
+        self.record(id, ActivityKind::Commented { comment: comment.id })?;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::CommentAdded {
+                    issue: id,
+                    comment: comment.id,
+                    author: Some(self.me().id),
+                    body,
+                },
+            )
+            .with_issue(id),
+        )?;
+
+        // @提及 → 收件箱。被提及的 Agent 要不要立刻接活由调用方决定
+        // （见 `agent_mentions`），这里不自动烧钱。
+        for member in self.mentioned_members(&comment)? {
+            if member == self.me().id {
+                continue;
+            }
+            self.deliver_inbox(
+                InboxItem::new(
+                    self.workspace().id,
+                    member,
+                    InboxKind::Mentioned,
+                    format!("{} 在「{}」里提到了你", self.me().name, issue.title),
+                )
+                .with_issue(id),
+            )?;
+        }
+        Ok(comment)
+    }
+
+    /// 这条评论里被 `@` 到的智能体成员（可能为空），供自动派发用。
+    pub fn agent_mentions(&self, comment: &Comment) -> ServiceResult<Vec<MemberId>> {
+        let members = self.members()?;
+        Ok(comment
+            .mentions(&members)
+            .into_iter()
+            .filter(|id| members.iter().any(|m| m.id == *id && m.is_agent()))
+            .collect())
+    }
+
+    fn mentioned_members(&self, comment: &Comment) -> ServiceResult<Vec<MemberId>> {
+        Ok(comment.mentions(&self.members()?))
+    }
+
+    // ------------------------------------------------------------ 评审
+
+    /// 提交评审。
+    ///
+    /// 通过 → 任务到「已完成」；要求修改 → 回到「执行中」等重跑；
+    /// 仅意见 → 状态不变。这是 Multica 的评审关卡：不通过就不算完成。
+    pub fn submit_review(
+        &self,
+        id: IssueId,
+        verdict: ReviewVerdict,
+        body: impl Into<String>,
+    ) -> ServiceResult<Review> {
+        let issue = self.issue(id)?;
+        let body = body.into();
+        let run = self.runs(id, 1)?.first().map(|r| r.id);
+        let review = Review::new(id, run, Some(self.me().id), verdict, body);
+        self.store().insert_review(&review)?;
+        self.record(
+            id,
+            ActivityKind::ReviewSubmitted {
+                review: review.id,
+                verdict,
+            },
+        )?;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::ReviewSubmitted {
+                    review: review.id,
+                    verdict,
+                    issue: id,
+                },
+            )
+            .with_issue(id),
+        )?;
+
+        match verdict {
+            ReviewVerdict::Approved => {
+                let _ = self.move_issue_to(id, StateCategory::Done)?;
+            }
+            ReviewVerdict::ChangesRequested => {
+                let _ = self.move_issue_to(id, StateCategory::InProgress)?;
+            }
+            ReviewVerdict::Commented => {}
+        }
+
+        // 有交付物时通知创建者
+        if let Some(creator) = issue.creator
+            && creator != self.me().id
+        {
+            self.deliver_inbox(
+                InboxItem::new(
+                    self.workspace().id,
+                    creator,
+                    InboxKind::ReviewRequested,
+                    format!("「{}」的评审结果：{}", issue.title, verdict.label()),
+                )
+                .with_issue(id),
+            )?;
+        }
+        Ok(review)
+    }
+
+    // ------------------------------------------------------------ 内部
+
+    fn record(&self, issue: IssueId, kind: ActivityKind) -> ServiceResult<()> {
+        self.store()
+            .insert_activity(&Activity::new(issue, Some(self.me().id), kind))?;
+        Ok(())
+    }
+
+    fn publish_updated(&self, issue: IssueId) -> ServiceResult<()> {
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::IssueUpdated { issue },
+            )
+            .with_issue(issue),
+        )?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ 标签与项目
+
+    // ------------------------------------------------------------ 项目与智能体
+
+    pub fn create_project(&self, mut project: teamai_core::project::Project) -> ServiceResult<teamai_core::project::Project> {
+        project.workspace_id = self.workspace().id;
+        project.key = project.key.to_uppercase();
+        project.validate()?;
+        if self
+            .projects()?
+            .iter()
+            .any(|p| p.key.eq_ignore_ascii_case(&project.key))
+        {
+            return Err(ServiceError::invalid(format!(
+                "项目短码 {} 已被占用",
+                project.key
+            )));
+        }
+        self.store().insert_project(&project)?;
+        Ok(project)
+    }
+
+    /// 建智能体，同时建一个对应的 agent 成员，
+    /// 这样它可以直接当任务负责人、评论作者、评审人。
+    pub fn create_agent(&self, mut agent: teamai_core::agent::Agent) -> ServiceResult<teamai_core::agent::Agent> {
+        agent.workspace_id = self.workspace().id;
+        if agent.name.trim().is_empty() {
+            return Err(ServiceError::invalid("智能体名字不能为空"));
+        }
+        self.store().insert_agent(&agent)?;
+        let member = teamai_core::org::Member::agent(
+            self.workspace().id,
+            agent.id,
+            agent.name.clone(),
+        );
+        self.store().insert_member(&member)?;
+        Ok(agent)
+    }
+
+    pub fn create_squad(&self, mut squad: teamai_core::org::Squad) -> ServiceResult<teamai_core::org::Squad> {
+        squad.workspace_id = self.workspace().id;
+        self.store().insert_squad(&squad)?;
+        Ok(squad)
+    }
+
+    pub fn create_skill(&self, mut skill: teamai_core::org::Skill) -> ServiceResult<teamai_core::org::Skill> {
+        skill.workspace_id = self.workspace().id;
+        skill.validate()?;
+        self.store().insert_skill(&skill)?;
+        Ok(skill)
+    }
+
+    pub fn create_label(
+        &self,
+        name: impl Into<String>,
+        color: impl Into<String>,
+    ) -> ServiceResult<Label> {
+        let label = Label::new(self.workspace().id, name, color);
+        self.store().insert_label(&label)?;
+        Ok(label)
+    }
+
+    pub fn delete_label(&self, id: LabelId) -> ServiceResult<()> {
+        if !self.store().delete_label(id)? {
+            return Err(ServiceError::not_found("标签", id));
+        }
+        Ok(())
+    }
+}

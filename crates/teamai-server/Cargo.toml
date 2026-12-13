@@ -1,0 +1,27 @@
+[package]
+name = "teamai-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+teamai-core.workspace = true
+teamai-store.workspace = true
+teamai-service.workspace = true
+teamai-runner.workspace = true
+teamai-acp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros", "sync", "time", "signal"] }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+tracing.workspace = true
+
+[dev-dependencies]
+# 集成测试要真的发 HTTP / 连 WebSocket；运行时依赖保持不变（axum + tokio + serde）
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tokio-tungstenite = "0.29"
+tokio = { workspace = true, features = ["full"] }
+# 多机端到端测试要真的起一个 daemon（同机不同进程的等价形态：同进程不同任务）
+teamai-daemon.workspace = true

@@ -1,0 +1,474 @@
+//! 派发：把任务交给智能体去跑，并负责收尾。
+//!
+//! 生命周期：建 Run → 起 runner → 事件流 → 收尾（任务状态、智能体状态、
+//! 用量、收件箱）。UI 只是旁观者，不参与这条链路。
+
+use crate::{ServiceError, ServiceResult, Team};
+use std::sync::Arc;
+use std::time::Duration;
+use teamai_core::agent::{Agent, AgentStatus};
+use teamai_core::collab::{InboxItem, InboxKind};
+use teamai_core::event::{DomainEvent, EventKind, PermissionPrompt};
+use teamai_core::exec::{Run, RunStatus};
+use teamai_core::issue::Comment;
+use teamai_core::ids::{AgentId, IssueId, RunId};
+use teamai_core::workflow::StateCategory;
+use teamai_runner::{PermissionFuture, Runner, RunSpec};
+use tokio::sync::watch;
+
+/// 一次派发最多尝试几次（含首次）。
+///
+/// 内部自用三条上限够了：偶发失败（进程被抢占、网络抖动）重试两次基本能过，
+/// 真坏了也早点停下来等人看，而不是无限重试烧 token。
+const MAX_ATTEMPTS: u32 = 3;
+
+/// 第 n 次失败后等多久再试。
+///
+/// 退避而不是立刻重试：ACP 子进程刚退出时端口、锁文件、worktree 都可能还没释放。
+/// 基数由 [`crate::TeamConfig::retry_base_backoff`] 给出，四倍递增、封顶八倍。
+fn backoff(base: Duration, attempt: u32) -> Duration {
+    let factor = 4u32.saturating_pow(attempt.saturating_sub(1)).min(8);
+    base * factor
+}
+
+impl Team {
+    /// 把任务派给智能体，立刻返回运行编号；实际执行在后台任务里。
+    pub fn dispatch(self: &Arc<Self>, issue_id: IssueId, agent_id: AgentId) -> ServiceResult<RunId> {
+        let issue = self.issue(issue_id)?;
+        let agent = self
+            .store()
+            .get_agent(agent_id)?
+            .ok_or_else(|| ServiceError::not_found("智能体", agent_id))?;
+
+        if agent.status == AgentStatus::Disabled {
+            return Err(ServiceError::invalid(format!("{} 已停用", agent.name)));
+        }
+        let active = self.store().active_run_count(agent_id)?;
+        if active >= agent.max_concurrency as i64 {
+            return Err(ServiceError::Busy);
+        }
+
+        // 任务进入「执行中」：还在待办/排队的先迁移，否则保持原状
+        let states = self.states()?;
+        let current = states
+            .iter()
+            .find(|s| s.id == issue.state_id)
+            .ok_or_else(|| ServiceError::not_found("状态列", issue.state_id))?;
+        if current.category != StateCategory::InProgress {
+            self.move_issue_to(issue_id, StateCategory::InProgress)?;
+        }
+
+        let mut run = Run::new(self.workspace().id, issue_id, agent_id);
+        run.runtime_id = Some(self.store().ensure_local_runtime(self.workspace().id)?.id);
+        self.store().insert_run(&run)?;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::RunQueued { run: run.id },
+            )
+            .with_issue(issue_id)
+            .with_run(run.id),
+        )?;
+        self.store().set_agent_status(agent_id, AgentStatus::Busy)?;
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.running_lock().insert(run.id, cancel_tx);
+
+        let worker = Arc::clone(self);
+        let cleanup = Arc::clone(self);
+        let run_id = run.id;
+        let issue_id = run.issue_id;
+
+        // 心跳：执行体活着就定期续约，证明 agent 没有失联。
+        // 按任务续而不是按 run——重试会换 run_id，但任务还在跑。
+        // 原 run 从 running_lock 移除即表示整条链（含重试）结束，心跳随之停。
+        let hb = Arc::clone(self);
+        let hb_interval = hb.heartbeat_interval();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(hb_interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                if !hb.is_running(run_id) {
+                    break;
+                }
+                let _ = hb
+                    .store()
+                    .touch_active_runs(issue_id, teamai_core::time::now_ms());
+            }
+        });
+
+        tokio::spawn(async move {
+            worker.execute(run, agent, cancel_rx).await;
+            cleanup.running_lock().remove(&run_id);
+        });
+        Ok(run_id)
+    }
+
+    /// 评论里 `@` 到的智能体立刻接手这条任务。
+    ///
+    /// 这是 Multica「评论即协议、Agent 自己接力」的核心：评论不是给人看的备注，
+    /// 写 `@小码` 就等于把球传给了小码。返回真正派出去的名字，供调用方给人一句回执。
+    pub fn relay_mentions(
+        self: &Arc<Self>,
+        issue_id: IssueId,
+        comment: &Comment,
+    ) -> ServiceResult<Vec<String>> {
+        let issue = self.issue(issue_id)?;
+        let members = self.members()?;
+        let mut dispatched = Vec::new();
+
+        for member_id in self.agent_mentions(comment)? {
+            let Some(member) = members.iter().find(|m| m.id == member_id) else {
+                continue;
+            };
+            let Some(agent_id) = member.agent_id else {
+                continue;
+            };
+
+            // 同一任务上这个 agent 已经在跑：不重复派，免得一条评论被多个入口重复处理时烧两遍钱
+            let already = self
+                .store()
+                .list_runs(issue_id, 50)?
+                .iter()
+                .any(|r| r.agent_id == agent_id && r.status.is_active());
+            if already {
+                continue;
+            }
+
+            // Backlog 按状态机不能直接进执行中，先推到排队
+            if self
+                .state(issue.state_id)
+                .map(|s| s.category == StateCategory::Backlog)
+                .unwrap_or(false)
+            {
+                self.move_issue_to(issue_id, StateCategory::Todo)?;
+            }
+
+            match self.dispatch(issue_id, agent_id) {
+                Ok(_) => dispatched.push(member.name.clone()),
+                Err(e) => tracing::warn!(agent = %member.name, error = %e, "评论接力派活失败"),
+            }
+        }
+        Ok(dispatched)
+    }
+
+    /// 请求取消一次运行。返回是否真的找到了活着的运行。
+    pub fn cancel_run(&self, run_id: RunId) -> bool {
+        let guard = self.running_lock();
+        match guard.get(&run_id) {
+            Some(tx) => tx.send(true).is_ok(),
+            None => false,
+        }
+    }
+
+    pub fn is_running(&self, run_id: RunId) -> bool {
+        self.running_lock().contains_key(&run_id)
+    }
+
+    /// 后台执行体。所有错误都在这里消化成状态与事件，不向上抛。
+    ///
+    /// 失败的运行会自动重试：每次重试新建一条 `Run`（`attempt + 1`），
+    /// 而不是复用旧的，这样每次尝试的日志、diff、用量都能独立回放。
+    async fn execute(self: Arc<Self>, mut run: Run, agent: Agent, cancel: watch::Receiver<bool>) {
+        loop {
+            let outcome = self.attempt_once(&run, &agent, cancel.clone()).await;
+
+            let status = match &outcome {
+                Ok(o) => o.run.status,
+                Err(_) => RunStatus::Failed,
+            };
+            let can_retry =
+                status == RunStatus::Failed && !*cancel.borrow() && run.attempt < MAX_ATTEMPTS;
+
+            if !can_retry {
+                let _ = self.store().set_agent_status(agent.id, AgentStatus::Idle);
+                match outcome {
+                    Ok(o) => self.finalize(o).await,
+                    Err(e) => self.finalize_error(run, &e).await,
+                }
+                return;
+            }
+
+            let reason = match &outcome {
+                Ok(o) => o.error.clone().unwrap_or_else(|| "未知原因".into()),
+                Err(e) => e.clone(),
+            };
+            tracing::warn!(
+                run = %run.id,
+                attempt = run.attempt,
+                %reason,
+                "运行失败，准备自动重试"
+            );
+
+            match self.next_attempt(&run, &agent, &cancel, &reason).await {
+                Some(next) => run = next,
+                None => {
+                    // 退避期间被取消，或者建不出下一次运行：就此收手，不再打扰人
+                    let _ = self.store().set_agent_status(agent.id, AgentStatus::Idle);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// 跑一次。返回 runner 的结果，不负责任务状态与通知。
+    async fn attempt_once(
+        &self,
+        run: &Run,
+        agent: &Agent,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<teamai_runner::RunOutcome, String> {
+        let spec = match self.build_spec(run, agent, cancel) {
+            Ok(spec) => spec,
+            Err(e) => {
+                // 连启动配置都不对：把运行落成失败，别让它占着并发额度
+                self.mark_failed(run.id, &e.to_string());
+                return Err(e.to_string());
+            }
+        };
+
+        let runner = Runner::new(self.store().clone());
+        let perms = self.perms().clone();
+        let hook = move |prompt: &PermissionPrompt| -> (i64, PermissionFuture) {
+            let (entry_id, rx) = perms.offer(prompt);
+            (
+                entry_id,
+                Box::pin(async move {
+                    rx.await
+                        .unwrap_or(teamai_acp::PermissionDecision::Cancel)
+                }),
+            )
+        };
+
+        let outcome = runner.run(spec, hook).await;
+        self.perms().discard_run(run.id);
+
+        match outcome {
+            Ok(outcome) => Ok(outcome),
+            Err(e) => {
+                // runner 自身出错（数据库写不进去之类）：至少别把运行留在活跃态
+                self.mark_failed(run.id, &e.to_string());
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// 把一条运行落成失败态，保留原有错误信息。
+    fn mark_failed(&self, run_id: RunId, message: &str) {
+        if let Ok(Some(mut run)) = self.store().get_run(run_id) {
+            if !run.status.is_terminal() {
+                run.transition(RunStatus::Failed);
+            }
+            run.error = Some(message.to_string());
+            let _ = self.store().update_run(&run);
+        }
+    }
+
+    /// 退避之后建下一条运行。返回 `None` 表示退避期间被取消或建不出来。
+    async fn next_attempt(
+        &self,
+        prev: &Run,
+        agent: &Agent,
+        cancel: &watch::Receiver<bool>,
+        reason: &str,
+    ) -> Option<Run> {
+        // 退避用短步长轮询而不是 `select!` 等整个 sleep：
+        // 取消要能在一瞬间被看见，否则人在界面上点了取消还得干等退避走完。
+        let wait = backoff(self.retry_base_backoff, prev.attempt);
+        let deadline = tokio::time::Instant::now() + wait;
+        while tokio::time::Instant::now() < deadline {
+            if *cancel.borrow() {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if *cancel.borrow() {
+            return None;
+        }
+
+        let mut run = Run::new(self.workspace().id, prev.issue_id, agent.id);
+        run.attempt = prev.attempt + 1;
+        run.runtime_id = prev.runtime_id;
+        if let Err(e) = self.store().insert_run(&run) {
+            tracing::error!(run = %run.id, error = %e, "重试时建不出新运行");
+            return None;
+        }
+        let _ = self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::System {
+                    message: format!(
+                        "第 {} 次尝试失败（{reason}），{} 秒后自动重试",
+                        prev.attempt,
+                        wait.as_secs()
+                    ),
+                },
+            )
+            .with_issue(prev.issue_id)
+            .with_run(run.id),
+        );
+        tracing::info!(run = %run.id, attempt = run.attempt, "已排入重试");
+        Some(run)
+    }
+
+    fn build_spec(
+        &self,
+        run: &Run,
+        agent: &Agent,
+        cancel: watch::Receiver<bool>,
+    ) -> ServiceResult<RunSpec> {
+        let issue = self.issue(run.issue_id)?;
+        let branch_key = self.branch_key(&issue);
+        let provider = teamai_acp::ProviderSpec::resolve(&agent.provider).ok_or_else(|| {
+                ServiceError::invalid(format!(
+                    "找不到 provider「{}」的启动配置（可设环境变量 TEAMAI_PROVIDER_{}）",
+                    agent.provider,
+                    agent.provider.to_uppercase().replace('-', "_")
+                ))
+        })?;
+
+        // 交接评论与技能片段：远程派发用的是同一份素材，见 `remote.rs`
+        let (handoff, skills) = self.prompt_context(&issue)?;
+
+        Ok(RunSpec {
+            run_id: run.id,
+            workspace_id: self.workspace().id,
+            issue_id: issue.id,
+            branch_key,
+            title: issue.title.clone(),
+            body: issue.body.clone(),
+            handoff,
+            skills,
+            system_prompt: Some(agent.system_prompt.clone()).filter(|s| !s.trim().is_empty()),
+            provider,
+            repo: self.repo().to_path_buf(),
+            worktree_root: self.worktree_root().to_path_buf(),
+            permission_timeout: self.permission_timeout(),
+            cancel: Some(cancel),
+        })
+    }
+
+    /// 启用的技能渲染成提示词片段。
+    pub(crate) fn render_skills(&self) -> ServiceResult<Vec<String>> {
+        Ok(self
+            .skills()?
+            .into_iter()
+            .filter(|s| s.enabled)
+            .map(|s| format!("## {}\n\n{}", s.name, s.body.trim()))
+            .collect())
+    }
+
+    /// 收尾：任务状态、通知、事件。
+    async fn finalize(&self, outcome: teamai_runner::RunOutcome) {
+        let issue_id = outcome.issue_id;
+        let ok = outcome.run.status == RunStatus::Succeeded;
+
+        // 成功 → 待评审（评审关卡是 Multica 的核心约束）；
+        // 失败/取消 → 留在执行中，人可以改完再派一次。
+        if ok {
+            let _ = self.move_issue_to(issue_id, StateCategory::InReview);
+        }
+
+        self.notify_result(issue_id, outcome.run.id, ok, outcome.error.as_deref());
+
+        // 交付物挂到活动流
+        if let Some(stat) = &outcome.diff_stat
+            && !stat.is_empty()
+        {
+            let _ = self.store().insert_activity(&teamai_core::issue::Activity::new(
+                issue_id,
+                None,
+                teamai_core::issue::ActivityKind::RunFinished {
+                    run: outcome.run.id,
+                    ok,
+                },
+            ));
+            let _ = self.store().publish(
+                DomainEvent::new(
+                    self.workspace().id,
+                    EventKind::System {
+                        message: format!("改动摘要：{stat}"),
+                    },
+                )
+                .with_issue(issue_id)
+                .with_run(outcome.run.id),
+            );
+        }
+    }
+
+    /// 把这次运行的结果告诉人。
+    ///
+    /// 成功和失败都要说，但失败尤其不能静悄悄：`finalize_error`（连启动都失败）
+    /// 和 `finalize`（跑完但没成功）两条路都必须走到这里。
+    pub(crate) fn notify_result(&self, issue_id: IssueId, run_id: RunId, ok: bool, error: Option<&str>) {
+        let Ok(issue) = self.issue(issue_id) else {
+            return;
+        };
+        let mut targets: Vec<teamai_core::ids::MemberId> = Vec::new();
+        if let Some(a) = issue.assignee {
+            targets.push(a);
+        }
+        if let Some(c) = issue.creator
+            && !targets.contains(&c)
+        {
+            targets.push(c);
+        }
+        // 内部自用：收件箱只投给「人」，不投给 agent 成员
+        let humans: Vec<_> = targets
+            .into_iter()
+            .filter(|id| self.me().id == *id || !self.is_agent_member(*id))
+            .collect();
+        for who in humans {
+            let title = if ok {
+                format!("「{}」跑完了，等你评审", issue.title)
+            } else {
+                format!(
+                    "「{}」执行失败：{}",
+                    issue.title,
+                    error.unwrap_or("未知原因")
+                )
+            };
+            let _ = self.deliver_inbox(
+                InboxItem::new(
+                    self.workspace().id,
+                    who,
+                    if ok {
+                        InboxKind::ReviewRequested
+                    } else {
+                        InboxKind::RunFinished
+                    },
+                    title,
+                )
+                .with_issue(issue_id)
+                .with_run(run_id),
+            );
+        }
+    }
+
+    async fn finalize_error(&self, mut run: Run, message: &str) {
+        if !run.status.is_terminal() {
+            run.transition(RunStatus::Failed);
+        }
+        run.error = Some(message.to_string());
+        let _ = self.store().update_run(&run);
+        let _ = self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::Error {
+                    message: message.to_string(),
+                },
+            )
+            .with_issue(run.issue_id)
+            .with_run(run.id),
+        );
+        // 自动重试已经试到底了，再不通知人这条就彻底失踪
+        self.notify_result(run.issue_id, run.id, false, Some(message));
+    }
+
+    fn is_agent_member(&self, member: teamai_core::ids::MemberId) -> bool {
+        self.members()
+            .map(|ms| ms.iter().any(|m| m.id == member && m.is_agent()))
+            .unwrap_or(false)
+    }
+}

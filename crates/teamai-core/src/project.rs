@@ -1,0 +1,148 @@
+//! 项目：任务的归属容器，也是仓库与文档的挂载点。
+
+use crate::error::{CoreError, CoreResult};
+use crate::ids::{DocId, MemberId, ProjectId, WorkspaceId};
+use crate::time::now_ms;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VcsProvider {
+    None,
+    GitHub,
+    GitLab,
+    Gitea,
+    Forgejo,
+}
+
+impl VcsProvider {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::None => "无",
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Gitea => "Gitea",
+            Self::Forgejo => "Forgejo",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Project {
+    pub id: ProjectId,
+    pub workspace_id: WorkspaceId,
+    pub name: String,
+    /// 短码，任务对外编号用 `KEY-123`。工作区内唯一、大写。
+    pub key: String,
+    pub description: String,
+    pub repo_url: Option<String>,
+    pub vcs: VcsProvider,
+    pub default_branch: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Project {
+    pub fn new(workspace_id: WorkspaceId, name: impl Into<String>, key: impl Into<String>) -> Self {
+        let now = now_ms();
+        Self {
+            id: ProjectId::new(),
+            workspace_id,
+            name: name.into(),
+            key: key.into().to_uppercase(),
+            description: String::new(),
+            repo_url: None,
+            vcs: VcsProvider::None,
+            default_branch: "main".into(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.name.trim().is_empty() {
+            return Err(CoreError::invalid("项目名不能为空"));
+        }
+        let key = self.key.trim();
+        if key.is_empty() {
+            return Err(CoreError::invalid("项目短码不能为空"));
+        }
+        if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(CoreError::invalid("项目短码只能包含字母和数字"));
+        }
+        if key.len() > 10 {
+            return Err(CoreError::invalid("项目短码最多 10 个字符"));
+        }
+        Ok(())
+    }
+
+    /// 任务对外编号，例如 `TEAM-42`。
+    pub fn issue_key(&self, number: i64) -> String {
+        format!("{}-{number}", self.key)
+    }
+}
+
+/// 项目文档：挂给 Agent 的长期上下文（架构说明、约定、术语表）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectDoc {
+    pub id: DocId,
+    pub project_id: ProjectId,
+    pub title: String,
+    pub body: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ProjectDoc {
+    pub fn new(project_id: ProjectId, title: impl Into<String>, body: impl Into<String>) -> Self {
+        let now = now_ms();
+        Self {
+            id: DocId::new(),
+            project_id,
+            title: title.into(),
+            body: body.into(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessLevel {
+    Read,
+    Write,
+    Admin,
+}
+
+/// 项目级白名单。没有记录时按工作区角色兜底。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectAccess {
+    pub project_id: ProjectId,
+    pub member_id: MemberId,
+    pub level: AccessLevel,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_is_uppercased_and_used_in_issue_number() {
+        let p = Project::new(WorkspaceId::new(), "Team AI", "team");
+        assert_eq!(p.key, "TEAM");
+        assert_eq!(p.issue_key(42), "TEAM-42");
+    }
+
+    #[test]
+    fn rejects_non_ascii_key() {
+        let p = Project::new(WorkspaceId::new(), "x", "团队");
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_too_long_key() {
+        let p = Project::new(WorkspaceId::new(), "x", "abcdefghijk");
+        assert!(p.validate().is_err());
+    }
+}

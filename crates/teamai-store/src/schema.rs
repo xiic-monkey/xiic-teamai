@@ -1,0 +1,396 @@
+//! 建库脚本。版本号写在 `PRAGMA user_version`，`migrate` 只跑缺失的那几段。
+//!
+//! 约定：
+//! - 枚举、`Vec<Id>`、`serde_json::Value` 一律存 JSON 文本列，读时反序列化；
+//!   这样加字段不用改 schema。
+//! - 时间一律 Unix 毫秒 INTEGER。
+//! - 外键开着（`PRAGMA foreign_keys = ON`），删工作区会级联清掉子表。
+
+/// v1：Multica 全功能面的第一版 schema。
+pub const V1: &str = r#"
+-- ============================================================ 组织
+CREATE TABLE workspaces (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    slug        TEXT NOT NULL UNIQUE,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+
+CREATE TABLE members (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    email        TEXT,
+    role         TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    agent_id     TEXT,
+    avatar       TEXT,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_members_ws ON members(workspace_id);
+CREATE UNIQUE INDEX idx_members_agent ON members(agent_id) WHERE agent_id IS NOT NULL;
+
+CREATE TABLE invitations (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    email        TEXT NOT NULL,
+    role         TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_invitations_ws ON invitations(workspace_id);
+
+-- ============================================================ 智能体 / 运行时
+CREATE TABLE agents (
+    id              TEXT PRIMARY KEY,
+    workspace_id    TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name            TEXT NOT NULL,
+    provider        TEXT NOT NULL,
+    model           TEXT,
+    system_prompt   TEXT NOT NULL DEFAULT '',
+    avatar          TEXT,
+    status          TEXT NOT NULL,
+    max_concurrency INTEGER NOT NULL DEFAULT 1,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+);
+CREATE INDEX idx_agents_ws ON agents(workspace_id);
+
+CREATE TABLE runtimes (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    host         TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_runtimes_ws ON runtimes(workspace_id);
+
+CREATE TABLE runtime_apps (
+    runtime_id  TEXT NOT NULL REFERENCES runtimes(id) ON DELETE CASCADE,
+    provider    TEXT NOT NULL,
+    version     TEXT NOT NULL,
+    path        TEXT,
+    detected_at INTEGER NOT NULL,
+    PRIMARY KEY (runtime_id, provider)
+);
+
+-- ============================================================ 项目
+CREATE TABLE projects (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name           TEXT NOT NULL,
+    key            TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    repo_url       TEXT,
+    vcs            TEXT NOT NULL,
+    default_branch TEXT NOT NULL DEFAULT 'main',
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_projects_key ON projects(workspace_id, key);
+
+CREATE TABLE project_docs (
+    id         TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_docs_project ON project_docs(project_id);
+
+CREATE TABLE project_access (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    level      TEXT NOT NULL,
+    PRIMARY KEY (project_id, member_id)
+);
+
+-- ============================================================ 工作流
+CREATE TABLE workflow_states (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    position     INTEGER NOT NULL,
+    color        TEXT NOT NULL
+);
+CREATE INDEX idx_states_ws ON workflow_states(workspace_id, position);
+
+-- ============================================================ 小队 / 技能
+CREATE TABLE squads (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    leader_id    TEXT REFERENCES members(id) ON DELETE SET NULL,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_squads_ws ON squads(workspace_id);
+
+CREATE TABLE squad_members (
+    squad_id  TEXT NOT NULL REFERENCES squads(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    PRIMARY KEY (squad_id, member_id)
+);
+
+CREATE TABLE skills (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    body         TEXT NOT NULL,
+    tags         TEXT NOT NULL DEFAULT '[]',
+    source       TEXT NOT NULL,
+    version      INTEGER NOT NULL DEFAULT 1,
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_skills_ws ON skills(workspace_id);
+
+-- ============================================================ 任务
+CREATE TABLE issues (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    project_id   TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    number       INTEGER NOT NULL,
+    title        TEXT NOT NULL,
+    body         TEXT NOT NULL DEFAULT '',
+    state_id     TEXT NOT NULL REFERENCES workflow_states(id),
+    priority     TEXT NOT NULL,
+    assignee     TEXT REFERENCES members(id) ON DELETE SET NULL,
+    creator      TEXT REFERENCES members(id) ON DELETE SET NULL,
+    parent       TEXT REFERENCES issues(id) ON DELETE SET NULL,
+    squad_id     TEXT REFERENCES squads(id) ON DELETE SET NULL,
+    position     REAL NOT NULL,
+    due_at       INTEGER,
+    estimate     INTEGER,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    closed_at    INTEGER
+);
+CREATE INDEX idx_issues_ws    ON issues(workspace_id, updated_at DESC);
+CREATE INDEX idx_issues_state ON issues(state_id, position);
+CREATE INDEX idx_issues_project ON issues(project_id, number);
+CREATE INDEX idx_issues_assignee ON issues(assignee);
+
+CREATE TABLE labels (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    color        TEXT NOT NULL
+);
+CREATE INDEX idx_labels_ws ON labels(workspace_id);
+
+CREATE TABLE issue_labels (
+    issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+    PRIMARY KEY (issue_id, label_id)
+);
+
+CREATE TABLE issue_relations (
+    from_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    to_id   TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL,
+    PRIMARY KEY (from_id, to_id, kind)
+);
+CREATE INDEX idx_relations_to ON issue_relations(to_id);
+
+CREATE TABLE comments (
+    id         TEXT PRIMARY KEY,
+    issue_id   TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    author     TEXT REFERENCES members(id) ON DELETE SET NULL,
+    body       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_comments_issue ON comments(issue_id, created_at);
+
+CREATE TABLE activities (
+    id       TEXT PRIMARY KEY,
+    issue_id TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    actor    TEXT REFERENCES members(id) ON DELETE SET NULL,
+    at       INTEGER NOT NULL,
+    kind     TEXT NOT NULL
+);
+CREATE INDEX idx_activities_issue ON activities(issue_id, at);
+
+-- ============================================================ 执行
+CREATE TABLE runs (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    issue_id       TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    agent_id       TEXT NOT NULL REFERENCES agents(id),
+    runtime_id     TEXT REFERENCES runtimes(id) ON DELETE SET NULL,
+    status         TEXT NOT NULL,
+    attempt        INTEGER NOT NULL DEFAULT 1,
+    workspace_path TEXT,
+    branch         TEXT,
+    started_at     INTEGER NOT NULL,
+    ended_at       INTEGER,
+    usage          TEXT NOT NULL DEFAULT '{}',
+    error          TEXT
+);
+CREATE INDEX idx_runs_issue ON runs(issue_id, started_at DESC);
+CREATE INDEX idx_runs_ws    ON runs(workspace_id, started_at DESC);
+CREATE INDEX idx_runs_status ON runs(status);
+
+CREATE TABLE run_logs (
+    run_id  TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    seq     INTEGER NOT NULL,
+    at      INTEGER NOT NULL,
+    kind    TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (run_id, seq)
+);
+
+CREATE TABLE tool_calls (
+    run_id    TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    call_id   TEXT NOT NULL,
+    title     TEXT NOT NULL,
+    tool_kind TEXT NOT NULL,
+    status    TEXT NOT NULL,
+    input     TEXT,
+    output    TEXT,
+    PRIMARY KEY (run_id, call_id)
+);
+
+CREATE TABLE reviews (
+    id         TEXT PRIMARY KEY,
+    issue_id   TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    run_id     TEXT REFERENCES runs(id) ON DELETE SET NULL,
+    reviewer   TEXT REFERENCES members(id) ON DELETE SET NULL,
+    verdict    TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_reviews_issue ON reviews(issue_id, created_at DESC);
+
+-- ============================================================ 自动化 / 会话
+CREATE TABLE autopilots (
+    id             TEXT PRIMARY KEY,
+    workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    project_id     TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    name           TEXT NOT NULL,
+    prompt         TEXT NOT NULL,
+    trigger        TEXT NOT NULL,
+    cron_expr      TEXT,
+    webhook_secret TEXT,
+    agent_id       TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    assignee       TEXT REFERENCES members(id) ON DELETE SET NULL,
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    last_run_at    INTEGER,
+    next_run_at    INTEGER,
+    created_at     INTEGER NOT NULL,
+    updated_at     INTEGER NOT NULL
+);
+CREATE INDEX idx_autopilots_ws ON autopilots(workspace_id, enabled);
+
+CREATE TABLE autopilot_fires (
+    autopilot_id TEXT NOT NULL REFERENCES autopilots(id) ON DELETE CASCADE,
+    at           INTEGER NOT NULL,
+    issue_id     TEXT REFERENCES issues(id) ON DELETE SET NULL,
+    ok           INTEGER NOT NULL,
+    detail       TEXT,
+    PRIMARY KEY (autopilot_id, at)
+);
+
+CREATE TABLE chat_threads (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    title        TEXT NOT NULL,
+    participants TEXT NOT NULL DEFAULT '[]',
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+
+CREATE TABLE chat_messages (
+    id         TEXT PRIMARY KEY,
+    thread_id  TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+    author     TEXT REFERENCES members(id) ON DELETE SET NULL,
+    body       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_chat_messages ON chat_messages(thread_id, created_at);
+
+-- ============================================================ 收件箱
+CREATE TABLE inbox (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    recipient    TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    issue_id     TEXT REFERENCES issues(id) ON DELETE CASCADE,
+    run_id       TEXT REFERENCES runs(id) ON DELETE CASCADE,
+    review_id    TEXT REFERENCES reviews(id) ON DELETE CASCADE,
+    title        TEXT NOT NULL,
+    read_at      INTEGER,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_inbox_recipient ON inbox(recipient, created_at DESC);
+
+-- ============================================================ 集成
+CREATE TABLE integrations (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    base_url     TEXT,
+    config       TEXT NOT NULL DEFAULT '{}',
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    created_at   INTEGER NOT NULL
+);
+
+CREATE TABLE pull_requests (
+    id             TEXT PRIMARY KEY,
+    issue_id       TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    integration_id TEXT REFERENCES integrations(id) ON DELETE SET NULL,
+    provider       TEXT NOT NULL,
+    number         INTEGER NOT NULL,
+    url            TEXT NOT NULL,
+    head           TEXT,
+    base           TEXT,
+    status         TEXT NOT NULL,
+    created_at     INTEGER NOT NULL
+);
+CREATE INDEX idx_prs_issue ON pull_requests(issue_id);
+
+CREATE TABLE channels (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    room         TEXT,
+    config       TEXT NOT NULL DEFAULT '{}',
+    enabled      INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+);
+
+-- ============================================================ 事件流
+CREATE TABLE events (
+    seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id TEXT NOT NULL,
+    issue_id     TEXT,
+    run_id       TEXT,
+    at           INTEGER NOT NULL,
+    kind         TEXT NOT NULL
+);
+CREATE INDEX idx_events_ws  ON events(workspace_id, seq);
+CREATE INDEX idx_events_issue ON events(issue_id, seq);
+CREATE INDEX idx_events_run ON events(run_id, seq);
+"#;
+
+/// v2：claim + heartbeat。给运行加最后心跳时间，用于判定 agent 是否还活着。
+///
+/// 用单独的 `ALTER TABLE` 而不是改 V1：老库的 `user_version=1` 已经跑过 V1，
+/// 改 V1 对它们无效。新列允许 NULL，历史运行读到 None 即视为「没有心跳」，
+/// 由上层按 started_at 兜底判定，不会误伤。
+pub const V2: &str = r#"
+ALTER TABLE runs ADD COLUMN heartbeat_at INTEGER;
+CREATE INDEX idx_runs_heartbeat ON runs(status, heartbeat_at);
+"#;

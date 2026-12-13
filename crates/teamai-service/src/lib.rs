@@ -1,0 +1,425 @@
+//! teamai-service：业务编排层。
+//!
+//! 对应 Multica 的 `server/internal/service` + `dispatch` + `scheduler`：
+//! UI 与 CLI 都只调这一层，不直接写库、不直接起进程。
+//!
+//! 一条任务的生命周期在这里闭环：
+//! 建任务 → 派给智能体 → runner 执行 → 事件流 → 评审 → 完成。
+//! 所有状态迁移都过 [`teamai_core`] 的校验，所有变更都落事件与活动流。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use teamai_core::agent::Agent;
+use teamai_core::automation::Autopilot;
+use teamai_core::collab::InboxItem;
+use teamai_core::error::CoreError;
+use teamai_core::event::DomainEvent;
+use teamai_core::exec::{Review, Run};
+use teamai_core::ids::*;
+use teamai_core::integration::{Channel, Integration};
+use teamai_core::issue::{Comment, Issue, Label};
+use teamai_core::org::{Member, Role, Skill, Squad, Workspace};
+use teamai_core::project::Project;
+use teamai_core::usage::Usage;
+use teamai_core::workflow::{StateCategory, WorkflowState, default_states};
+use teamai_store::{IssueFilter, SharedStore, Store, StoreError};
+use thiserror::Error;
+use tokio::sync::broadcast;
+
+mod autopilot;
+mod chat;
+mod dispatch;
+mod issue;
+mod lease;
+mod permission;
+mod remote;
+
+pub use issue::NewIssue;
+pub use permission::{PermissionBroker, PendingPermission};
+
+#[derive(Debug, Error)]
+pub enum ServiceError {
+    #[error("存储错误: {0}")]
+    Store(#[from] StoreError),
+    #[error("领域错误: {0}")]
+    Core(#[from] CoreError),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("找不到{kind}: {id}")]
+    NotFound { kind: &'static str, id: String },
+    #[error("该智能体并发已满")]
+    Busy,
+}
+
+impl ServiceError {
+    pub fn invalid(msg: impl Into<String>) -> Self {
+        Self::Invalid(msg.into())
+    }
+
+    pub fn not_found(kind: &'static str, id: impl std::fmt::Display) -> Self {
+        Self::NotFound {
+            kind,
+            id: id.to_string(),
+        }
+    }
+}
+
+pub type ServiceResult<T> = Result<T, ServiceError>;
+
+/// 启动参数。
+#[derive(Debug, Clone)]
+pub struct TeamConfig {
+    /// 新建工作区时用的名字
+    pub workspace_name: String,
+    /// 当前用户的显示名
+    pub user_name: String,
+    /// 代码仓库根目录（建 worktree 用）
+    pub repo: PathBuf,
+    /// worktree 存放目录
+    pub worktree_root: PathBuf,
+    /// 权限等待上限
+    pub permission_timeout: Duration,
+    /// 失败重试的退避基数。第 n 次失败后等 `基数 × 4^(n-1)`（上限 8 倍）。
+    /// 默认 2s，给出 2s / 8s / 16s 的节奏。
+    pub retry_base_backoff: Duration,
+    /// 运行中的 agent 多久续一次心跳。默认 10s。
+    pub heartbeat_interval: Duration,
+    /// 心跳超过这个时长没更新即判定 agent 失联，运行被回收、任务重新入队。默认 90s。
+    pub lease_ttl: Duration,
+}
+
+impl Default for TeamConfig {
+    fn default() -> Self {
+        Self {
+            workspace_name: "我的团队".into(),
+            user_name: "我".into(),
+            repo: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            worktree_root: std::env::temp_dir().join("teamai-worktrees"),
+            permission_timeout: Duration::from_secs(600),
+            retry_base_backoff: Duration::from_secs(2),
+            heartbeat_interval: Duration::from_secs(10),
+            lease_ttl: Duration::from_secs(90),
+        }
+    }
+}
+
+/// 团队上下文。`Arc<Team>` 是全局单例，UI / CLI / 调度器共享。
+pub struct Team {
+    store: SharedStore,
+    workspace: Workspace,
+    me: Member,
+    repo: PathBuf,
+    worktree_root: PathBuf,
+    permission_timeout: Duration,
+    retry_base_backoff: Duration,
+    heartbeat_interval: Duration,
+    lease_ttl: Duration,
+    perms: Arc<PermissionBroker>,
+    running: Mutex<HashMap<RunId, tokio::sync::watch::Sender<bool>>>,
+}
+
+impl Team {
+    /// 打开数据库并确保基础数据齐全：工作区、6 个状态列、owner 成员、本机运行时。
+    ///
+    /// 进程重启时把上次没跑完的运行标成失败——那些进程已经不可能还活着。
+    pub fn bootstrap(db: impl AsRef<Path>, config: TeamConfig) -> ServiceResult<Arc<Self>> {
+        let store: SharedStore = Arc::new(Store::open(db)?);
+        store.fail_orphan_runs("进程重启，上一次运行已中断")?;
+
+        let workspace = match store.default_workspace()? {
+            Some(w) => w,
+            None => Self::create_workspace(&store, &config)?,
+        };
+
+        // 状态列缺失时补齐（老库升级或手工删库后恢复）
+        let mut states = store.list_states(workspace.id)?;
+        if states.is_empty() {
+            for s in default_states(workspace.id) {
+                store.insert_state(&s)?;
+            }
+            states = store.list_states(workspace.id)?;
+        }
+        let _ = states;
+
+        store.ensure_local_runtime(workspace.id)?;
+
+        let me = match store
+            .list_members(workspace.id)?
+            .into_iter()
+            .find(|m| m.role == Role::Owner && !m.is_agent())
+        {
+            Some(m) => m,
+            None => {
+                let m = Member::human(workspace.id, config.user_name.clone(), None, Role::Owner);
+                store.insert_member(&m)?;
+                m
+            }
+        };
+
+        Ok(Arc::new(Self {
+            store,
+            workspace,
+            me,
+            repo: config.repo,
+            worktree_root: config.worktree_root,
+            permission_timeout: config.permission_timeout,
+            retry_base_backoff: config.retry_base_backoff,
+            heartbeat_interval: config.heartbeat_interval,
+            lease_ttl: config.lease_ttl,
+            perms: Arc::new(PermissionBroker::default()),
+            running: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    fn create_workspace(store: &SharedStore, config: &TeamConfig) -> ServiceResult<Workspace> {
+        let ws = Workspace::new(config.workspace_name.clone());
+        store.insert_workspace(&ws)?;
+        for s in default_states(ws.id) {
+            store.insert_state(&s)?;
+        }
+        let owner = Member::human(ws.id, config.user_name.clone(), None, Role::Owner);
+        store.insert_member(&owner)?;
+        // 一个默认项目，省得第一次打开全是空的
+        let project = Project::new(ws.id, "默认项目", "MAIN");
+        store.insert_project(&project)?;
+        let runtime = teamai_core::agent::Runtime::local(ws.id);
+        store.insert_runtime(&runtime)?;
+        store.publish(DomainEvent::new(
+            ws.id,
+            teamai_core::event::EventKind::WorkspaceCreated {
+                name: ws.name.clone(),
+            },
+        ))?;
+        Ok(ws)
+    }
+
+    // ------------------------------------------------------------ 基础访问
+
+    pub fn store(&self) -> &SharedStore {
+        &self.store
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    pub fn me(&self) -> &Member {
+        &self.me
+    }
+
+    pub fn repo(&self) -> &Path {
+        &self.repo
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<DomainEvent> {
+        self.store.subscribe()
+    }
+
+    /// 活跃运行的取消通道表。
+    pub(crate) fn running_lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<RunId, tokio::sync::watch::Sender<bool>>> {
+        self.running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn worktree_root(&self) -> &Path {
+        &self.worktree_root
+    }
+
+    pub(crate) fn permission_timeout(&self) -> Duration {
+        self.permission_timeout
+    }
+
+    pub fn heartbeat_interval(&self) -> Duration {
+        self.heartbeat_interval
+    }
+
+    /// 租约超时时长，界面/测试可读取。
+    pub fn lease_ttl(&self) -> Duration {
+        self.lease_ttl
+    }
+
+    /// 权限等待上限（分钟），界面上提示用。
+    pub fn permission_minutes(&self) -> u64 {
+        self.permission_timeout.as_secs() / 60
+    }
+
+    pub fn perms(&self) -> &Arc<PermissionBroker> {
+        &self.perms
+    }
+
+    pub fn states(&self) -> ServiceResult<Vec<WorkflowState>> {
+        Ok(self.store.list_states(self.workspace.id)?)
+    }
+
+    pub fn state(&self, id: StateId) -> ServiceResult<WorkflowState> {
+        self.states()?
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| ServiceError::not_found("状态列", id))
+    }
+
+    pub fn state_of_category(&self, category: StateCategory) -> ServiceResult<StateId> {
+        self.states()?
+            .into_iter()
+            .find(|s| s.category == category)
+            .map(|s| s.id)
+            .ok_or_else(|| ServiceError::invalid(format!("工作区缺少 {category} 状态列")))
+    }
+
+    pub fn members(&self) -> ServiceResult<Vec<Member>> {
+        Ok(self.store.list_members(self.workspace.id)?)
+    }
+
+    pub fn humans(&self) -> ServiceResult<Vec<Member>> {
+        Ok(self
+            .members()?
+            .into_iter()
+            .filter(|m| !m.is_agent())
+            .collect())
+    }
+
+    pub fn agents(&self) -> ServiceResult<Vec<Agent>> {
+        Ok(self.store.list_agents(self.workspace.id)?)
+    }
+
+    pub fn projects(&self) -> ServiceResult<Vec<Project>> {
+        Ok(self.store.list_projects(self.workspace.id)?)
+    }
+
+    pub fn project(&self, id: ProjectId) -> ServiceResult<Project> {
+        self.store
+            .get_project(id)?
+            .ok_or_else(|| ServiceError::not_found("项目", id))
+    }
+
+    pub fn labels(&self) -> ServiceResult<Vec<Label>> {
+        Ok(self.store.list_labels(self.workspace.id)?)
+    }
+
+    pub fn squads(&self) -> ServiceResult<Vec<Squad>> {
+        Ok(self.store.list_squads(self.workspace.id)?)
+    }
+
+    pub fn skills(&self) -> ServiceResult<Vec<Skill>> {
+        Ok(self.store.list_skills(self.workspace.id)?)
+    }
+
+    pub fn autopilots(&self) -> ServiceResult<Vec<Autopilot>> {
+        Ok(self.store.list_autopilots(self.workspace.id)?)
+    }
+
+    pub fn integrations(&self) -> ServiceResult<Vec<Integration>> {
+        Ok(self.store.list_integrations(self.workspace.id)?)
+    }
+
+    pub fn channels(&self) -> ServiceResult<Vec<Channel>> {
+        Ok(self.store.list_channels(self.workspace.id)?)
+    }
+
+    // ------------------------------------------------------------ 任务查询
+
+    pub fn issues(&self, filter: &IssueFilter) -> ServiceResult<Vec<Issue>> {
+        Ok(self.store.list_issues(self.workspace.id, filter)?)
+    }
+
+    /// 看板用：全部未关闭任务。
+    pub fn open_issues(&self) -> ServiceResult<Vec<Issue>> {
+        self.issues(&IssueFilter {
+            open_only: true,
+            ..Default::default()
+        })
+    }
+
+    pub fn issue(&self, id: IssueId) -> ServiceResult<Issue> {
+        self.store
+            .get_issue(id)?
+            .ok_or_else(|| ServiceError::not_found("任务", id))
+    }
+
+    /// 按 `TEAM-12` 或纯数字找任务。
+    pub fn issue_by_key(&self, key: &str) -> ServiceResult<Option<Issue>> {
+        let key = key.trim();
+        let (prefix, number) = key.rsplit_once('-').unwrap_or(("", key));
+        let number: i64 = number
+            .parse()
+            .map_err(|_| ServiceError::invalid(format!("无法解析的任务编号: {key}")))?;
+        let project = if prefix.is_empty() {
+            None
+        } else {
+            self.projects()?
+                .into_iter()
+                .find(|p| p.key.eq_ignore_ascii_case(prefix))
+        };
+        let candidates = self.issues(&IssueFilter {
+            project_id: project.map(|p| p.id),
+            ..Default::default()
+        })?;
+        Ok(candidates.into_iter().find(|i| i.number == number))
+    }
+
+    pub fn comments(&self, issue: IssueId, limit: usize) -> ServiceResult<Vec<Comment>> {
+        Ok(self.store.list_comments(issue, limit)?)
+    }
+
+    pub fn runs(&self, issue: IssueId, limit: usize) -> ServiceResult<Vec<Run>> {
+        Ok(self.store.list_runs(issue, limit)?)
+    }
+
+    pub fn active_runs(&self) -> ServiceResult<Vec<Run>> {
+        Ok(self.store.list_active_runs(self.workspace.id)?)
+    }
+
+    pub fn reviews(&self, issue: IssueId) -> ServiceResult<Vec<Review>> {
+        Ok(self.store.list_reviews(issue)?)
+    }
+
+    pub fn run_logs(
+        &self,
+        run: RunId,
+        after_seq: i64,
+        limit: usize,
+    ) -> ServiceResult<Vec<teamai_core::exec::RunLogEntry>> {
+        Ok(self.store.list_logs(run, after_seq, limit)?)
+    }
+
+    pub fn usage_total(&self) -> ServiceResult<Usage> {
+        Ok(self.store.workspace_usage(self.workspace.id)?)
+    }
+
+    // ------------------------------------------------------------ 收件箱
+
+    pub fn inbox(&self, unread_only: bool, limit: usize) -> ServiceResult<Vec<InboxItem>> {
+        Ok(self.store.list_inbox(self.me.id, unread_only, limit)?)
+    }
+
+    pub fn unread_count(&self) -> ServiceResult<i64> {
+        Ok(self.store.unread_count(self.me.id)?)
+    }
+
+    pub fn mark_inbox_read(&self, id: InboxItemId) -> ServiceResult<()> {
+        self.store.mark_inbox_read(id)?;
+        Ok(())
+    }
+
+    pub fn mark_all_inbox_read(&self) -> ServiceResult<usize> {
+        Ok(self.store.mark_all_inbox_read(self.me.id)?)
+    }
+
+    /// 投递一条收件箱，同时广播。
+    pub(crate) fn deliver_inbox(&self, item: InboxItem) -> ServiceResult<()> {
+        self.store.insert_inbox(&item)?;
+        self.store.publish(DomainEvent::new(
+            self.workspace.id,
+            teamai_core::event::EventKind::InboxReceived {
+                item: item.id,
+                kind: item.kind,
+            },
+        ))?;
+        Ok(())
+    }
+}

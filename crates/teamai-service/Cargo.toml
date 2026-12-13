@@ -1,0 +1,17 @@
+[package]
+name = "teamai-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+teamai-core.workspace = true
+teamai-store.workspace = true
+teamai-runner.workspace = true
+teamai-acp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

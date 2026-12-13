@@ -1,0 +1,12 @@
+# 编译产物
+/target
+**/*.rs.bk
+
+# 本地运行数据
+*.db
+*.db-wal
+*.db-shm
+.teamai/
+
+# 系统文件
+.DS_Store

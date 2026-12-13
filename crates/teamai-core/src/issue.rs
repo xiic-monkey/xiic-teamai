@@ -1,0 +1,516 @@
+//! 任务（Issue）、标签、评论、活动流。
+//!
+//! 任务状态不直接存枚举，而是指向工作区的一条 [`WorkflowState`]；
+//! 状态机校验走该列的 `category`，所以列名可以随便改而不破坏规则。
+
+use crate::error::{CoreError, CoreResult};
+use crate::exec::ReviewVerdict;
+use crate::ids::{
+    ActivityId, AutopilotId, CommentId, IssueId, LabelId, MemberId, ProjectId, ReviewId, RunId,
+    SquadId, StateId, WorkspaceId,
+};
+use crate::time::now_ms;
+use crate::workflow::{StateCategory, WorkflowState};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssuePriority {
+    None,
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+impl Default for IssuePriority {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+impl IssuePriority {
+    pub const ALL: [IssuePriority; 5] = [
+        Self::None,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::Urgent,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::None => "无",
+            Self::Low => "低",
+            Self::Medium => "中",
+            Self::High => "高",
+            Self::Urgent => "紧急",
+        }
+    }
+
+    pub fn mark(&self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Low => "▽",
+            Self::Medium => "◆",
+            Self::High => "▲",
+            Self::Urgent => "🔥",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::None => Self::Low,
+            Self::Low => Self::Medium,
+            Self::Medium => Self::High,
+            Self::High => Self::Urgent,
+            Self::Urgent => Self::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Issue {
+    pub id: IssueId,
+    pub workspace_id: WorkspaceId,
+    pub project_id: Option<ProjectId>,
+    /// 项目内递增编号，用于 `KEY-123` 展示。
+    pub number: i64,
+    pub title: String,
+    pub body: String,
+    pub state_id: StateId,
+    pub priority: IssuePriority,
+    /// 负责人可以是人也可以是 Agent（Member 统一承载）。
+    pub assignee: Option<MemberId>,
+    pub creator: Option<MemberId>,
+    /// 子任务指向父任务。
+    pub parent: Option<IssueId>,
+    pub labels: Vec<LabelId>,
+    /// 指派给小队时，由 leader 再往下派。
+    pub squad_id: Option<SquadId>,
+    /// 看板排序用的小数，便于在任意两条之间插入。
+    pub position: f64,
+    pub due_at: Option<i64>,
+    pub estimate: Option<i32>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub closed_at: Option<i64>,
+}
+
+impl Issue {
+    pub fn new(
+        workspace_id: WorkspaceId,
+        project_id: Option<ProjectId>,
+        number: i64,
+        title: impl Into<String>,
+        state_id: StateId,
+    ) -> Self {
+        let now = now_ms();
+        Self {
+            id: IssueId::new(),
+            workspace_id,
+            project_id,
+            number,
+            title: title.into(),
+            body: String::new(),
+            state_id,
+            priority: IssuePriority::None,
+            assignee: None,
+            creator: None,
+            parent: None,
+            labels: Vec::new(),
+            squad_id: None,
+            position: number as f64,
+            due_at: None,
+            estimate: None,
+            created_at: now,
+            updated_at: now,
+            closed_at: None,
+        }
+    }
+
+    /// 状态迁移：`states` 是本工作区的全部列。
+    ///
+    /// 返回 `(旧列, 新列)`，调用方拿去写活动流。
+    pub fn transition(
+        &mut self,
+        states: &[WorkflowState],
+        target: StateId,
+    ) -> CoreResult<(WorkflowState, WorkflowState)> {
+        let find = |id: StateId| {
+            states
+                .iter()
+                .find(|s| s.id == id)
+                .cloned()
+                .ok_or_else(|| CoreError::not_found("状态列", id))
+        };
+        let from = find(self.state_id)?;
+        let to = find(target)?;
+        from.category.check_transition(to.category)?;
+
+        self.state_id = to.id;
+        self.updated_at = now_ms();
+        if to.is_closed() {
+            self.closed_at = Some(self.updated_at);
+        } else {
+            self.closed_at = None;
+        }
+        Ok((from, to))
+    }
+
+    /// 直接按 category 迁移到该工作区的第一个匹配列。
+    pub fn transition_to_category(
+        &mut self,
+        states: &[WorkflowState],
+        category: StateCategory,
+    ) -> CoreResult<(WorkflowState, WorkflowState)> {
+        let target = states
+            .iter()
+            .find(|s| s.category == category)
+            .map(|s| s.id)
+            .ok_or_else(|| CoreError::invalid(format!("工作区缺少 {category} 状态列")))?;
+        self.transition(states, target)
+    }
+
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.title.trim().is_empty() {
+            return Err(CoreError::invalid("任务标题不能为空"));
+        }
+        if self.title.chars().count() > 200 {
+            return Err(CoreError::invalid("任务标题最多 200 个字"));
+        }
+        Ok(())
+    }
+
+    /// 看板排序：插到 `after` 之前，取两邻居的中点；没有邻居就顺延。
+    pub fn position_between(after: Option<f64>, before: Option<f64>, fallback: f64) -> f64 {
+        match (after, before) {
+            (Some(a), Some(b)) => (a + b) / 2.0,
+            (Some(a), None) => a + 1.0,
+            (None, Some(b)) => b - 1.0,
+            (None, None) => fallback,
+        }
+    }
+}
+
+/// 列表视图投影，不带 body / labels，省内存。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IssueSummary {
+    pub id: IssueId,
+    pub project_id: Option<ProjectId>,
+    pub number: i64,
+    pub title: String,
+    pub state_id: StateId,
+    pub priority: IssuePriority,
+    pub assignee: Option<MemberId>,
+    pub updated_at: i64,
+}
+
+impl From<&Issue> for IssueSummary {
+    fn from(i: &Issue) -> Self {
+        Self {
+            id: i.id,
+            project_id: i.project_id,
+            number: i.number,
+            title: i.title.clone(),
+            state_id: i.state_id,
+            priority: i.priority,
+            assignee: i.assignee,
+            updated_at: i.updated_at,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 标签
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Label {
+    pub id: LabelId,
+    pub workspace_id: WorkspaceId,
+    pub name: String,
+    pub color: String,
+}
+
+impl Label {
+    pub fn new(workspace_id: WorkspaceId, name: impl Into<String>, color: impl Into<String>) -> Self {
+        Self {
+            id: LabelId::new(),
+            workspace_id,
+            name: name.into(),
+            color: color.into(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 关系
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationKind {
+    Blocks,
+    BlockedBy,
+    Relates,
+    Duplicates,
+}
+
+impl RelationKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Blocks => "阻塞",
+            Self::BlockedBy => "被阻塞",
+            Self::Relates => "相关",
+            Self::Duplicates => "重复",
+        }
+    }
+
+    /// 反向关系的镜像，写入时两侧都存一条，查询只需单向。
+    pub fn inverse(&self) -> Self {
+        match self {
+            Self::Blocks => Self::BlockedBy,
+            Self::BlockedBy => Self::Blocks,
+            Self::Relates => Self::Relates,
+            Self::Duplicates => Self::Duplicates,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IssueRelation {
+    pub from: IssueId,
+    pub to: IssueId,
+    pub kind: RelationKind,
+}
+
+// ---------------------------------------------------------------- 评论
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: CommentId,
+    pub issue_id: IssueId,
+    pub author: Option<MemberId>,
+    pub body: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl Comment {
+    pub fn new(issue_id: IssueId, author: Option<MemberId>, body: impl Into<String>) -> Self {
+        let now = now_ms();
+        Self {
+            id: CommentId::new(),
+            issue_id,
+            author,
+            body: body.into(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// 找出正文里 `@名字` 提及的成员。返回成员 ID 列表（去重、保序）。
+    pub fn mentions(&self, members: &[crate::org::Member]) -> Vec<MemberId> {
+        let mut out: Vec<MemberId> = Vec::new();
+        for m in members {
+            let needle = format!("@{}", m.name);
+            if self.body.contains(&needle) && !out.contains(&m.id) {
+                out.push(m.id);
+            }
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------- 活动流
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ActivityKind {
+    Created,
+    StateChanged {
+        from: StateId,
+        to: StateId,
+    },
+    Assigned {
+        to: Option<MemberId>,
+    },
+    PriorityChanged {
+        to: IssuePriority,
+    },
+    TitleChanged {
+        title: String,
+    },
+    BodyChanged,
+    LabelAdded {
+        label: LabelId,
+    },
+    LabelRemoved {
+        label: LabelId,
+    },
+    Commented {
+        comment: CommentId,
+    },
+    ParentChanged {
+        parent: Option<IssueId>,
+    },
+    RunStarted {
+        run: RunId,
+    },
+    RunFinished {
+        run: RunId,
+        ok: bool,
+    },
+    ReviewSubmitted {
+        review: ReviewId,
+        verdict: ReviewVerdict,
+    },
+    AutopilotFired {
+        autopilot: AutopilotId,
+    },
+}
+
+impl ActivityKind {
+    /// 变更摘要里的一段话，UI 与 CLI 共用。
+    pub fn summary(&self, state_name: impl Fn(StateId) -> String) -> String {
+        match self {
+            Self::Created => "创建了任务".into(),
+            Self::StateChanged { from, to } => {
+                format!("状态 {} → {}", state_name(*from), state_name(*to))
+            }
+            Self::Assigned { to } => match to {
+                Some(_) => "变更了负责人".into(),
+                None => "取消了负责人".into(),
+            },
+            Self::PriorityChanged { to } => format!("优先级改为 {}", to.label()),
+            Self::TitleChanged { title } => format!("标题改为「{title}」"),
+            Self::BodyChanged => "更新了描述".into(),
+            Self::LabelAdded { .. } => "加了标签".into(),
+            Self::LabelRemoved { .. } => "移除了标签".into(),
+            Self::Commented { .. } => "评论了".into(),
+            Self::ParentChanged { .. } => "变更了父任务".into(),
+            Self::RunStarted { .. } => "开始执行".into(),
+            Self::RunFinished { ok, .. } => {
+                if *ok {
+                    "执行完成".into()
+                } else {
+                    "执行失败".into()
+                }
+            }
+            Self::ReviewSubmitted { verdict, .. } => match verdict {
+                ReviewVerdict::Approved => "通过评审".into(),
+                ReviewVerdict::ChangesRequested => "要求修改".into(),
+                ReviewVerdict::Commented => "留下评审意见".into(),
+            },
+            Self::AutopilotFired { .. } => "由自动驾驶创建".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Activity {
+    pub id: ActivityId,
+    pub issue_id: IssueId,
+    pub actor: Option<MemberId>,
+    pub at: i64,
+    pub kind: ActivityKind,
+}
+
+impl Activity {
+    pub fn new(issue_id: IssueId, actor: Option<MemberId>, kind: ActivityKind) -> Self {
+        Self {
+            id: ActivityId::new(),
+            issue_id,
+            actor,
+            at: now_ms(),
+            kind,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workflow::default_states;
+
+    fn fixture() -> (Issue, Vec<WorkflowState>) {
+        let ws = WorkspaceId::new();
+        let states = default_states(ws);
+        let issue = Issue::new(ws, None, 1, "写文档", states[1].id);
+        (issue, states)
+    }
+
+    #[test]
+    fn transition_updates_closed_at() {
+        let (mut issue, states) = fixture();
+        let (from, to) = issue
+            .transition_to_category(&states, StateCategory::InProgress)
+            .unwrap();
+        assert_eq!(from.category, StateCategory::Todo);
+        assert_eq!(to.category, StateCategory::InProgress);
+        assert!(issue.closed_at.is_none());
+
+        issue
+            .transition_to_category(&states, StateCategory::Done)
+            .unwrap();
+        assert!(issue.closed_at.is_some());
+    }
+
+    #[test]
+    fn reopening_clears_closed_at() {
+        let (mut issue, states) = fixture();
+        issue
+            .transition_to_category(&states, StateCategory::Done)
+            .unwrap();
+        assert!(issue.closed_at.is_some());
+        issue
+            .transition_to_category(&states, StateCategory::InProgress)
+            .unwrap();
+        assert!(issue.closed_at.is_none());
+    }
+
+    #[test]
+    fn illegal_transition_is_rejected() {
+        let (mut issue, states) = fixture();
+        // 排队中的任务不能直接跳进「待评审」，必须先执行
+        let err = issue
+            .transition_to_category(&states, StateCategory::InReview)
+            .unwrap_err();
+        assert!(matches!(err, CoreError::IllegalTransition { .. }));
+    }
+
+    #[test]
+    fn unknown_state_id_is_not_found() {
+        let (mut issue, states) = fixture();
+        let err = issue.transition(&states, StateId::new()).unwrap_err();
+        assert!(matches!(err, CoreError::NotFound { .. }));
+    }
+
+    #[test]
+    fn position_between_midpoints() {
+        assert_eq!(Issue::position_between(Some(1.0), Some(2.0), 0.0), 1.5);
+        assert_eq!(Issue::position_between(Some(3.0), None, 0.0), 4.0);
+        assert_eq!(Issue::position_between(None, Some(3.0), 0.0), 2.0);
+        assert_eq!(Issue::position_between(None, None, 7.0), 7.0);
+    }
+
+    #[test]
+    fn mentions_match_member_names() {
+        let ws = WorkspaceId::new();
+        let alice = crate::org::Member::human(ws, "alice", None, crate::org::Role::Member);
+        let bob = crate::org::Member::human(ws, "bob", None, crate::org::Role::Member);
+        let issue_id = IssueId::new();
+        let c = Comment::new(issue_id, Some(alice.id), "@bob 这个你来看下");
+        let found = c.mentions(&[alice.clone(), bob.clone()]);
+        assert_eq!(found, vec![bob.id]);
+    }
+
+    #[test]
+    fn relation_inverse_is_symmetric() {
+        for k in [
+            RelationKind::Blocks,
+            RelationKind::BlockedBy,
+            RelationKind::Relates,
+            RelationKind::Duplicates,
+        ] {
+            assert_eq!(k.inverse().inverse(), k);
+        }
+    }
+}

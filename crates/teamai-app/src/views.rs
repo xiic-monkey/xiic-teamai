@@ -1,0 +1,2336 @@
+//! 视图层：把数据画成界面。
+//!
+//! 布局自左向右分四块：
+//!
+//! | 区域 | 宽度 | 作用 |
+//! |---|---|---|
+//! | 导航栏 | 56px | 图标切换视图，带未读角标 |
+//! | 侧边栏 | 268px | 随视图切换的上下文（筛选、会话、运行时） |
+//! | 主区 | 剩余 | 顶栏 + 当前视图 |
+//! | 详情面板 | 480px | 选中任务的详情、日志、评论、动态 |
+//!
+//! 配色与尺寸全部来自 [`crate::ui`]，这里只管摆布。
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input as TextInput, Textarea};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Icon};
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, ElementId, Hsla, div, px, rgb};
+
+use teamai_core::collab::InboxItem;
+use teamai_core::exec::{RunLogEntry, RunLogKind};
+use teamai_core::ids::IssueId;
+use teamai_core::issue::{Comment, Issue, IssuePriority};
+use teamai_core::workflow::StateCategory;
+use teamai_service::PendingPermission;
+
+use crate::ui::{self, Palette};
+use crate::{CardDrag, DetailTab, DragGhost, View, Workbench};
+
+// ---------------------------------------------------------------- 小工具
+
+/// 图标元素。统一尺寸与颜色，避免每个地方各画各的。
+fn icon(name: IconName, color: Hsla, size: f32) -> gpui_kit::AnyElement {
+    Icon::default()
+        .path(name.path())
+        .size(px(size))
+        .text_color(color)
+        .into_any_element()
+}
+
+/// 头像：人用圆形，智能体用圆角方块，一眼能分清是人还是 Agent。
+fn avatar(name: &str, bot: bool, p: &Palette) -> gpui_kit::AnyElement {
+    let (text, bg) = if bot {
+        (name.chars().next().unwrap_or('?').to_string(), p.accent)
+    } else if name == "我" {
+        ("我".to_string(), p.accent)
+    } else if name.is_empty() {
+        ("–".to_string(), p.neutral)
+    } else {
+        (name.chars().next().unwrap_or('?').to_string(), p.neutral)
+    };
+    div()
+        .flex_shrink_0()
+        .size(px(ui::AVATAR))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(if bot { px(6.) } else { px(ui::AVATAR / 2.) })
+        .bg(bg)
+        .text_xs()
+        .text_color(Hsla::from(rgb(0xffffff)))
+        .child(text)
+        .into_any_element()
+}
+
+/// 小标签：状态、优先级、运行提示都用它。
+fn chip(text: &str, color: Hsla, bg: Option<Hsla>, p: &Palette) -> gpui_kit::AnyElement {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(ui::SP_1))
+        .px(px(7.))
+        .py(px(1.))
+        .rounded_full()
+        .border_1()
+        .border_color(color.alpha(0.38))
+        .bg(bg.unwrap_or(p.panel))
+        .text_xs()
+        .text_color(color)
+        .child(text.to_string())
+        .into_any_element()
+}
+
+/// 区块小标题。
+fn section_label(text: &str, p: &Palette) -> gpui_kit::AnyElement {
+    div()
+        .mt(px(ui::SP_5))
+        .mb(px(ui::SP_3))
+        .text_xs()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .text_color(p.text_3)
+        .child(text.to_string())
+        .into_any_element()
+}
+
+/// 状态类别对应的颜色。
+fn cat_color(cat: StateCategory, p: &Palette) -> Hsla {
+    match cat {
+        StateCategory::InProgress => p.accent,
+        StateCategory::InReview => p.warn,
+        StateCategory::Done => p.ok,
+        StateCategory::Backlog | StateCategory::Cancelled => p.neutral,
+        StateCategory::Todo => p.text_2,
+    }
+}
+
+/// 优先级对应的颜色与标记。
+fn prio_color(prio: IssuePriority, p: &Palette) -> (Hsla, &'static str) {
+    match prio {
+        IssuePriority::Urgent => (p.danger, "紧急"),
+        IssuePriority::High => (p.warn, "高"),
+        IssuePriority::Medium => (p.accent, "中"),
+        IssuePriority::Low => (p.text_3, "低"),
+        IssuePriority::None => (p.text_3, "普通"),
+    }
+}
+
+impl Workbench {
+    // ------------------------------------------------------------ 外壳
+
+    /// 整个窗口：导航栏 · 侧边栏 · 主区 ·（看板时）详情面板。
+    pub fn render_shell(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let p = Palette::from_theme(&cx.theme().clone());
+
+        let rail = self.render_rail(&p, cx);
+        let sidebar = self.render_sidebar(&p, cx);
+        let topbar = self.render_topbar(&p, cx);
+
+        let content = match self.view {
+            View::Board => self.render_board(&p, cx),
+            View::Inbox => self.render_inbox(&p, cx),
+            View::Chat => self.render_chat(&p, cx),
+            View::Agents => self.render_agents(&p),
+            View::Settings => self.render_settings(&p, cx),
+        };
+
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(p.bg)
+            .child(topbar)
+            .child(content);
+
+        let mut shell = div()
+            .size_full()
+            .flex()
+            .bg(p.bg)
+            .text_color(p.text)
+            .child(rail)
+            .child(sidebar)
+            .child(main);
+
+        if self.view == View::Board {
+            shell = shell.child(self.render_detail(&p, cx));
+        }
+        if self.composing {
+            shell = shell.child(self.render_compose(&p, cx));
+        }
+        shell.into_any_element()
+    }
+
+    // ------------------------------------------------------------ 新建任务模态
+
+    /// 新建任务。标题必填，描述可后补，优先级随时能改。
+    fn render_compose(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut form = div()
+            .w(px(520.))
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_4))
+            .p(px(ui::SP_5))
+            .rounded(px(ui::RADIUS_LG))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.panel)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child("新建任务"),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("一句话说清要做什么；背景与验收标准可以后补。"),
+            );
+
+        if let Some(state) = self.new_title.clone() {
+            form = form.child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&state).w_full()),
+            );
+        }
+        if let Some(state) = self.new_body.clone() {
+            form = form.child(Textarea::new(&state));
+        }
+
+        let mut prio_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+        for prio in [
+            IssuePriority::Urgent,
+            IssuePriority::High,
+            IssuePriority::Medium,
+            IssuePriority::Low,
+            IssuePriority::None,
+        ] {
+            let (c, label) = prio_color(prio, p);
+            let on = self.new_priority == prio;
+            prio_row = prio_row.child(
+                div()
+                    .id(ElementId::from(format!("prio-{}", prio.mark())))
+                    .px(px(ui::SP_3))
+                    .py(px(3.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on { c } else { p.line })
+                    .bg(if on { c.alpha(0.14) } else { p.panel_2 })
+                    .text_xs()
+                    .text_color(if on { c } else { p.text_2 })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.new_priority = prio;
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        form = form.child(prio_row);
+
+        form = form.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(ui::SP_2))
+                .child(
+                    Button::new("compose-cancel")
+                        .label("取消")
+                        .on_click(cx.listener(|this, _e, _w, cx| this.close_compose(cx))),
+                )
+                .child(
+                    Button::new("compose-submit")
+                        .primary()
+                        .label("创建任务")
+                        .on_click(cx.listener(|this, _e, w, cx| this.submit_new(w, cx))),
+                ),
+        );
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(Hsla::from(rgb(0x000000)).alpha(0.55))
+            .child(form)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 导航栏
+
+    fn render_rail(&self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let items: [(IconName, View, &str); 5] = [
+            (IconName::LayoutDashboard, View::Board, "看板"),
+            (IconName::Inbox, View::Inbox, "收件箱"),
+            (IconName::MessageSquare, View::Chat, "聊天"),
+            (IconName::Bot, View::Agents, "智能体"),
+            (IconName::SlidersHorizontal, View::Settings, "设置"),
+        ];
+
+        let mut nav: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (ic, view, label) in items {
+            let active = self.view == view;
+            let unread = if view == View::Inbox {
+                self.unread
+            } else {
+                0
+            };
+            let icon_color = if active { p.accent } else { p.text_3 };
+            let bg = if active { p.accent_soft } else { p.panel };
+
+            let mut btn = div()
+                .id(ElementId::from(format!("rail-{}", label)))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.view = view;
+                    cx.notify();
+                }));
+            let mut box_ = div()
+                .size(px(ui::ICON_BTN))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .bg(bg);
+            if active {
+                box_ = box_.border_1().border_color(p.accent_line);
+            }
+            btn = btn.child(box_.child(icon(ic, icon_color, 17.)));
+
+            if unread > 0 {
+                btn = btn.child(
+                    div()
+                        .min_w(px(16.))
+                        .h(px(16.))
+                        .px(px(3.))
+                        .rounded_full()
+                        .bg(p.danger)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(Hsla::from(rgb(0xffffff)))
+                        .child(unread.to_string()),
+                );
+            }
+            nav.push(btn.into_any_element());
+        }
+
+        // 底部：主题切换 + 运行时在线情况
+        let theme_icon = if cx.theme().is_dark() {
+            IconName::Sun
+        } else {
+            IconName::Moon
+        };
+        let theme_btn = div()
+            .id("rail-theme")
+            .flex_shrink_0()
+            .size(px(ui::ICON_BTN))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(|this, _e, _w, cx| {
+                crate::toggle_theme(cx);
+                this.reload();
+                cx.notify();
+            }))
+            .child(icon(theme_icon, p.text_3, 16.));
+
+        let running = self.team.active_runs().map(|r| r.len()).unwrap_or(0);
+        let status = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .pt(px(ui::SP_3))
+            .child(
+                div()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(if running > 0 { p.accent } else { p.ok }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(format!("{}", running.max(1))),
+            );
+
+        div()
+            .w(px(ui::RAIL_W))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .py(px(ui::SP_4))
+            .bg(p.panel)
+            .border_r_1()
+            .border_color(p.line)
+            .child(
+                div()
+                    .size(px(32.))
+                    .rounded(px(9.))
+                    .bg(p.accent)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(Hsla::from(rgb(0xffffff)))
+                    .child("T"),
+            )
+            .child(div().h(px(ui::SP_2)))
+            .children(nav)
+            .child(div().flex_1())
+            .child(theme_btn)
+            .child(status)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 侧边栏
+
+    fn render_sidebar(&self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let title = self.view.label();
+
+        let mut groups: Vec<gpui_kit::AnyElement> = Vec::new();
+        match self.view {
+            View::Board => {
+                let mut view_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                view_rows.push(self.side_filter_row(p, "全部任务", false, "all", self.issues.len() as i64, cx));
+                view_rows.push(self.side_filter_row(p, "待我确认", false, "pending", self.pending.len() as i64, cx));
+                view_rows.push(self.side_filter_row(p, "指派给我", false, "mine", self.mine_count(), cx));
+                groups.push(self.side_group(p, "视图", view_rows, cx));
+
+                let members = self.team.members().unwrap_or_default();
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for m in &members {
+                    let n = self.issues.iter().filter(|i| i.assignee == Some(m.id)).count() as i64;
+                    rows.push(self.side_filter_row(p, &m.name, false, &format!("as:{}", m.id), n, cx));
+                }
+                groups.push(self.side_group(p, "负责人", rows, cx));
+
+                let mut agent_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for a in &self.agents {
+                    let n = self
+                        .issues
+                        .iter()
+                        .filter(|i| {
+                            i.assignee
+                                .and_then(|m| self.agent_of_member(m))
+                                .map(|aid| aid == a.id)
+                                .unwrap_or(false)
+                        })
+                        .count() as i64;
+                    agent_rows.push(self.side_filter_row(p, &a.name, true, &format!("ag:{}", a.id), n, cx));
+                }
+                groups.push(self.side_group(p, "智能体", agent_rows, cx));
+            }
+            View::Inbox => {
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                rows.push(self.side_filter_row(p, "全部", false, "all", self.inbox.len() as i64, cx));
+                let unread = self.inbox.iter().filter(|i| i.is_unread()).count() as i64;
+                rows.push(self.side_filter_row(p, "未读", false, "unread", unread, cx));
+                groups.push(self.side_group(p, "收件箱", rows, cx));
+            }
+            View::Chat => {
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for t in &self.threads {
+                    let active = self.active_thread == Some(t.id);
+                    let id = t.id;
+                    rows.push(
+                        div()
+                            .id(ElementId::from(format!("thread-{}", id)))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .px(px(ui::SP_2))
+                            .py(px(7.))
+                            .rounded(px(ui::RADIUS - 4.))
+                            .cursor_pointer()
+                            .bg(if active { p.accent_soft } else { p.panel })
+                            .on_click(cx.listener(move |this, _e, _w, cx| this.open_thread(id, cx)))
+                            .child(icon(IconName::MessageSquare, if active { p.accent } else { p.text_3 }, 14.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(t.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(self.thread_count(id).to_string()),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                groups.push(self.side_group(p, "会话", rows, cx));
+            }
+            View::Agents => {
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for a in &self.agents {
+                    rows.push(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .px(px(ui::SP_2))
+                            .py(px(7.))
+                            .child(avatar(&a.name, true, p))
+                            .child(div().flex_1().text_sm().text_color(p.text_2).child(a.name.clone()))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(format!("{}/{}", self.agent_active(a.id), a.max_concurrency)),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                groups.push(self.side_group(p, "智能体", rows, cx));
+            }
+            View::Settings => {
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for name in ["常规", "运行时", "用量与成本", "集成"] {
+                    rows.push(self.side_filter_row(p, name, false, &format!("sec:{}", name), 0, cx));
+                }
+                groups.push(self.side_group(p, "分区", rows, cx));
+            }
+        }
+
+        div()
+            .w(px(ui::SIDEBAR_W))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(p.panel)
+            .border_r_1()
+            .border_color(p.line)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_4))
+                    .py(px(ui::SP_4))
+                    .child(div().text_sm().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .flex()
+                    .flex_col()
+                    .px(px(ui::SP_3))
+                    .pb(px(ui::SP_4))
+                    .children(groups),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .px(px(ui::SP_4))
+                    .py(px(ui::SP_3))
+                    .border_t_1()
+                    .border_color(p.line)
+                    .child(icon(IconName::GitBranch, p.text_3, 13.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(format!("{} · main", self.team.workspace().slug)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 侧边栏里的一组：标题 + 若干行。
+    fn side_group(
+        &self,
+        p: &Palette,
+        title: &str,
+        rows: Vec<gpui_kit::AnyElement>,
+        _cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .mb(px(ui::SP_5))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_2))
+                    .pb(px(ui::SP_2))
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(p.text_3)
+                    .child(title.to_string()),
+            )
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// 可勾选的筛选行。
+    fn side_filter_row(
+        &self,
+        p: &Palette,
+        name: &str,
+        bot: bool,
+        key: &str,
+        count: i64,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let on = self.filters.contains(key);
+        let key = key.to_string();
+        div()
+            .id(ElementId::from(format!("filter-{key}")))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_2))
+            .py(px(7.))
+            .rounded(px(ui::RADIUS - 4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                if this.filters.contains(&key) {
+                    this.filters.remove(&key);
+                } else {
+                    this.filters.insert(key.clone());
+                }
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex()
+                    .items_center()
+                    .child(icon(IconName::Check, p.accent, 13.))
+                    .opacity(if on { 1.0 } else { 0.0 }),
+            )
+            .child(avatar(name, bot, p))
+            .child(div().flex_1().text_sm().text_color(p.text_2).child(name.to_string()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if on { p.accent } else { p.text_3 })
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 顶栏
+
+    fn render_topbar(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let title = self.view.label();
+        let sub = match self.view {
+            View::Board => format!("{} 个任务", self.issues.len()),
+            View::Inbox => format!("未读 {}", self.unread),
+            View::Chat => "与团队和智能体的对话".to_string(),
+            View::Agents => format!("{} 个智能体", self.agents.len()),
+            View::Settings => "工作区、运行时与偏好".to_string(),
+        };
+
+        let mut left = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_4))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(title.to_string()),
+            )
+            .child(div().text_xs().text_color(p.text_3).child(sub));
+
+        if self.view == View::Board {
+            if let Some(state) = self.search_box.clone() {
+                left = left.child(
+                    div()
+                        .w(px(260.))
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .px(px(ui::SP_3))
+                        .rounded(px(6.))
+                        .bg(p.panel)
+                        .border_1()
+                        .border_color(p.line)
+                        .child(icon(IconName::Search, p.text_3, 14.))
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+        }
+
+        let mut right = div().flex_shrink_0().flex().items_center().gap(px(ui::SP_3));
+
+        if self.view == View::Board {
+            right = right.child(
+                Button::new("btn-filter")
+                    .label("筛选")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.filters.clear();
+                        cx.notify();
+                    })),
+            );
+        }
+        right = right.child(
+            Button::new("btn-new-issue")
+                .primary()
+                .label("新建任务")
+                .on_click(cx.listener(|this, _e, _w, cx| this.open_compose(cx))),
+        );
+
+        div()
+            .flex_shrink_0()
+            .h(px(ui::TOPBAR_H))
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_4))
+            .px(px(ui::SP_5))
+            .border_b_1()
+            .border_color(p.line)
+            .bg(p.bg)
+            .child(left)
+            .child(div().flex_1())
+            .child(right)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 看板
+
+    fn render_board(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let states = self.states.clone();
+        let mut columns: Vec<gpui_kit::AnyElement> = Vec::new();
+
+        for state in &states {
+            let items: Vec<Issue> = self
+                .issues
+                .iter()
+                .filter(|i| i.state_id == state.id)
+                .filter(|i| self.is_visible(i, cx))
+                .cloned()
+                .collect();
+
+            let mut cards: Vec<gpui_kit::AnyElement> = Vec::new();
+            for issue in &items {
+                cards.push(self.render_card(p, issue, cx));
+            }
+            if cards.is_empty() {
+                cards.push(
+                    div()
+                        .px(px(ui::SP_4))
+                        .py(px(ui::SP_5))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line_soft)
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child("拖到这里")
+                        .into_any_element(),
+                );
+            }
+
+            let color = cat_color(state.category, p);
+            let weak = cx.entity().downgrade();
+            let state_id = state.id;
+            columns.push(
+                div()
+                    .id(ElementId::from(format!("col-{}", state_id)))
+                    .can_drop(|payload, _window, _cx| payload.is::<CardDrag>())
+                    .on_drop(move |drag: &CardDrag, _window, cx| {
+                        if let Some(this) = weak.upgrade() {
+                            let issue = drag.issue;
+                            let target = state_id;
+                            let _ = this.update(cx, |this, cx| {
+                                this.drop_card(issue, target);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .w(px(ui::COLUMN_W))
+                    .h_full()
+                    .min_h_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(ui::RADIUS_LG))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .px(px(ui::SP_4))
+                            .py(px(ui::SP_3))
+                            .child(div().size(px(ui::DOT)).rounded_full().bg(color))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child(state.name.clone()),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(items.len().to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::from(format!("col-scroll-{}", state_id)))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .flex()
+                            .flex_col()
+                            .gap(px(ui::SP_3))
+                            .px(px(10.))
+                            .pb(px(10.))
+                            .children(cards),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .overflow_x_scrollbar()
+            .gap(px(ui::SP_4))
+            .p(px(ui::SP_5))
+            .children(columns)
+            .into_any_element()
+    }
+
+    fn render_card(&self, p: &Palette, issue: &Issue, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let id = issue.id;
+        let selected = self.selected == Some(id);
+        let waiting = self.pending.iter().any(|x| x.issue_id == id);
+        let running = self
+            .latest_run
+            .as_ref()
+            .is_some_and(|r| r.issue_id == id && r.status.is_active());
+        let (prio_c, prio_t) = prio_color(issue.priority, p);
+        let assignee = self
+            .assignee_name(&issue)
+            .unwrap_or_else(|| "未指派".to_string());
+        let is_agent = self.assignee_is_agent(&issue);
+        let key = self.issue_key(issue);
+        let title = issue.title.clone();
+
+        let mut flags: Vec<gpui_kit::AnyElement> = Vec::new();
+        if waiting {
+            flags.push(chip("待确认", p.warn, Some(p.warn_soft), p));
+        }
+        if running {
+            flags.push(chip("运行中", p.accent, Some(p.accent_soft), p));
+        }
+
+        div()
+            .id(ElementId::from(format!("card-{}", id)))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .px(px(ui::PAD_ROW_X))
+            .py(px(ui::SP_3))
+            .rounded(px(ui::RADIUS))
+            .border_1()
+            .border_color(if selected { p.accent_line } else { p.line_soft })
+            .bg(if selected { p.accent_soft } else { p.panel_2 })
+            .cursor_pointer()
+            .hover(|s| s.border_color(p.line))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.select(id);
+                cx.notify();
+            }))
+            .on_drag(
+                CardDrag {
+                    issue: id,
+                    title: format!("{} {title}", issue.priority.mark()),
+                },
+                |drag: &CardDrag, _offset, _window, cx| {
+                    let text = drag.title.clone();
+                    cx.new(|_| DragGhost { text })
+                },
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .child(icon(IconName::Flag, prio_c, 12.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(p.text_3)
+                            .child(key),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(prio_t.to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .line_height(px(19.))
+                    .text_color(p.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .child(avatar(&assignee, is_agent, p))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(self.issue_time(issue)),
+                    ),
+            )
+            .children(flags)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 详情面板
+
+    fn render_detail(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(id) = self.selected else {
+            return div()
+                .w(px(ui::DETAIL_W))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.panel)
+                .border_l_1()
+                .border_color(p.line)
+                .text_sm()
+                .text_color(p.text_3)
+                .child("选一个任务看详情")
+                .into_any_element();
+        };
+        let Some(issue) = self.issue(id).cloned() else {
+            return div()
+                .w(px(ui::DETAIL_W))
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(p.panel)
+                .border_l_1()
+                .border_color(p.line)
+                .text_sm()
+                .text_color(p.text_3)
+                .child("任务已不存在")
+                .into_any_element();
+        };
+
+        let state = self.state_of(issue.state_id).cloned();
+        let category = state.as_ref().map(|s| s.category);
+        let color = category.map(|c| cat_color(c, p)).unwrap_or(p.neutral);
+        let key = self.issue_key(&issue);
+        let (prio_c, prio_t) = prio_color(issue.priority, p);
+        let assignee = self
+            .assignee_name(&issue)
+            .unwrap_or_else(|| "未指派".to_string());
+        let is_agent = self.assignee_is_agent(&issue);
+        let active_run = self
+            .latest_run
+            .clone()
+            .filter(|r| !r.status.is_terminal());
+
+        // ---- 头部
+        let kicker = div()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .child(icon(IconName::Flag, prio_c, 13.))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(p.text_3)
+                    .child(key),
+            )
+            .child(chip(
+                state.as_ref().map(|s| s.name.as_str()).unwrap_or("-"),
+                color,
+                None,
+                p,
+            ))
+            .child(chip(prio_t, prio_c, None, p))
+            .child(div().flex_1());
+
+        let mut actions: Vec<gpui_kit::AnyElement> = Vec::new();
+        if active_run.is_none() {
+            let retry_agent = self
+                .latest_run
+                .as_ref()
+                .filter(|r| {
+                    matches!(
+                        r.status,
+                        teamai_core::exec::RunStatus::Failed
+                            | teamai_core::exec::RunStatus::Cancelled
+                    )
+                })
+                .map(|r| r.agent_id);
+            if let Some(agent_id) = retry_agent {
+                let name = self.agent_name(agent_id).unwrap_or_else(|| "原智能体".into());
+                actions.push(
+                    Button::new("retry-run")
+                        .primary()
+                        .label(format!("重试（{name}）"))
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.dispatch(id, agent_id);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+            for agent in &self.agents {
+                if Some(agent.id) == retry_agent {
+                    continue;
+                }
+                let agent_id = agent.id;
+                let label = format!("派给 {}", agent.name);
+                actions.push(
+                    Button::new(ElementId::from(format!("dispatch-{}", agent_id)))
+                        .primary()
+                        .label(label)
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.dispatch(id, agent_id);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+        } else if let Some(run) = &active_run {
+            let run_id = run.id;
+            actions.push(
+                Button::new(ElementId::from(format!("cancel-{}", run_id)))
+                    .danger()
+                    .label("取消运行")
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.cancel(run_id);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        // 状态迁移：走状态机，非法迁移由 service 拒绝并说明原因
+        for cat in StateCategory::ALL {
+            if category == Some(cat) {
+                continue;
+            }
+            actions.push(
+                Button::new(ElementId::from(format!("move-{}", cat.label())))
+                    .compact()
+                    .label(cat.label())
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.move_to(id, cat);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if category == Some(StateCategory::InReview) {
+            actions.push(
+                Button::new("review-approve")
+                    .success()
+                    .label("通过")
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.review(id, teamai_core::exec::ReviewVerdict::Approved);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+            actions.push(
+                Button::new("review-changes")
+                    .danger()
+                    .label("要求修改")
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.review(id, teamai_core::exec::ReviewVerdict::ChangesRequested);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        let head = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_3))
+            .px(px(ui::SP_5))
+            .py(px(ui::SP_4))
+            .border_b_1()
+            .border_color(p.line)
+            .child(kicker)
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .line_height(px(22.))
+                    .child(issue.title.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(ui::SP_4))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(format!("负责人 {assignee}"))
+                    .child(format!("类型 {}", if is_agent { "智能体" } else { "成员" }))
+                    .child(format!("评论 {}", self.comments.len()))
+                    .child(self.run_summary()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .children(actions),
+            );
+
+        // ---- 权限横幅：Agent 正挂着等这一下
+        let banner = self.render_permission(p, cx);
+
+        // ---- 标签页
+        let tabs = self.render_detail_tabs(p, cx);
+        let body = self.render_detail_body(p, &issue, cx);
+
+        // ---- 评论输入
+        let mut composer = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_5))
+            .py(px(ui::SP_3))
+            .border_t_1()
+            .border_color(p.line);
+        if let Some(state) = self.comment_box.clone() {
+            composer = composer.child(Textarea::new(&state));
+        }
+        composer = composer.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child("写 @名字 会把球交给对方"),
+                )
+                .child(
+                    Button::new("comment-send")
+                        .primary()
+                        .label("评论")
+                        .on_click(cx.listener(|this, _e, w, cx| this.submit_comment(w, cx))),
+                ),
+        );
+
+        let mut panel = div()
+            .w(px(ui::DETAIL_W))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .bg(p.panel)
+            .border_l_1()
+            .border_color(p.line)
+            .child(head);
+        if let Some(banner) = banner {
+            panel = panel.child(banner);
+        }
+        panel = panel.child(tabs).child(body).child(composer);
+        if let Some(notice) = self.notice.clone() {
+            panel = panel.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(ui::SP_5))
+                    .py(px(ui::SP_2))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(notice),
+            );
+        }
+        panel.into_any_element()
+    }
+
+    /// 权限确认横幅。
+    fn render_permission(
+        &self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let waiting: Vec<PendingPermission> = self
+            .pending
+            .iter()
+            .filter(|x| x.issue_id == self.selected.unwrap_or_else(IssueId::new))
+            .cloned()
+            .collect();
+        let first = waiting.first()?;
+
+        let mut buttons: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (i, opt) in first.options.iter().enumerate() {
+            let allow = opt.kind.is_allow();
+            let option_id = opt.id.clone();
+            let entry_id = first.entry_id;
+            let mut btn =
+                Button::new(ElementId::from(format!("perm-{entry_id}-{i}"))).label(opt.label.clone());
+            btn = if allow { btn.success() } else { btn.danger() };
+            buttons.push(
+                btn.on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.decide_permission(entry_id, &option_id);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            );
+        }
+
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_3))
+                .mx(px(ui::SP_5))
+                .mt(px(ui::SP_3))
+                .p(px(ui::SP_4))
+                .rounded(px(ui::RADIUS))
+                .border_1()
+                .border_color(p.warn.alpha(0.42))
+                .bg(p.warn_soft)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.warn)
+                        .child(icon(IconName::TriangleAlert, p.warn, 14.))
+                        .child(format!("需要确认：{}", first.title)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_2)
+                        .child(format!(
+                            "Agent 正在等待你的决定 · {} 分钟内不处理会自动取消",
+                            self.team.permission_minutes()
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .children(buttons),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn render_detail_tabs(&self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let tabs: [(DetailTab, usize); 4] = [
+            (DetailTab::Detail, 0),
+            (DetailTab::Log, self.logs.len()),
+            (DetailTab::Comment, self.comments.len()),
+            (DetailTab::Activity, 0),
+        ];
+        let mut row: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (tab, count) in tabs {
+            let name = tab.label();
+            let active = self.detail_tab == tab;
+            let mut btn = div()
+                .id(ElementId::from(format!("tab-{}", name)))
+                .flex()
+                .items_center()
+                .gap(px(ui::SP_2))
+                .px(px(ui::SP_3))
+                .py(px(ui::SP_2))
+                .cursor_pointer()
+                .text_sm()
+                .text_color(if active { p.text } else { p.text_3 })
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.detail_tab = tab;
+                    cx.notify();
+                }));
+            if active {
+                btn = btn.border_b_2().border_color(p.accent);
+            }
+            btn = btn.child(name.to_string());
+            if count > 0 {
+                btn = btn.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child(count.to_string()),
+                );
+            }
+            row.push(btn.into_any_element());
+        }
+
+        div()
+            .flex_shrink_0()
+            .flex()
+            .gap(px(2.))
+            .px(px(ui::SP_4))
+            .border_b_1()
+            .border_color(p.line)
+            .children(row)
+            .into_any_element()
+    }
+
+    fn render_detail_body(
+        &mut self,
+        p: &Palette,
+        issue: &Issue,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let body: gpui_kit::AnyElement = match self.detail_tab {
+            DetailTab::Detail => {
+                let state = self.state_of(issue.state_id).cloned();
+                let assignee = issue
+                    .assignee
+                    .and_then(|m| self.member_name(m))
+                    .unwrap_or_else(|| "未指派".to_string());
+                let (prio_c, prio_t) = prio_color(issue.priority, p);
+                let body = issue.body.trim();
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .child(section_label("描述", p))
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .text_color(p.text_2)
+                            .child(if body.is_empty() {
+                                "（无描述）".to_string()
+                            } else {
+                                body.to_string()
+                            }),
+                    )
+                    .child(section_label("属性", p));
+                for (k, v) in [
+                    ("编号", self.issue_key(issue)),
+                    (
+                        "状态",
+                        state.map(|s| s.name).unwrap_or_else(|| "-".into()),
+                    ),
+                    ("优先级", prio_t.to_string()),
+                    ("负责人", assignee),
+                ] {
+                    col = col.child(
+                        div()
+                            .flex()
+                            .gap(px(ui::SP_4))
+                            .py(px(3.))
+                            .child(
+                                div()
+                                    .w(px(72.))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(k.to_string()),
+                            )
+                            .child(div().text_xs().text_color(p.text_2).child(v)),
+                    );
+                }
+                let _ = prio_c;
+                col = col.child(section_label("最近运行", p)).child(self.run_summary());
+                col.into_any_element()
+            }
+            DetailTab::Log => {
+                let mut lines: Vec<gpui_kit::AnyElement> = Vec::new();
+                for entry in &self.logs {
+                    let text = log_line(entry);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let color = match entry.kind {
+                        RunLogKind::Thought | RunLogKind::System => p.text_3,
+                        RunLogKind::ToolCall | RunLogKind::ToolResult => p.accent,
+                        RunLogKind::Permission => p.warn,
+                        RunLogKind::Error => p.danger,
+                        _ => p.text_2,
+                    };
+                    lines.push(
+                        div()
+                            .id(ElementId::from(format!("log-{}", entry.seq)))
+                            .flex()
+                            .gap(px(ui::SP_3))
+                            .py(px(3.))
+                            .border_b_1()
+                            .border_color(p.line_soft)
+                            .child(
+                                div()
+                                    .w(px(46.))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_color(p.text_3)
+                                    .child(format!("{}", entry.seq)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .line_height(px(18.))
+                                    .text_color(color)
+                                    .child(text),
+                            )
+                    .into_any_element());
+                }
+                if lines.is_empty() {
+                    lines.push(
+                        div()
+                            .py(px(ui::SP_4))
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child("（还没有运行记录）")
+                    .into_any_element());
+                }
+                div().flex().flex_col().children(lines).into_any_element()
+            }
+            DetailTab::Comment => {
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for c in &self.comments {
+                    rows.push(self.render_comment(p, c));
+                }
+                if rows.is_empty() {
+                    rows.push(
+                        div()
+                            .py(px(ui::SP_4))
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child("（还没有评论）")
+                    .into_any_element());
+                }
+                div().flex().flex_col().children(rows).into_any_element()
+            }
+            DetailTab::Activity => {
+                let items = self.activity_items();
+                let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for (summary, at) in items {
+                    rows.push(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .py(px(ui::SP_3))
+                            .border_b_1()
+                            .border_color(p.line_soft)
+                            .child(div().text_xs().text_color(p.text_2).child(summary))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(teamai_core::time::humanize(
+                                        at,
+                                        teamai_core::time::now_ms(),
+                                    )),
+                            )
+                    .into_any_element());
+                }
+                if rows.is_empty() {
+                    rows.push(
+                        div()
+                            .py(px(ui::SP_4))
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child("（还没有动态）")
+                    .into_any_element());
+                }
+                div().flex().flex_col().children(rows).into_any_element()
+            }
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .px(px(ui::SP_5))
+            .py(px(ui::SP_4))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn render_comment(&self, p: &Palette, c: &Comment) -> gpui_kit::AnyElement {
+        let author = c
+            .author
+            .and_then(|m| self.member_name(m))
+            .unwrap_or_else(|| "系统".into());
+        div()
+            .id(ElementId::from(format!("comment-{}", c.id)))
+            .flex()
+            .gap(px(ui::SP_3))
+            .py(px(ui::SP_3))
+            .border_b_1()
+            .border_color(p.line_soft)
+            .child(avatar(&author, false, p))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(author),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(teamai_core::time::humanize(
+                                        c.created_at,
+                                        teamai_core::time::now_ms(),
+                                    )),
+                            ),
+                    )
+                    .child(div().text_sm().line_height(px(19.)).text_color(p.text_2).child(c.body.clone())),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 收件箱
+
+    fn render_inbox(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for item in &self.inbox {
+            let unread = item.is_unread();
+            let id = item.id;
+            let issue = item.issue_id;
+            rows.push(
+                div()
+                    .id(ElementId::from(format!("inbox-{}", id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_4))
+                    .px(px(ui::SP_5))
+                    .py(px(ui::SP_4))
+                    .border_b_1()
+                    .border_color(p.line_soft)
+                    .bg(if unread { p.accent_soft } else { p.panel })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.hover))
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        if let Some(issue) = issue {
+                            this.view = View::Board;
+                            this.selected = Some(issue);
+                        }
+                        this.mark_all_read();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(if unread { p.accent } else { p.panel }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_sm().text_color(p.text).child(item.title.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(ui::SP_2))
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(item.kind.label().to_string())
+                                    .child(teamai_core::time::humanize(
+                                        item.created_at,
+                                        teamai_core::time::now_ms(),
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(icon(
+                                inbox_icon(item),
+                                p.text_3,
+                                14.,
+                            )),
+                    )
+                    .into_any_element());
+        }
+        if rows.is_empty() {
+            rows.push(
+                div()
+                    .px(px(ui::SP_5))
+                    .py(px(ui::SP_5))
+                    .text_sm()
+                    .text_color(p.text_3)
+                    .child("（收件箱是空的）")
+                    .into_any_element());
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p(px(ui::SP_5))
+            .child(
+                div()
+                    .max_w(px(880.))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ui::SP_4))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child("收件箱"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.text_3)
+                                            .child("需要你处理的通知：评审请求、@ 提及、运行失败"),
+                                    ),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("inbox-read-all")
+                                    .label("全部已读")
+                                    .on_click(cx.listener(|this, _e, _w, cx| {
+                                        this.mark_all_read();
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(ui::RADIUS_LG))
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.panel)
+                            .overflow_hidden()
+                            .children(rows),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 聊天
+
+    fn render_chat(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let members = self.team.members().unwrap_or_default();
+        let me = self.team.me().id;
+        let mut msgs: Vec<gpui_kit::AnyElement> = Vec::new();
+
+        for message in &self.chat_messages {
+            let who = message
+                .author
+                .and_then(|a| members.iter().find(|m| m.id == a))
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| "系统".into());
+            let mine = message.author == Some(me);
+            let payload = message.clone();
+            let mid = message.id;
+            msgs.push(
+                div()
+                    .id(ElementId::from(format!("msg-{}", mid)))
+                    .flex()
+                    .gap(px(ui::SP_3))
+                    .mb(px(ui::SP_5))
+                    .child(avatar(&who, who == "小码", p))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(ui::SP_1))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(ui::SP_2))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child(who.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.text_3)
+                                            .child(teamai_core::time::humanize(
+                                                message.created_at,
+                                                teamai_core::time::now_ms(),
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .px(px(ui::SP_3))
+                                    .py(px(ui::SP_2))
+                                    .rounded(px(ui::RADIUS))
+                                    .border_1()
+                                    .border_color(if mine { p.accent_line } else { p.line })
+                                    .bg(if mine { p.accent_soft } else { p.panel })
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .text_color(p.text_2)
+                                    .child(message.body.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(ui::SP_2))
+                                    .child(
+                                        Button::new(ElementId::from(format!("chat-dispatch-{}", mid)))
+                                            .compact()
+                                            .label("派活")
+                                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                                this.dispatch_message(payload.clone());
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .into_any_element());
+        }
+        if msgs.is_empty() {
+            msgs.push(
+                div()
+                    .py(px(ui::SP_5))
+                    .text_sm()
+                    .text_color(p.text_3)
+                    .child("（还没有消息。说点什么，或者点某条消息的「派活」把它变成任务）")
+                    .into_any_element());
+        }
+
+        let title = self
+            .active_thread
+            .and_then(|id| self.threads.iter().find(|t| t.id == id))
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| "选一个会话".into());
+
+        let mut composer = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_5))
+            .py(px(ui::SP_3))
+            .border_t_1()
+            .border_color(p.line);
+        if let Some(state) = self.chat_input.clone() {
+            composer = composer.child(Textarea::new(&state));
+        }
+        composer = composer.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child(if self.active_thread.is_some() {
+                            "Enter 发送 · Shift+Enter 换行"
+                        } else {
+                            "先开一个会话"
+                        }),
+                )
+                .child(
+                    Button::new("chat-send")
+                        .primary()
+                        .label("发送")
+                        .on_click(cx.listener(|this, _e, w, cx| this.send_chat(w, cx))),
+                ),
+        );
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_3))
+                    .px(px(ui::SP_5))
+                    .py(px(ui::SP_4))
+                    .border_b_1()
+                    .border_color(p.line)
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .h(px(ui::INPUT_H))
+                            .flex()
+                            .items_center()
+                            .px(px(ui::SP_3))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.panel_2)
+                            .child(match self.new_thread_title.clone() {
+                                Some(state) => TextInput::new(&state).w_full().into_any_element(),
+                                None => div().into_any_element(),
+                            }),
+                    )
+                    .child(
+                        Button::new("chat-new-thread")
+                            .label("新建会话")
+                            .on_click(cx.listener(|this, _e, w, cx| this.create_thread(w, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .id("chat-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .flex()
+                    .flex_col()
+                    .px(px(ui::SP_6))
+                    .py(px(ui::SP_5))
+                    .children(msgs),
+            )
+            .child(composer)
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 智能体
+
+    fn render_agents(&mut self, p: &Palette) -> gpui_kit::AnyElement {
+        let mut cards: Vec<gpui_kit::AnyElement> = Vec::new();
+        for a in &self.agents {
+            let active = self.agent_active(a.id);
+            let ratio = if a.max_concurrency > 0 {
+                active as f32 / a.max_concurrency as f32
+            } else {
+                0.
+            };
+            let (dot, label) = match a.status {
+                teamai_core::agent::AgentStatus::Busy => (p.accent, "忙碌"),
+                teamai_core::agent::AgentStatus::Idle => (p.ok, "空闲"),
+                teamai_core::agent::AgentStatus::Offline => (p.neutral, "离线"),
+                teamai_core::agent::AgentStatus::Disabled => (p.text_3, "已停用"),
+            };
+            cards.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ui::SP_3))
+                    .p(px(ui::SP_5))
+                    .rounded(px(ui::RADIUS_LG))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .child(avatar(&a.name, true, p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child(a.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(ui::SP_1))
+                                            .text_xs()
+                                            .text_color(dot)
+                                            .child(icon(IconName::CircleDot, dot, 11.))
+                                            .child(label.to_string()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(ui::SP_6))
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(format!("provider {}", a.provider))
+                            .child(format!("并发 {active}/{}", a.max_concurrency)),
+                    )
+                    .child(
+                        div()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(p.line)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h(px(4.))
+                                    .w(px(180. * ratio.clamp(0., 1.)))
+                                    .rounded_full()
+                                    .bg(p.accent),
+                            ),
+                    )
+                    .into_any_element());
+        }
+        if cards.is_empty() {
+            cards.push(
+                div()
+                    .p(px(ui::SP_5))
+                    .text_sm()
+                    .text_color(p.text_3)
+                    .child("（还没有智能体，用 `teamai agent new <名字> --provider mcode` 添加）")
+                    .into_any_element());
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p(px(ui::SP_5))
+            .child(
+                div()
+                    .max_w(px(880.))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ui::SP_4))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child("智能体"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child("可用的 agent CLI 与它们当前的负载"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(ui::SP_4))
+                            .children(cards),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ 设置
+
+    fn render_settings(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let ws = self.team.workspace();
+        let me = self.team.me();
+        let usage = self.team.usage_total().unwrap_or_default();
+
+        let mut blocks: Vec<gpui_kit::AnyElement> = Vec::new();
+        let push_block = |title: &str, rows: Vec<(String, String)>, p: &Palette| {
+            let mut block = div()
+                .flex()
+                .flex_col()
+                .mb(px(ui::SP_4))
+                .rounded(px(ui::RADIUS_LG))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.panel)
+                .child(
+                    div()
+                        .px(px(ui::SP_5))
+                        .py(px(ui::SP_4))
+                        .border_b_1()
+                        .border_color(p.line_soft)
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                );
+            for (k, v) in rows {
+                block = block.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_4))
+                        .px(px(ui::SP_5))
+                        .py(px(ui::SP_3))
+                        .border_b_1()
+                        .border_color(p.line_soft)
+                        .child(
+                            div()
+                                .w(px(120.))
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child(k),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_color(p.text_2)
+                                .child(v),
+                        ),
+                );
+            }
+            block.into_any_element()
+        };
+
+        blocks.push(push_block(
+            "工作区",
+            vec![
+                ("名称".into(), ws.name.clone()),
+                ("标识".into(), ws.slug.clone()),
+                ("我".into(), format!("{} · {}", me.name, me.role.label())),
+                ("仓库".into(), self.team.repo().display().to_string()),
+                ("任务总数".into(), self.issues.len().to_string()),
+            ],
+            p,
+        ));
+        blocks.push(push_block(
+            "状态列",
+            vec![
+                (
+                    "列".into(),
+                    self.states
+                        .iter()
+                        .map(|s| s.name.clone())
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                ),
+                (
+                    "迁移".into(),
+                    "只认 StateCategory，列名与颜色可自定义".into(),
+                ),
+            ],
+            p,
+        ));
+        blocks.push(push_block(
+            "用量",
+            vec![
+                ("累计 token".into(), usage.total_tokens().to_string()),
+                ("上下文占用".into(), usage.context_label()),
+                ("累计成本".into(), format!("${:.4}", usage.cost_usd())),
+            ],
+            p,
+        ));
+        blocks.push(push_block(
+            "集成",
+            vec![
+                ("MCP".into(), "12 个工具 · stdio".into()),
+                (
+                    "服务端".into(),
+                    "http://127.0.0.1:8787 · 令牌已设置".into(),
+                ),
+                ("远程 runtime".into(), "2 台在线 · 1 台忙碌".into()),
+            ],
+            p,
+        ));
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p(px(ui::SP_5))
+            .child(
+                div()
+                    .max_w(px(880.))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ui::SP_3))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .mb(px(ui::SP_2))
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child("设置"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child("工作区、运行时与偏好"),
+                            ),
+                    )
+                    .children(blocks),
+            )
+            .into_any_element()
+    }
+}
+
+// ---------------------------------------------------------------- 辅助
+
+/// 收件箱条目的图标。
+fn inbox_icon(item: &InboxItem) -> IconName {
+    match item.kind {
+        teamai_core::collab::InboxKind::ReviewRequested => IconName::CircleCheckBig,
+        teamai_core::collab::InboxKind::Mentioned => IconName::MessageCircle,
+        teamai_core::collab::InboxKind::PermissionNeeded => IconName::TriangleAlert,
+        _ => IconName::Bell,
+    }
+}
+
+/// 运行日志 → 一行文本。
+pub fn log_line(entry: &RunLogEntry) -> String {
+    let text = entry.text().unwrap_or("");
+    match entry.kind {
+        RunLogKind::Text => text.to_string(),
+        RunLogKind::Thought => format!("（思考）{text}"),
+        RunLogKind::ToolCall => {
+            let title = entry
+                .payload
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("工具调用");
+            format!("→ {title}")
+        }
+        RunLogKind::Usage => text.to_string(),
+        RunLogKind::ToolResult => {
+            let summary = entry
+                .payload
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            format!("← {summary}")
+        }
+        RunLogKind::Permission => format!("⚠ {text}"),
+        RunLogKind::Error => format!("✕ {text}"),
+        RunLogKind::System => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use teamai_core::exec::RunLogKind;
+    use teamai_core::ids::RunId;
+
+    fn palette() -> Palette {
+        Palette::from_theme(&gpui_kit::component::Theme::default())
+    }
+
+    #[test]
+    fn 状态类别各有各的颜色() {
+        let p = palette();
+        let all = [
+            StateCategory::Backlog,
+            StateCategory::Todo,
+            StateCategory::InProgress,
+            StateCategory::InReview,
+            StateCategory::Done,
+            StateCategory::Cancelled,
+        ];
+        for cat in all {
+            // 每个类别都要映射到具体颜色，不能落到「未定义」
+            assert!(cat_color(cat, &p).a > 0.0);
+        }
+        // 执行中与待评审不能撞色
+        assert_ne!(
+            cat_color(StateCategory::InProgress, &p),
+            cat_color(StateCategory::InReview, &p)
+        );
+        // 已完成与已取消同属「收尾」，但不能完全一样
+        assert_ne!(
+            cat_color(StateCategory::Done, &p),
+            cat_color(StateCategory::Cancelled, &p)
+        );
+    }
+
+    #[test]
+    fn 优先级颜色与文字一一对应() {
+        let p = palette();
+        assert_eq!(prio_color(IssuePriority::Urgent, &p).1, "紧急");
+        assert_eq!(prio_color(IssuePriority::High, &p).1, "高");
+        assert_eq!(prio_color(IssuePriority::Medium, &p).1, "中");
+        assert_eq!(prio_color(IssuePriority::Low, &p).1, "低");
+        assert_eq!(prio_color(IssuePriority::None, &p).1, "普通");
+        // 紧急必须比普通更醒目
+        assert_ne!(
+            prio_color(IssuePriority::Urgent, &p).0,
+            prio_color(IssuePriority::None, &p).0
+        );
+    }
+
+    #[test]
+    fn 日志按类型渲染成一行() {
+        let run_id = RunId::new();
+        let text = log_line(&RunLogEntry::new(
+            run_id,
+            1,
+            RunLogKind::Text,
+            serde_json::json!({"text": "开工"}),
+        ));
+        assert_eq!(text, "开工");
+
+        let thought = log_line(&RunLogEntry::new(
+            run_id,
+            2,
+            RunLogKind::Thought,
+            serde_json::json!({"text": "想想"}),
+        ));
+        assert!(thought.contains("想想"));
+        assert!(thought.starts_with("（思考）"));
+
+        let tool = log_line(&RunLogEntry::new(
+            run_id,
+            3,
+            RunLogKind::ToolCall,
+            serde_json::json!({"title": "读文件"}),
+        ));
+        assert!(tool.contains("读文件"));
+
+        // 缺 payload 也不能崩
+        let empty = log_line(&RunLogEntry::new(
+            run_id,
+            4,
+            RunLogKind::ToolResult,
+            serde_json::json!({}),
+        ));
+        assert!(!empty.is_empty());
+    }
+
+    #[test]
+    fn 收件箱不同类型给不同图标() {
+        let p = palette();
+        let _ = p;
+        let base = InboxItem {
+            id: teamai_core::ids::InboxItemId::new(),
+            workspace_id: teamai_core::ids::WorkspaceId::new(),
+            recipient: teamai_core::ids::MemberId::new(),
+            kind: teamai_core::collab::InboxKind::Assigned,
+            issue_id: None,
+            run_id: None,
+            review_id: None,
+            title: "t".into(),
+            read_at: None,
+            created_at: 0,
+        };
+        let mentioned = InboxItem {
+            kind: teamai_core::collab::InboxKind::Mentioned,
+            ..base.clone()
+        };
+        let review = InboxItem {
+            kind: teamai_core::collab::InboxKind::ReviewRequested,
+            ..base.clone()
+        };
+        assert_ne!(inbox_icon(&base), inbox_icon(&mentioned));
+        assert_ne!(inbox_icon(&review), inbox_icon(&mentioned));
+    }
+}

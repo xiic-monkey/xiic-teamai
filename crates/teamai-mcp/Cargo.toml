@@ -1,0 +1,15 @@
+[package]
+name = "teamai-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+teamai-core.workspace = true
+teamai-store.workspace = true
+teamai-service.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tokio.workspace = true

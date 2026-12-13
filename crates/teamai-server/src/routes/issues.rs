@@ -1,0 +1,367 @@
+//! 任务：列表、详情、创建、改字段、改列、评论、评审。
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use teamai_core::exec::{Review, ReviewVerdict, Run};
+use teamai_core::ids::{IssueId, LabelId, MemberId, ProjectId, SquadId, StateId};
+use teamai_core::issue::{Activity, Comment, Issue, IssuePriority};
+use teamai_core::workflow::StateCategory;
+use teamai_service::NewIssue;
+use teamai_store::IssueFilter;
+
+use crate::error::{ApiError, parse_id};
+use crate::routes::{clamp_limit, flag, non_empty, non_empty_str};
+use crate::state::AppState;
+
+// ---------------------------------------------------------------- 列表
+
+#[derive(Debug, Default, Deserialize)]
+pub struct IssueQuery {
+    /// 项目短码或编号
+    pub project: Option<String>,
+    /// 状态列编号，逗号分隔可传多个
+    pub state: Option<String>,
+    pub assignee: Option<String>,
+    pub squad: Option<String>,
+    /// 标题或正文包含该子串
+    pub search: Option<String>,
+    /// 1 / true / yes
+    pub open_only: Option<String>,
+    pub limit: Option<usize>,
+}
+
+impl IssueQuery {
+    fn to_filter(&self) -> Result<IssueFilter, ApiError> {
+        let mut filter = IssueFilter::default();
+        if let Some(p) = non_empty(&self.project) {
+            filter.project_id = Some(parse_id::<ProjectId>(p, "项目")?);
+        }
+        if let Some(s) = non_empty(&self.state) {
+            for part in s.split(',') {
+                let part = part.trim();
+                if !part.is_empty() {
+                    filter.state_ids.push(parse_id::<StateId>(part, "状态列")?);
+                }
+            }
+        }
+        if let Some(a) = non_empty(&self.assignee) {
+            filter.assignee = Some(parse_id::<MemberId>(a, "成员")?);
+        }
+        if let Some(s) = non_empty(&self.squad) {
+            filter.squad_id = Some(parse_id::<SquadId>(s, "小队")?);
+        }
+        filter.search = non_empty(&self.search).map(|s| s.to_string());
+        filter.open_only = flag(self.open_only.as_deref());
+        filter.limit = self.limit;
+        Ok(filter)
+    }
+}
+
+pub async fn list(
+    State(st): State<AppState>,
+    Query(q): Query<IssueQuery>,
+) -> Result<Json<Vec<Issue>>, ApiError> {
+    Ok(Json(st.team.issues(&q.to_filter()?)?))
+}
+
+// ---------------------------------------------------------------- 单条
+
+pub async fn get(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Issue>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    Ok(Json(st.team.issue(id)?))
+}
+
+/// 按 `PROJ-12` 这类短号查。查不到返回 `null` 而不是 404：
+/// 客户端（CLI 的 `teamai issue show`）要区分「编号非法」和「没有这条」。
+pub async fn by_key(
+    State(st): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<Option<Issue>>, ApiError> {
+    Ok(Json(st.team.issue_by_key(&key)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateIssue {
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub project_id: Option<String>,
+    pub state_id: Option<String>,
+    #[serde(default)]
+    pub priority: IssuePriority,
+    pub assignee: Option<String>,
+    pub parent: Option<String>,
+    pub squad_id: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    pub due_at: Option<i64>,
+    pub estimate: Option<i32>,
+}
+
+pub async fn create(
+    State(st): State<AppState>,
+    Json(req): Json<CreateIssue>,
+) -> Result<(StatusCode, Json<Issue>), ApiError> {
+    let mut new = NewIssue::new(req.title).body(req.body);
+    new.priority = req.priority;
+    if let Some(p) = non_empty(&req.project_id) {
+        new.project_id = Some(parse_id::<ProjectId>(p, "项目")?);
+    }
+    if let Some(s) = non_empty(&req.state_id) {
+        new.state_id = Some(parse_id::<StateId>(s, "状态列")?);
+    }
+    if let Some(a) = non_empty(&req.assignee) {
+        new.assignee = Some(parse_id::<MemberId>(a, "成员")?);
+    }
+    if let Some(p) = non_empty(&req.parent) {
+        new.parent = Some(parse_id::<IssueId>(p, "父任务")?);
+    }
+    if let Some(s) = non_empty(&req.squad_id) {
+        new.squad_id = Some(parse_id::<SquadId>(s, "小队")?);
+    }
+    for raw in &req.labels {
+        if let Some(l) = non_empty_str(raw) {
+            new.labels.push(parse_id::<LabelId>(l, "标签")?);
+        }
+    }
+    new.due_at = req.due_at;
+    new.estimate = req.estimate;
+
+    let issue = st.team.create_issue(new)?;
+    Ok((StatusCode::CREATED, Json(issue)))
+}
+
+/// 局部更新。字段缺省 = 不动；显式传 `null` = 清空（assignee / due_at / estimate）。
+#[derive(Debug, Default, Deserialize)]
+pub struct PatchIssue {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub priority: Option<IssuePriority>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub assignee: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub due_at: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub estimate: Option<Option<i32>>,
+}
+
+pub async fn patch(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<PatchIssue>,
+) -> Result<Json<Issue>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let team = &st.team;
+    if let Some(title) = req.title {
+        team.set_title(id, title)?;
+    }
+    if let Some(body) = req.body {
+        team.set_body(id, body)?;
+    }
+    if let Some(priority) = req.priority {
+        team.set_priority(id, priority)?;
+    }
+    if let Some(assignee) = req.assignee {
+        let assignee = match assignee.as_deref().and_then(non_empty_str) {
+            Some(raw) => Some(parse_id::<MemberId>(raw, "成员")?),
+            None => None,
+        };
+        team.assign(id, assignee)?;
+    }
+    if let Some(due) = req.due_at {
+        team.set_due(id, due)?;
+    }
+    if let Some(estimate) = req.estimate {
+        team.set_estimate(id, estimate)?;
+    }
+    Ok(Json(team.issue(id)?))
+}
+
+/// 区分「字段没传」和「字段传了 null」。
+fn double_option<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Option::<T>::deserialize(de).map(Some)
+}
+
+pub async fn delete(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    st.team.delete_issue(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MoveReq {
+    pub state_id: Option<String>,
+    pub category: Option<StateCategory>,
+}
+
+pub async fn move_to(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<MoveReq>,
+) -> Result<Json<Issue>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    if let Some(raw) = non_empty(&req.state_id) {
+        let target: StateId = parse_id(raw, "状态列")?;
+        return Ok(Json(st.team.move_issue(id, target)?));
+    }
+    if let Some(category) = req.category {
+        return Ok(Json(st.team.move_issue_to(id, category)?));
+    }
+    Err(ApiError::bad_request("需要 state_id 或 category 之一"))
+}
+
+// ---------------------------------------------------------------- 评论
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CommentQuery {
+    pub limit: Option<usize>,
+}
+
+pub async fn comments(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<CommentQuery>,
+) -> Result<Json<Vec<Comment>>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let limit = clamp_limit(q.limit, 100, 1000);
+    Ok(Json(st.team.comments(id, limit)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewComment {
+    pub body: String,
+}
+
+/// 发评论。`@智能体` 会立刻接力派活——与 CLI、MCP 两个入口的行为一致，
+/// 否则「评论即协议」在服务端就不成立了。
+pub async fn add_comment(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<NewComment>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let comment = st.team.comment(id, req.body)?;
+    let relayed = st.team.relay_mentions(id, &comment)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "comment": comment, "relayed_to": relayed })),
+    ))
+}
+
+// ---------------------------------------------------------------- 运行与评审
+
+pub async fn runs(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<CommentQuery>,
+) -> Result<Json<Vec<Run>>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let limit = clamp_limit(q.limit, 20, 200);
+    Ok(Json(st.team.runs(id, limit)?))
+}
+
+/// 任务的动态流水。CLI 的 `issue show` 会打印，远程模式下也得有同样的东西。
+pub async fn activities(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<CommentQuery>,
+) -> Result<Json<Vec<Activity>>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let limit = clamp_limit(q.limit, 20, 200);
+    Ok(Json(st.team.store().list_activities(id, limit)?))
+}
+
+pub async fn reviews(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Review>>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    Ok(Json(st.team.reviews(id)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewReview {
+    pub verdict: ReviewVerdict,
+    #[serde(default)]
+    pub body: String,
+}
+
+pub async fn review(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<NewReview>,
+) -> Result<(StatusCode, Json<Review>), ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let review = st.team.submit_review(id, req.verdict, req.body)?;
+    Ok((StatusCode::CREATED, Json(review)))
+}
+
+// ---------------------------------------------------------------- 小工具
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_parses_comma_separated_states() {
+        let id1 = StateId::new();
+        let id2 = StateId::new();
+        let q = IssueQuery {
+            state: Some(format!("{},{}", id1, id2)),
+            open_only: Some("1".into()),
+            ..Default::default()
+        };
+        let f = q.to_filter().unwrap();
+        assert_eq!(f.state_ids, vec![id1, id2]);
+        assert!(f.open_only);
+    }
+
+    #[test]
+    fn bad_project_id_is_a_400() {
+        let q = IssueQuery {
+            project: Some("not-an-id".into()),
+            ..Default::default()
+        };
+        assert!(q.to_filter().is_err());
+    }
+
+    #[test]
+    fn blank_filters_are_ignored() {
+        let q = IssueQuery {
+            search: Some("   ".into()),
+            project: Some("".into()),
+            ..Default::default()
+        };
+        let f = q.to_filter().unwrap();
+        assert!(f.search.is_none());
+        assert!(f.project_id.is_none());
+    }
+
+    #[test]
+    fn double_option_distinguishes_absent_and_null() {
+        #[derive(Deserialize)]
+        struct T {
+            #[serde(default, deserialize_with = "double_option")]
+            v: Option<Option<i32>>,
+        }
+        let absent: T = serde_json::from_str("{}").unwrap();
+        assert!(absent.v.is_none());
+        let null: T = serde_json::from_str(r#"{"v":null}"#).unwrap();
+        assert_eq!(null.v, Some(None));
+        let value: T = serde_json::from_str(r#"{"v":7}"#).unwrap();
+        assert_eq!(value.v, Some(Some(7)));
+    }
+}

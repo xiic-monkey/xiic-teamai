@@ -1,0 +1,28 @@
+[package]
+name = "teamai-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "teamai-app"
+path = "src/main.rs"
+
+[dependencies]
+teamai-core.workspace = true
+teamai-acp.workspace = true
+teamai-store.workspace = true
+teamai-runner.workspace = true
+teamai-service.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true }
+gpui-kit = "0.13.0"
+
+[dev-dependencies]
+# 界面集成测试要开 gpui-kit 的无头测试支持
+gpui-kit = { version = "0.13.0", features = ["test-support"] }

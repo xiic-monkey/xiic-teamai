@@ -1,0 +1,31 @@
+[package]
+name = "teamai-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "teamai"
+path = "src/main.rs"
+
+[dependencies]
+teamai-core.workspace = true
+teamai-acp.workspace = true
+teamai-store.workspace = true
+teamai-runner.workspace = true
+teamai-service.workspace = true
+teamai-mcp.workspace = true
+teamai-server.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true }
+# --server 模式只发 JSON 请求；不引入任何 HTTP 框架
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[dev-dependencies]
+# 一致性测试要在测试进程里把服务端跑起来
+axum = { version = "0.8" }

@@ -1,0 +1,51 @@
+//! 收件箱与用量。
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use teamai_core::collab::InboxItem;
+use teamai_core::ids::InboxItemId;
+use teamai_core::usage::Usage;
+
+use crate::error::{ApiError, parse_id};
+use crate::routes::{clamp_limit, flag};
+use crate::state::AppState;
+
+#[derive(Debug, Default, Deserialize)]
+pub struct InboxQuery {
+    pub unread_only: Option<String>,
+    pub limit: Option<usize>,
+}
+
+pub async fn list(
+    State(st): State<AppState>,
+    Query(q): Query<InboxQuery>,
+) -> Result<Json<Vec<InboxItem>>, ApiError> {
+    let limit = clamp_limit(q.limit, 50, 500);
+    Ok(Json(
+        st.team.inbox(flag(q.unread_only.as_deref()), limit)?,
+    ))
+}
+
+pub async fn unread_count(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "count": st.team.unread_count()? })))
+}
+
+pub async fn read(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: InboxItemId = parse_id(&id, "收件箱条目")?;
+    st.team.mark_inbox_read(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn read_all(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({ "marked": st.team.mark_all_inbox_read()? })))
+}
+
+pub async fn usage(State(st): State<AppState>) -> Result<Json<Usage>, ApiError> {
+    Ok(Json(st.team.usage_total()?))
+}

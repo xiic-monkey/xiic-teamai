@@ -1,0 +1,96 @@
+//! 收件箱：所有「需要你处理」的东西都汇到这里，不分散在各页面。
+
+use crate::ids::{InboxItemId, IssueId, MemberId, ReviewId, RunId, WorkspaceId};
+use crate::time::now_ms;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxKind {
+    /// 任务派给你了
+    Assigned,
+    /// 评论里 @ 了你
+    Mentioned,
+    /// 有交付物等你评审
+    ReviewRequested,
+    /// 你的任务跑完了
+    RunFinished,
+    /// Agent 挂在权限请求上等你点
+    PermissionNeeded,
+    /// Autopilot 新建了任务
+    AutopilotFired,
+}
+
+impl InboxKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Assigned => "派给你的任务",
+            Self::Mentioned => "有人提到了你",
+            Self::ReviewRequested => "等你评审",
+            Self::RunFinished => "执行有结果了",
+            Self::PermissionNeeded => "需要你确认权限",
+            Self::AutopilotFired => "自动驾驶创建了任务",
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            Self::Assigned => "📋",
+            Self::Mentioned => "💬",
+            Self::ReviewRequested => "🔍",
+            Self::RunFinished => "🏁",
+            Self::PermissionNeeded => "⚠",
+            Self::AutopilotFired => "🤖",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboxItem {
+    pub id: InboxItemId,
+    pub workspace_id: WorkspaceId,
+    pub recipient: MemberId,
+    pub kind: InboxKind,
+    pub issue_id: Option<IssueId>,
+    pub run_id: Option<RunId>,
+    pub review_id: Option<ReviewId>,
+    pub title: String,
+    pub read_at: Option<i64>,
+    pub created_at: i64,
+}
+
+impl InboxItem {
+    pub fn new(
+        workspace_id: WorkspaceId,
+        recipient: MemberId,
+        kind: InboxKind,
+        title: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: InboxItemId::new(),
+            workspace_id,
+            recipient,
+            kind,
+            issue_id: None,
+            run_id: None,
+            review_id: None,
+            title: title.into(),
+            read_at: None,
+            created_at: now_ms(),
+        }
+    }
+
+    pub fn with_issue(mut self, issue: IssueId) -> Self {
+        self.issue_id = Some(issue);
+        self
+    }
+
+    pub fn with_run(mut self, run: RunId) -> Self {
+        self.run_id = Some(run);
+        self
+    }
+
+    pub fn is_unread(&self) -> bool {
+        self.read_at.is_none()
+    }
+}

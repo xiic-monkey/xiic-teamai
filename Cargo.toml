@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/teamai-core",
+    "crates/teamai-acp",
+    "crates/teamai-store",
+    "crates/teamai-runner",
+    "crates/teamai-service",
+    "crates/teamai-app",
+    "crates/teamai-cli",
+    "crates/teamai-mcp",
+    "crates/teamai-server",
+    "crates/teamai-daemon",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.88"
+
+[workspace.dependencies]
+teamai-core = { path = "crates/teamai-core" }
+teamai-acp = { path = "crates/teamai-acp" }
+teamai-store = { path = "crates/teamai-store" }
+teamai-runner = { path = "crates/teamai-runner" }
+teamai-service = { path = "crates/teamai-service" }
+teamai-mcp = { path = "crates/teamai-mcp" }
+teamai-server = { path = "crates/teamai-server" }
+teamai-daemon = { path = "crates/teamai-daemon" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "time"] }
+rusqlite = { version = "0.37", features = ["bundled", "chrono"] }
+agent-client-protocol = { version = "5.7.0", features = ["process"] }
