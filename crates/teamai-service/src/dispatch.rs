@@ -350,7 +350,7 @@ impl Team {
     }
 
     /// 启用的技能渲染成提示词片段。
-    pub(crate) fn render_skills(&self) -> ServiceResult<Vec<String>> {
+    pub fn render_skills(&self) -> ServiceResult<Vec<String>> {
         Ok(self
             .skills()?
             .into_iter()

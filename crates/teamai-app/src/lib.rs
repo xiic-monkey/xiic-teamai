@@ -12,18 +12,20 @@
 use gpui_kit::Entity;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputState, TextareaState};
-use gpui_kit::component::label::Label;
+use gpui_kit::component::label::Label as GpuiLabel;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Render, ScrollHandle, Window, WindowOptions, div, px};
 use std::sync::Arc;
 use std::time::Duration;
-use teamai_core::agent::Agent;
-use teamai_core::automation::{ChatMessage, ChatThread};
-use teamai_core::ids::ChatThreadId;
+use teamai_core::agent::{Agent, AgentStatus, Runtime};
+use teamai_core::automation::{Autopilot, ChatMessage, ChatThread, TriggerKind};
+use teamai_core::ids::{AgentId, ChatThreadId, LabelId, MemberId, ProjectId, SquadId};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{Run, RunLogEntry};
 use teamai_core::ids::IssueId;
-use teamai_core::issue::{Comment, Issue, IssuePriority};
+use teamai_core::integration::{Channel, Integration};
+use teamai_core::issue::{Comment, Issue, IssuePriority, Label};
+use teamai_core::org::{Member, Skill, Squad};
 use teamai_core::project::Project;
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
@@ -87,6 +89,123 @@ impl DetailTab {
     }
 }
 
+/// 设置页的分区。每个分区对应一组可以查看、可以改的对象。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Projects,
+    Labels,
+    Skills,
+    Squads,
+    Autopilots,
+    Agents,
+    Runtimes,
+    Integrations,
+}
+
+impl SettingsTab {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::General => "常规",
+            Self::Projects => "项目",
+            Self::Labels => "标签",
+            Self::Skills => "技能",
+            Self::Squads => "小队",
+            Self::Autopilots => "Autopilot",
+            Self::Agents => "智能体",
+            Self::Runtimes => "运行时",
+            Self::Integrations => "集成",
+        }
+    }
+
+    /// 侧边栏里按这个顺序排。
+    pub(crate) fn all() -> [SettingsTab; 9] {
+        [
+            Self::General,
+            Self::Projects,
+            Self::Labels,
+            Self::Skills,
+            Self::Squads,
+            Self::Autopilots,
+            Self::Agents,
+            Self::Runtimes,
+            Self::Integrations,
+        ]
+    }
+}
+
+/// 管理模态里正在编辑的那一类对象。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManageKind {
+    Agent,
+    Project,
+    Label,
+    Skill,
+    Squad,
+    Autopilot,
+}
+
+impl ManageKind {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Agent => "智能体",
+            Self::Project => "项目",
+            Self::Label => "标签",
+            Self::Skill => "技能",
+            Self::Squad => "小队",
+            Self::Autopilot => "Autopilot",
+        }
+    }
+
+    /// 新建按钮上的动作名。
+    pub(crate) fn create_verb(&self) -> &'static str {
+        match self {
+            Self::Agent => "新建智能体",
+            Self::Project => "新建项目",
+            Self::Label => "新建标签",
+            Self::Skill => "新建技能",
+            Self::Squad => "新建小队",
+            Self::Autopilot => "新建 Autopilot",
+        }
+    }
+}
+
+/// 管理模态的表单状态。
+///
+/// 各类对象字段不同，但都用同一套输入框复用：名字 + 一个短字段 +
+/// 一段正文 + 两个附加字段。`target` 非空表示在改已有对象。
+#[derive(Clone)]
+pub(crate) struct ManageForm {
+    pub(crate) kind: ManageKind,
+    /// 编辑目标的对象 id（字符串形式，各种 id 都一样）。
+    pub(crate) target: Option<String>,
+    pub(crate) name: Option<Entity<InputState>>,
+    /// 项目短码 / 标签颜色 / 智能体 provider。
+    pub(crate) sub: Option<Entity<InputState>>,
+    /// 技能正文 / Autopilot 提示词 / 智能体系统提示词。
+    pub(crate) text: Option<Entity<TextareaState>>,
+    /// 智能体模型 / Autopilot cron。
+    pub(crate) extra_a: Option<Entity<InputState>>,
+    /// 智能体并发数。
+    pub(crate) extra_b: Option<Entity<InputState>>,
+    /// Autopilot 交给谁跑。
+    pub(crate) agent: Option<AgentId>,
+    /// 编辑已有对象时的初始值。输入框建好后灌进去。
+    pub(crate) prefill: ManagePrefill,
+    /// 是否已经把初值灌进输入框。
+    pub(crate) filled: bool,
+}
+
+/// 表单的初始值。
+#[derive(Clone, Default)]
+pub(crate) struct ManagePrefill {
+    pub(crate) name: String,
+    pub(crate) sub: String,
+    pub(crate) text: String,
+    pub(crate) extra_a: String,
+    pub(crate) extra_b: String,
+}
+
 /// 拖拽中的卡片。只带最小的几样：要移哪条任务、从哪列来、显示什么标题。
 #[derive(Clone)]
 pub(crate) struct CardDrag {
@@ -112,7 +231,7 @@ impl Render for DragGhost {
             .text_sm()
             .text_color(p.text)
             .shadow_lg()
-            .child(Label::new(self.text.clone()))
+            .child(GpuiLabel::new(self.text.clone()))
     }
 }
 
@@ -140,6 +259,20 @@ pub struct Workbench {
     /// 侧边栏里勾选的筛选项（负责人 / 智能体）。
     pub(crate) filters: std::collections::HashSet<String>,
 
+    // ---- 工作区配置（设置页要展示与修改的对象）
+    pub(crate) members: Vec<Member>,
+    pub(crate) labels: Vec<Label>,
+    pub(crate) skills: Vec<Skill>,
+    pub(crate) squads: Vec<Squad>,
+    pub(crate) autopilots: Vec<Autopilot>,
+    pub(crate) runtimes: Vec<Runtime>,
+    pub(crate) integrations: Vec<Integration>,
+    pub(crate) channels: Vec<Channel>,
+    /// 设置页当前分区。
+    pub(crate) settings_tab: SettingsTab,
+    /// 管理模态。为空表示没在编辑。
+    pub(crate) manage: Option<ManageForm>,
+
     // ---- 写操作输入
     //
     // 输入状态需要 `Window` 才能创建，因此惰性初始化：第一次渲染用到时才建。
@@ -147,6 +280,16 @@ pub struct Workbench {
     pub(crate) new_title: Option<Entity<InputState>>,
     pub(crate) new_body: Option<Entity<TextareaState>>,
     pub(crate) new_priority: IssuePriority,
+    /// 新建任务时选的项目。
+    pub(crate) new_project: Option<ProjectId>,
+    /// 新建任务时选的负责人（人）。
+    pub(crate) new_assignee: Option<MemberId>,
+    /// 新建任务时选的智能体负责人。
+    pub(crate) new_agent: Option<AgentId>,
+    /// 新建任务时勾的标签。
+    pub(crate) new_labels: std::collections::HashSet<LabelId>,
+    /// 新建任务时选的小队。
+    pub(crate) new_squad: Option<SquadId>,
     pub(crate) comment_box: Option<Entity<TextareaState>>,
     pub(crate) comments: Vec<Comment>,
     /// 顶栏搜索框。
@@ -186,6 +329,11 @@ impl Workbench {
             new_title: None,
             new_body: None,
             new_priority: IssuePriority::None,
+            new_project: None,
+            new_assignee: None,
+            new_agent: None,
+            new_labels: std::collections::HashSet::new(),
+            new_squad: None,
             comment_box: None,
             comments: Vec::new(),
             threads: Vec::new(),
@@ -197,6 +345,16 @@ impl Workbench {
             filters: std::collections::HashSet::new(),
             search_box: None,
             thread_counts: std::collections::HashMap::new(),
+            members: Vec::new(),
+            labels: Vec::new(),
+            skills: Vec::new(),
+            squads: Vec::new(),
+            autopilots: Vec::new(),
+            runtimes: Vec::new(),
+            integrations: Vec::new(),
+            channels: Vec::new(),
+            settings_tab: SettingsTab::General,
+            manage: None,
         };
         wb.reload();
 
@@ -231,6 +389,15 @@ impl Workbench {
         self.unread = self.team.unread_count().unwrap_or(0);
         self.pending = self.team.perms().pending();
         self.threads = self.team.threads().unwrap_or_default();
+        // 设置页要展示的对象
+        self.members = self.team.members().unwrap_or_default();
+        self.labels = self.team.labels().unwrap_or_default();
+        self.skills = self.team.skills().unwrap_or_default();
+        self.squads = self.team.squads().unwrap_or_default();
+        self.autopilots = self.team.autopilots().unwrap_or_default();
+        self.runtimes = self.team.runtimes().unwrap_or_default();
+        self.integrations = self.team.integrations().unwrap_or_default();
+        self.channels = self.team.channels().unwrap_or_default();
         self.thread_counts = self
             .threads
             .iter()
@@ -394,6 +561,78 @@ impl Workbench {
         }
     }
 
+    /// 管理模态的输入框。跟别的输入一样惰性创建：需要 `Window` 才能建。
+    fn ensure_manage_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.manage.as_mut() else {
+            return;
+        };
+        // 占位文案按类别来，写在输入框本身上
+        let (name_ph, sub_ph, text_ph, extra_a_ph, extra_b_ph) = match form.kind {
+            ManageKind::Agent => (
+                "智能体名字",
+                "provider",
+                "追加在技能之后的系统提示词",
+                "模型，留空用默认",
+                "并发数",
+            ),
+            ManageKind::Project => ("项目名", "英文短码，如 TEAM", "", "", ""),
+            ManageKind::Label => ("标签名", "#8b8f96", "", "", ""),
+            ManageKind::Skill => ("技能名", "", "这段内容会进 Agent 的提示词", "", ""),
+            ManageKind::Squad => ("小队名", "", "", "", ""),
+            ManageKind::Autopilot => (
+                "Autopilot 名字",
+                "",
+                "到点自动开任务时用这段提示词",
+                "cron，留空则手动触发",
+                "",
+            ),
+        };
+        if form.name.is_none() {
+            form.name = Some(cx.new(|cx| InputState::new(window, cx).placeholder(name_ph)));
+        }
+        if form.sub.is_none() {
+            form.sub = Some(cx.new(|cx| InputState::new(window, cx).placeholder(sub_ph)));
+        }
+        if form.text.is_none() {
+            form.text = Some(cx.new(|cx| {
+                let mut state = TextareaState::new(window, cx).placeholder(text_ph);
+                state.set_auto_grow(ui::BODY_MIN_ROWS, ui::BODY_MAX_ROWS, cx);
+                state
+            }));
+        }
+        if form.extra_a.is_none() {
+            form.extra_a = Some(cx.new(|cx| InputState::new(window, cx).placeholder(extra_a_ph)));
+        }
+        if form.extra_b.is_none() {
+            form.extra_b = Some(cx.new(|cx| InputState::new(window, cx).placeholder(extra_b_ph)));
+        }
+
+        // 初值只灌一次，之后就是用户自己输入的
+        if form.filled {
+            return;
+        }
+        form.filled = true;
+        let prefill = form.prefill.clone();
+        let set = |state: &Option<Entity<InputState>>,
+                   value: String,
+                   window: &mut Window,
+                   cx: &mut Context<Self>| {
+            if let Some(s) = state.clone() {
+                let mut window = window;
+                s.update(cx, |inner, cx| inner.set_value(&value, &mut window, cx));
+            }
+        };
+        set(&form.name, prefill.name, window, cx);
+        set(&form.sub, prefill.sub, window, cx);
+        set(&form.extra_a, prefill.extra_a, window, cx);
+        set(&form.extra_b, prefill.extra_b, window, cx);
+        if let Some(s) = form.text.clone() {
+            let value = prefill.text;
+            let mut window = window;
+            s.update(cx, |inner, cx| inner.set_value(&value, &mut window, cx));
+        }
+    }
+
     // ------------------------------------------------------------ 写操作
 
     fn open_compose(&mut self, cx: &mut Context<Self>) {
@@ -408,7 +647,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn submit_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit_new(&mut self, cx: &mut Context<Self>) {
         let title = Self::read_input(&self.new_title, cx, |s| s.value().to_string());
         let title = title.trim().to_string();
         if title.is_empty() {
@@ -417,10 +656,35 @@ impl Workbench {
             return;
         }
         let body = Self::read_input(&self.new_body, cx, |s| s.value().to_string());
-        let mut new = NewIssue::new(title).body(body.trim().to_string());
+        self.create_issue(title, body.trim().to_string());
+        cx.notify();
+    }
+
+    /// 按当前表单创建任务。
+    ///
+    /// 项目、负责人、智能体、小队、标签都取表单上的选择，
+    /// 一个都不落到「第一个」这种默认值上去。
+    fn create_issue(&mut self, title: String, body: String) {
+        let mut new = NewIssue::new(title).body(body);
         new.priority = self.new_priority;
-        if let Some(project) = self.projects.first() {
-            new.project_id = Some(project.id);
+        new.project_id = self.new_project;
+        new.squad_id = self.new_squad;
+        new.labels = self.new_labels.iter().copied().collect();
+        // 智能体负责人：智能体本身也有一个同名成员，指派要用成员 id
+        if let Some(agent_id) = self.new_agent {
+            match self.team.members().ok().and_then(|ms| {
+                ms.into_iter()
+                    .find(|m| m.agent_id == Some(agent_id))
+                    .map(|m| m.id)
+            }) {
+                Some(member_id) => new.assignee = Some(member_id),
+                None => {
+                    self.say("这个智能体还没有对应的成员，无法指派");
+                    return;
+                }
+            }
+        } else {
+            new.assignee = self.new_assignee;
         }
         match self.team.create_issue(new) {
             Ok(issue) => {
@@ -430,11 +694,16 @@ impl Workbench {
             }
             Err(e) => self.say(format!("创建失败：{e}")),
         }
-        Self::clear_input(&self.new_title, window, cx, |s, w, cx| s.set_value("", w, cx));
-        Self::clear_input(&self.new_body, window, cx, |s, w, cx| s.set_value("", w, cx));
+        // 输入框整个丢掉，下次渲染重建一个空的
+        self.new_title = None;
+        self.new_body = None;
         self.new_priority = IssuePriority::None;
+        self.new_project = None;
+        self.new_assignee = None;
+        self.new_agent = None;
+        self.new_labels.clear();
+        self.new_squad = None;
         self.reload();
-        cx.notify();
     }
 
     fn open_thread(&mut self, id: ChatThreadId, cx: &mut Context<Self>) {
@@ -632,11 +901,450 @@ impl Workbench {
         }
         self.reload();
     }
+
+    // ------------------------------------------------------------ 管理对象
+
+    /// 打开管理模态。`target` 为空表示新建。
+    fn open_manage(&mut self, kind: ManageKind, target: Option<String>, cx: &mut Context<Self>) {
+        // 编辑已有对象时把当前值带进表单
+        let prefill = match (&kind, &target) {
+            (ManageKind::Agent, Some(id)) => {
+                let a = self.agents.iter().find(|a| a.id.to_string() == *id).cloned();
+                match a {
+                    Some(a) => ManagePrefill {
+                        name: a.name,
+                        sub: a.provider,
+                        text: a.system_prompt,
+                        extra_a: a.model.unwrap_or_default(),
+                        extra_b: a.max_concurrency.to_string(),
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Project, Some(id)) => {
+                let p = self.projects.iter().find(|p| p.id.to_string() == *id).cloned();
+                match p {
+                    Some(p) => ManagePrefill {
+                        name: p.name,
+                        sub: p.key,
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Label, Some(id)) => {
+                let l = self.labels.iter().find(|l| l.id.to_string() == *id).cloned();
+                match l {
+                    Some(l) => ManagePrefill {
+                        name: l.name,
+                        sub: l.color,
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Skill, Some(id)) => {
+                let s = self.skills.iter().find(|s| s.id.to_string() == *id).cloned();
+                match s {
+                    Some(s) => ManagePrefill {
+                        name: s.name,
+                        text: s.body,
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Squad, Some(id)) => {
+                let s = self.squads.iter().find(|s| s.id.to_string() == *id).cloned();
+                match s {
+                    Some(s) => ManagePrefill {
+                        name: s.name,
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Autopilot, Some(id)) => {
+                let a = self.autopilots.iter().find(|a| a.id.to_string() == *id).cloned();
+                match a {
+                    Some(a) => ManagePrefill {
+                        name: a.name,
+                        text: a.prompt,
+                        extra_a: a.cron_expr.unwrap_or_default(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            _ => ManagePrefill::default(),
+        };
+        self.manage = Some(ManageForm {
+            kind,
+            target,
+            name: None,
+            sub: None,
+            text: None,
+            extra_a: None,
+            extra_b: None,
+            agent: None,
+            prefill,
+            filled: false,
+        });
+        cx.notify();
+    }
+
+    fn close_manage(&mut self, cx: &mut Context<Self>) {
+        self.manage = None;
+        cx.notify();
+    }
+
+    /// 提交管理模态：按类别分别新建或更新。
+    fn submit_manage(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.manage.clone() else {
+            return;
+        };
+        let name = Self::read_input(&form.name, cx, |s| s.value().to_string());
+        let name = name.trim().to_string();
+        let sub = Self::read_input(&form.sub, cx, |s| s.value().to_string());
+        let sub = sub.trim().to_string();
+        let text = Self::read_input(&form.text, cx, |s| s.value().to_string());
+        let text = text.trim().to_string();
+        let extra_a = Self::read_input(&form.extra_a, cx, |s| s.value().to_string());
+        let extra_a = extra_a.trim().to_string();
+        let extra_b = Self::read_input(&form.extra_b, cx, |s| s.value().to_string());
+        let extra_b = extra_b.trim().to_string();
+
+        if name.is_empty() {
+            self.say("名字不能为空");
+            cx.notify();
+            return;
+        }
+
+        let result: Result<String, String> = match form.kind {
+            ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
+            ManageKind::Project => self.save_project(&form, &name, &sub),
+            ManageKind::Label => self.save_label(&form, &name, &sub),
+            ManageKind::Skill => self.save_skill(&form, &name, &text),
+            ManageKind::Squad => self.save_squad(&form, &name),
+            ManageKind::Autopilot => self.save_autopilot(&form, &name, &text, &extra_a),
+        };
+
+        match result {
+            Ok(msg) => {
+                self.manage = None;
+                self.say(msg);
+            }
+            Err(e) => self.say(e),
+        }
+        self.reload();
+        cx.notify();
+    }
+
+    fn save_agent(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        provider: &str,
+        model: &str,
+        concurrency: &str,
+        prompt: &str,
+    ) -> Result<String, String> {
+        let max_concurrency: u32 = match concurrency.trim() {
+            "" => 1,
+            v => v.parse().map_err(|_| "并发数要填正整数".to_string())?,
+        };
+        let provider = if provider.is_empty() {
+            "mcode".to_string()
+        } else {
+            provider.to_string()
+        };
+        let agent = match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::AgentId = id
+                    .parse()
+                    .map_err(|_| "智能体 id 无效".to_string())?;
+                let mut a = self
+                    .team
+                    .agents()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|a| a.id == id)
+                    .ok_or_else(|| "找不到这个智能体".to_string())?;
+                a.name = name.to_string();
+                a.provider = provider;
+                a.model = if model.is_empty() { None } else { Some(model.to_string()) };
+                a.system_prompt = prompt.to_string();
+                a.max_concurrency = max_concurrency;
+                self.team.update_agent(a).map_err(|e| e.to_string())?
+            }
+            None => {
+                // 新建走 create：它会顺带建一个同名成员
+                let mut a = Agent::new(self.team.workspace().id, name, provider);
+                a.model = if model.is_empty() { None } else { Some(model.to_string()) };
+                a.system_prompt = prompt.to_string();
+                a.max_concurrency = max_concurrency;
+                self.team.create_agent(a).map_err(|e| e.to_string())?
+            }
+        };
+        Ok(format!(
+            "{} {} 已保存",
+            if form.target.is_none() { "已新建" } else { "已更新" },
+            agent.name
+        ))
+    }
+
+    fn save_project(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        key: &str,
+    ) -> Result<String, String> {
+        let mut project = match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::ProjectId = id
+                    .parse()
+                    .map_err(|_| "项目 id 无效".to_string())?;
+                self.team
+                    .project(id)
+                    .map_err(|e| e.to_string())?
+            }
+            None => {
+                let key = if key.is_empty() { name } else { key };
+                Project::new(self.team.workspace().id, name, key)
+            }
+        };
+        if !key.is_empty() {
+            project.key = key.to_string();
+        }
+        project.name = name.to_string();
+        let saved = if form.target.is_none() {
+            self.team.create_project(project).map_err(|e| e.to_string())
+        } else {
+            self.team.update_project(project).map_err(|e| e.to_string())
+        };
+        saved.map(|p| format!("项目 {} 已保存", p.key))
+    }
+
+    fn save_label(&self, form: &ManageForm, name: &str, color: &str) -> Result<String, String> {
+        let color = if color.is_empty() { "#8b8f96" } else { color };
+        match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::LabelId =
+                    id.parse().map_err(|_| "标签 id 无效".to_string())?;
+                let mut label = self
+                    .team
+                    .labels()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|l| l.id == id)
+                    .ok_or_else(|| "找不到这个标签".to_string())?;
+                label.name = name.to_string();
+                label.color = color.to_string();
+                self.team
+                    .update_label(label)
+                    .map(|_| "标签已更新".to_string())
+                    .map_err(|e| format!("保存失败：{e}"))
+            }
+            None => self
+                .team
+                .create_label(name, color)
+                .map(|_| "标签已新建".to_string())
+                .map_err(|e| format!("保存失败：{e}")),
+        }
+    }
+
+    fn save_skill(&self, form: &ManageForm, name: &str, body: &str) -> Result<String, String> {
+        match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::SkillId =
+                    id.parse().map_err(|_| "技能 id 无效".to_string())?;
+                let mut skill = self
+                    .team
+                    .skills()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|s| s.id == id)
+                    .ok_or_else(|| "找不到这个技能".to_string())?;
+                skill.name = name.to_string();
+                skill.body = body.to_string();
+                self.team
+                    .update_skill(skill)
+                    .map(|_| "技能已更新".to_string())
+                    .map_err(|e| format!("保存失败：{e}"))
+            }
+            None => self
+                .team
+                .create_skill(Skill::new(self.team.workspace().id, name, body))
+                .map(|_| "技能已新建".to_string())
+                .map_err(|e| format!("保存失败：{e}")),
+        }
+    }
+
+    fn save_squad(&self, form: &ManageForm, name: &str) -> Result<String, String> {
+        match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::SquadId =
+                    id.parse().map_err(|_| "小队 id 无效".to_string())?;
+                let mut squad = self
+                    .team
+                    .squads()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|s| s.id == id)
+                    .ok_or_else(|| "找不到这个小队".to_string())?;
+                squad.name = name.to_string();
+                self.team
+                    .update_squad(squad)
+                    .map(|_| "小队已更新".to_string())
+                    .map_err(|e| format!("保存失败：{e}"))
+            }
+            None => self
+                .team
+                .create_squad(Squad::new(self.team.workspace().id, name))
+                .map(|_| "小队已新建".to_string())
+                .map_err(|e| format!("保存失败：{e}")),
+        }
+    }
+
+    fn save_autopilot(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        prompt: &str,
+        cron: &str,
+    ) -> Result<String, String> {
+        let mut auto = match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::AutopilotId =
+                    id.parse().map_err(|_| "Autopilot id 无效".to_string())?;
+                self.team
+                    .autopilots()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|a| a.id == id)
+                    .ok_or_else(|| "找不到这个 Autopilot".to_string())?
+            }
+            None => Autopilot::new(self.team.workspace().id, name, prompt),
+        };
+        auto.name = name.to_string();
+        auto.prompt = prompt.to_string();
+        if !cron.is_empty() {
+            auto.trigger = TriggerKind::Cron;
+            auto.cron_expr = Some(cron.to_string());
+        }
+        if let Some(agent) = form.agent {
+            auto.agent_id = Some(agent);
+        }
+        let saved = if form.target.is_none() {
+            self.team.create_autopilot(auto).map_err(|e| e.to_string())
+        } else {
+            self.team.update_autopilot(auto).map_err(|e| e.to_string())
+        };
+        saved.map(|a| format!("Autopilot {} 已保存", a.name))
+    }
+
+    /// 启停智能体。
+    fn toggle_agent(&mut self, id: AgentId) {
+        let Some(agent) = self.agents.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        let next = if agent.status == AgentStatus::Disabled {
+            AgentStatus::Idle
+        } else {
+            AgentStatus::Disabled
+        };
+        match self.team.set_agent_status(id, next) {
+            Ok(_) => self.say(format!("{} 已{}", agent.name, next.label())),
+            Err(e) => self.say(format!("操作失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 启停技能。
+    fn toggle_skill(&mut self, id: teamai_core::ids::SkillId) {
+        let Some(skill) = self.skills.iter().find(|s| s.id == id).cloned() else {
+            return;
+        };
+        match self.team.set_skill_enabled(id, !skill.enabled) {
+            Ok(s) => self.say(format!("{} 已{}", s.name, if s.enabled { "启用" } else { "停用" })),
+            Err(e) => self.say(format!("操作失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 启停 Autopilot。
+    fn toggle_autopilot(&mut self, id: teamai_core::ids::AutopilotId) {
+        let Some(auto) = self.autopilots.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        match self.team.set_autopilot_enabled(id, !auto.enabled) {
+            Ok(a) => self.say(format!(
+                "{} 已{}",
+                a.name,
+                if a.enabled { "启用" } else { "停用" }
+            )),
+            Err(e) => self.say(format!("操作失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 立刻触发一次 Autopilot。
+    fn fire_autopilot(&mut self, id: teamai_core::ids::AutopilotId) {
+        let team = Arc::clone(&self.team);
+        let result = self
+            .rt
+            .block_on(async move { team.fire_autopilot(id) });
+        match result {
+            Ok(Some(issue)) => {
+                self.selected = Some(issue);
+                self.say("已触发，任务已建");
+            }
+            Ok(None) => self.say("已触发"),
+            Err(e) => self.say(format!("触发失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 删掉一个配置对象。
+    fn delete_manage(&mut self, kind: ManageKind, id: &str) {
+        let result: Result<(), String> = match kind {
+            ManageKind::Agent => match id.parse::<teamai_core::ids::AgentId>() {
+                Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Project => match id.parse::<teamai_core::ids::ProjectId>() {
+                Ok(id) => self.team.delete_project(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Label => match id.parse::<teamai_core::ids::LabelId>() {
+                Ok(id) => self.team.delete_label(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Skill => match id.parse::<teamai_core::ids::SkillId>() {
+                Ok(id) => self.team.delete_skill(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Squad => match id.parse::<teamai_core::ids::SquadId>() {
+                Ok(id) => self.team.delete_squad(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Autopilot => match id.parse::<teamai_core::ids::AutopilotId>() {
+                Ok(id) => self.team.delete_autopilot(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+        };
+        match result {
+            Ok(()) => self.say(format!("{} 已删除", kind.label())),
+            Err(e) => self.say(format!("删除失败：{e}")),
+        }
+        self.reload();
+    }
 }
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_inputs(window, cx);
+        self.ensure_manage_inputs(window, cx);
         self.render_shell(cx)
     }
 }

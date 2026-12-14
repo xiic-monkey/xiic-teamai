@@ -4,7 +4,7 @@
 //!
 //! 这样测的是「界面能不能用」，而不是「某个函数返回了什么」。
 
-use crate::{View, Workbench};
+use crate::{ManageKind, SettingsTab, View, Workbench};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, Modifiers, Render, TestAppContext,
@@ -60,8 +60,8 @@ impl Render for 根视图 {
 
 /// 起一个窗口，把工作台放进去。
 ///
-/// 返回窗口句柄、工作台实体、测试上下文。
-fn 起工作台(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Workbench>, VisualTestContext) {
+/// 返回团队、工作台实体、测试上下文。
+fn 起工作台(cx: &mut TestAppContext) -> (Arc<Team>, Entity<Workbench>, VisualTestContext) {
     // 应用启动时会装主题，测试里也要装一份
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -72,14 +72,14 @@ fn 起工作台(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Workbench>,
     team.create_issue(NewIssue::new("写一个测试用例"))
         .expect("建任务");
     let rt = tokio::runtime::Runtime::new().expect("起运行时");
-    let wb = cx.new(|cx| Workbench::new(team, rt.handle().clone(), cx));
+    let wb = cx.new(|cx| Workbench::new(team.clone(), rt.handle().clone(), cx));
     let handle = cx.open_window(size(px(1440.), px(900.)), {
         let wb = wb.clone();
         move |_window, _cx| 根视图(wb.clone())
     });
     let any: AnyWindowHandle = handle.clone().into();
     let vcx = VisualTestContext::from_window(any, cx);
-    (any, wb, vcx)
+    (team, wb, vcx)
 }
 
 /// 画一帧。不崩就算过。
@@ -89,7 +89,7 @@ fn 重画(vcx: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn 默认落在看板(cx: &mut TestAppContext) {
-    let (_any, wb, mut vcx) = 起工作台(cx);
+    let (_team, wb, mut vcx) = 起工作台(cx);
     重画(&mut vcx);
     let 当前 = vcx.update(|_, cx| wb.read(cx).view);
     assert_eq!(当前, View::Board);
@@ -101,7 +101,7 @@ fn 默认落在看板(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn 点导航栏能切视图(cx: &mut TestAppContext) {
-    let (_any, wb, mut vcx) = 起工作台(cx);
+    let (_team, wb, mut vcx) = 起工作台(cx);
     重画(&mut vcx);
 
     let 用例: [(usize, View); 4] = [
@@ -122,7 +122,7 @@ fn 点导航栏能切视图(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn 切到聊天就看不到看板详情(cx: &mut TestAppContext) {
-    let (_any, wb, mut vcx) = 起工作台(cx);
+    let (_team, wb, mut vcx) = 起工作台(cx);
     重画(&mut vcx);
 
     // 切到聊天视图：看板的详情面板就该收起来
@@ -132,4 +132,166 @@ fn 切到聊天就看不到看板详情(cx: &mut TestAppContext) {
 
     let 当前 = vcx.update(|_, cx| wb.read(cx).view);
     assert_eq!(当前, View::Chat);
+}
+
+#[gpui_kit::test]
+fn 切到设置能看到各个分区(cx: &mut TestAppContext) {
+    let (_team, wb, mut vcx) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let (x, y) = 导航项坐标(4);
+    vcx.simulate_click(point(px(x), px(y)), Modifiers::default());
+    重画(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).view), View::Settings);
+
+    // 每个分区都要能渲染，不崩
+    for tab in SettingsTab::all() {
+        vcx.update(|_, cx| wb.update(cx, |this, _cx| this.settings_tab = tab));
+        重画(&mut vcx);
+        assert_eq!(vcx.update(|_, cx| wb.read(cx).settings_tab), tab);
+    }
+}
+
+#[gpui_kit::test]
+fn 打开管理模态会带上要改对象的当前值(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let label = team.create_label("待评审", "#ff0000").expect("建标签");
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Label, Some(label.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+
+    let (kind, target, 名字) =
+        vcx.update(|_, cx| {
+            let wb = wb.read(cx);
+            let form = wb.manage.as_ref().expect("管理模态应打开");
+            (
+                form.kind,
+                form.target.clone(),
+                form.prefill.name.clone(),
+            )
+        });
+    assert_eq!(kind, ManageKind::Label);
+    assert_eq!(target.as_deref(), Some(label.id.to_string().as_str()));
+    assert_eq!(名字, "待评审", "编辑时应带上原来的名字");
+}
+
+#[gpui_kit::test]
+fn 管理模态保存后会写进库里(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx) = 起工作台(cx);
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Label, None, cx);
+            // 直接改表单里的名字，绕开键盘输入
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "新标签".into();
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+
+    // 输入框建好后会把初值灌进去，于是提交时读到的就是它
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.submit_manage(cx);
+        })
+    });
+    重画(&mut vcx);
+    let 标签名: Vec<String> = team.labels().unwrap().into_iter().map(|l| l.name).collect();
+    assert!(
+        标签名.iter().any(|n| n == "新标签"),
+        "保存后库里应有「新标签」，实际有 {标签名:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn 新建任务能带上项目与负责人(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let project = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "新项目",
+            "NP",
+        ))
+        .expect("建项目");
+    let me = team.me().id;
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_compose(cx);
+            this.new_project = Some(project.id);
+            this.new_assignee = Some(me);
+        })
+    });
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.create_issue("带上项目".into(), String::new());
+            cx.notify();
+        })
+    });
+    重画(&mut vcx);
+
+    let 最新的 = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "带上项目")
+        .expect("应建出这条任务");
+    assert_eq!(最新的.project_id, Some(project.id), "任务应落在选中的项目");
+    assert_eq!(最新的.assignee, Some(me), "任务应指派给选中的人");
+}
+
+#[gpui_kit::test]
+fn 智能体可以被停用再启用(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .expect("建智能体");
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| this.toggle_agent(agent.id));
+    });
+    重画(&mut vcx);
+    let 状态 = team
+        .agents()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == agent.id)
+        .unwrap()
+        .status;
+    assert_eq!(状态, teamai_core::agent::AgentStatus::Disabled);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| this.toggle_agent(agent.id));
+    });
+    重画(&mut vcx);
+    let 状态 = team
+        .agents()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == agent.id)
+        .unwrap()
+        .status;
+    assert_eq!(状态, teamai_core::agent::AgentStatus::Idle);
 }

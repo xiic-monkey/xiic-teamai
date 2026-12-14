@@ -483,15 +483,31 @@ svg.i.lg { width: 18px; height: 18px; }
 .msg-actions .btn { height: 26px; font-size: 11.5px; padding: 0 9px; }
 
 .setting-block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); margin-bottom: var(--sp-4); overflow: hidden; }
-.setting-head { padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; }
+.setting-head { padding: var(--sp-4) var(--sp-5); border-bottom: 1px solid var(--line-soft); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: var(--sp-3); }
+.setting-head .spacer { margin-left: auto; }
 .setting-row { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--line-soft); font-size: 13px; }
 .setting-row:last-child { border-bottom: 0; }
 .setting-row .k { color: var(--text-3); width: 120px; flex: none; }
 .setting-row .v { color: var(--text-2); font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.setting-row .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.setting-row .main .sub { color: var(--text-3); font-size: 12px; }
+.setting-row .acts { display: flex; gap: var(--sp-2); flex: none; }
 .switch { width: 38px; height: 21px; border-radius: 999px; background: var(--accent); position: relative; cursor: pointer; border: 0; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 19px; width: 17px; height: 17px; border-radius: 50%; background: #fff; transition: left var(--t-fast); }
 .switch.off { background: var(--line); }
 .switch.off::after { left: 2px; }
+
+/* 可多选/单选的选择器：一排可点的胶囊 */
+.picks { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.pick {
+  display: inline-flex; align-items: center; gap: var(--sp-2);
+  padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--text-2); font-size: 12px; cursor: pointer;
+}
+.pick:hover { border-color: var(--text-3); }
+.pick.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.pick.on.warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn); }
+.pick .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .6; }
 
 /* ===================================================================
    浮层：模态 / 命令面板 / 提示
@@ -693,7 +709,7 @@ svg.i.lg { width: 18px; height: 18px; }
     <!-- 设置 -->
     <section class="view" id="view-settings">
       <div class="page"><div class="page-inner">
-        <div class="page-head"><div><h2>设置</h2><p>工作区、运行时与偏好</p></div></div>
+        <div class="page-head"><div><h2>设置</h2><p id="settingsSub">工作区、运行时与偏好</p></div></div>
         <div id="settingsBody"></div>
       </div></div>
     </section>
@@ -731,8 +747,20 @@ svg.i.lg { width: 18px; height: 18px; }
         <button data-p="1">紧急</button><button data-p="2" class="on">高</button><button data-p="3">中</button><button data-p="4">低</button>
       </div>
     </div>
+    <div class="field"><label>项目</label>
+      <div class="picks" id="newProjects"></div>
+    </div>
     <div class="field"><label>负责人</label>
-      <select id="newAssignee"><option value="">未指派</option><option>我</option><option>林舟</option></select>
+      <div class="picks" id="newAssignee"></div>
+    </div>
+    <div class="field"><label>交给智能体</label>
+      <div class="picks" id="newAgents"></div>
+    </div>
+    <div class="field"><label>小队</label>
+      <div class="picks" id="newSquads"></div>
+    </div>
+    <div class="field"><label>标签</label>
+      <div class="picks" id="newLabels"></div>
     </div>
   </div>
   <div class="modal-foot">
@@ -748,6 +776,19 @@ svg.i.lg { width: 18px; height: 18px; }
     <input id="paletteInput" placeholder="输入命令或搜索…">
   </div>
   <div class="palette-list" id="paletteList"></div>
+</div>
+
+<!-- 管理对象：新建 / 编辑 项目、智能体、小队、技能、标签、Autopilot -->
+<div class="modal" id="modalManage">
+  <div class="modal-head">
+    <h3 id="manageTitle">新建</h3>
+    <p id="manageSub">配置改完立刻生效</p>
+  </div>
+  <div class="modal-body" id="manageBody"></div>
+  <div class="modal-foot">
+    <button class="btn" id="manageCancel">取消</button>
+    <button class="btn primary" id="manageSave">保存</button>
+  </div>
 </div>
 
 <div class="toasts" id="toasts"></div>
@@ -834,7 +875,49 @@ const RUNTIMES = [
   { name: '构建机 2', host: 'ci-02.lan', status: 'busy', label: '忙碌', apps: ['mcode'] },
 ];
 
-const SETTINGS = [
+/* 可管理的对象：每个分区一张表，都能新建、编辑、删除 */
+const PROJECTS = [
+  { id: 'p1', name: 'teamai', key: 'TT', desc: '团队协作工作台' },
+  { id: 'p2', name: '设计系统', key: 'DS', desc: '令牌与组件' },
+];
+
+const LABELS = [
+  { id: 'l1', name: '登录', color: '#4c8dff' },
+  { id: 'l2', name: '服务端', color: '#d99a2b' },
+  { id: 'l3', name: '测试', color: '#3fb950' },
+  { id: 'l4', name: '设计', color: '#a06cff' },
+];
+
+const SKILLS = [
+  { id: 's1', name: '写 Rust', body: '只用 Rust，别引新依赖。', enabled: true },
+  { id: 's2', name: '写测试', body: '每个改动都要带一个端到端用例。', enabled: true },
+  { id: 's3', name: '排障', body: '先看日志再改代码。', enabled: false },
+];
+
+const SQUADS = [
+  { id: 'q1', name: '后端组', members: 3 },
+  { id: 'q2', name: '前端组', members: 2 },
+];
+
+const AUTOPILOTS = [
+  { id: 'a1', name: '每日巡检', trigger: '定时', cron: '0 9 * * *', enabled: true },
+  { id: 'a2', name: '发布前自检', trigger: '手动', cron: '', enabled: false },
+];
+
+/* 设置页的分区。顺序与侧边栏一致 */
+const SETTINGS_TABS = [
+  { id: 'general',    label: '常规' },
+  { id: 'projects',   label: '项目' },
+  { id: 'labels',     label: '标签' },
+  { id: 'skills',     label: '技能' },
+  { id: 'squads',     label: '小队' },
+  { id: 'autopilots', label: 'Autopilot' },
+  { id: 'agents',     label: '智能体' },
+  { id: 'runtimes',   label: '运行时' },
+  { id: 'integrations', label: '集成' },
+];
+
+const SETTINGS_GENERAL = [
   { title: '工作区', rows: [
     ['名称', 'teamai'], ['标识', 'teamai'], ['我', '我 · Owner'],
     ['仓库', '/Users/xiic/RustroverProjects/xiic-teamai'], ['任务总数', '128'],
@@ -845,10 +928,6 @@ const SETTINGS = [
   ]},
   { title: '用量', rows: [
     ['累计 token', '1,284,993'], ['上下文占用', '42%'], ['累计成本', '$0.1285'],
-  ]},
-  { title: '集成', rows: [
-    ['MCP', '12 个工具 · stdio'], ['服务端', 'http://127.0.0.1:8787 · 令牌已设置'],
-    ['远程 runtime', '2 台在线 · 1 台忙碌'],
   ]},
 ];
 
@@ -864,6 +943,12 @@ const state = {
   filters: new Set(),
   prio: 2,
   theme: 'dark',
+  /* 设置页当前分区 */
+  settingsTab: 'general',
+  /* 新建任务时的选择 */
+  new: { project: null, assignee: null, agent: null, squad: null, labels: new Set() },
+  /* 管理模态：kind + 正在编辑的对象 id */
+  manage: null,
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -958,10 +1043,8 @@ const SIDE = {
   settings: () => `
     <div class="side-group">
       <div class="side-label">分区</div>
-      <button class="side-row active">${icon('sliders','sm')}常规</button>
-      <button class="side-row">${icon('cpu','sm')}运行时</button>
-      <button class="side-row">${icon('zap','sm')}用量与成本</button>
-      <button class="side-row">${icon('activity','sm')}集成</button>
+      ${SETTINGS_TABS.map(t => `
+        <button class="side-row ${state.settingsTab === t.id ? 'active' : ''}" data-stab="${t.id}">${t.label}</button>`).join('')}
     </div>`,
 };
 
@@ -976,6 +1059,10 @@ function renderSide() {
   $$('#sideScroll [data-thread]').forEach(b => b.onclick = () => {
     state.thread = b.dataset.thread;
     renderSide(); renderChat();
+  });
+  $$('#sideScroll [data-stab]').forEach(b => b.onclick = () => {
+    state.settingsTab = b.dataset.stab;
+    renderSide(); renderSettings();
   });
   const nb = $('#newThreadBtn');
   if (nb) nb.onclick = () => toast('已新建会话（设计稿）', 'ok');
@@ -1208,7 +1295,7 @@ function renderChat() {
 }
 
 function renderAgents() {
-  $('#agentCards').innerHTML = AGENTS.map(a => `
+  $('#agentCards').innerHTML = AGENTS.map((a, i) => `
     <div class="agent-card">
       <div class="agent-top">
         ${avatar(a.name, true)}
@@ -1219,7 +1306,9 @@ function renderAgents() {
           </div>
         </div>
         <span class="spacer"></span>
-        <button class="btn ghost icon">${icon('more','sm')}</button>
+        <button class="btn" data-toggle-agent="${i}">${a.status === 'disabled' ? '启用' : '停用'}</button>
+        <button class="btn" data-manage="agent" data-id="ag${i}">编辑</button>
+        <button class="btn danger" data-del="agent" data-id="ag${i}">删除</button>
       </div>
       <div class="agent-grid">
         <div>provider<b>${a.provider}</b></div>
@@ -1228,6 +1317,9 @@ function renderAgents() {
       <div class="bar"><i style="width:${Math.round(a.active / a.max * 100)}%"></i></div>
       ${a.run ? `<div class="chip accent">${icon('play','sm')}${a.run}</div>` : ''}
     </div>`).join('');
+  $$('#agentCards [data-manage]').forEach(b => b.onclick = () => openManage(b.dataset.manage, b.dataset.id));
+  $$('#agentCards [data-del]').forEach(b => b.onclick = () => toast('智能体已删除（设计稿）', 'ok'));
+  $$('#agentCards [data-toggle-agent]').forEach(b => b.onclick = () => toast('智能体已切换（设计稿）', 'ok'));
   $('#runtimeList').innerHTML = RUNTIMES.map(r => `
     <div class="row" style="cursor:default">
       <span class="row-mark ${r.status === 'online' ? '' : 'read'}" style="background:${r.status === 'busy' ? 'var(--accent)' : 'var(--ok)'}"></span>
@@ -1240,19 +1332,184 @@ function renderAgents() {
 }
 
 function renderSettings() {
-  $('#settingsBody').innerHTML = SETTINGS.map(block => `
+  const tab = state.settingsTab;
+  const tabLabel = (SETTINGS_TABS.find(t => t.id === tab) || {}).label || '';
+  $('#settingsSub').textContent = tabLabel;
+
+  /* 通用「可管理对象」表：标题 + 新建按钮 + 每行编辑/删除 */
+  const manageTable = (kind, title, rows) => `
     <div class="setting-block">
-      <div class="setting-head">${block.title}</div>
-      ${block.rows.map(([k, v]) => `<div class="setting-row"><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}
-    </div>`).join('') + `
-    <div class="setting-block">
-      <div class="setting-head">外观</div>
-      <div class="setting-row"><span class="k">主题</span><span class="v">跟随系统 / 深色 / 浅色</span>
-        <span class="spacer"></span><button class="switch" id="themeSwitch"></button></div>
-      <div class="setting-row"><span class="k">密度</span><span class="v">紧凑</span></div>
+      <div class="setting-head">${title}
+        <span class="spacer"></span>
+        <button class="btn" data-manage="${kind}">${icon('plus','sm')}新建${title}</button>
+      </div>
+      ${rows.length ? rows.map(r => `
+        <div class="setting-row">
+          <span class="main"><span>${esc(r.name)}</span><span class="sub">${esc(r.sub)}</span></span>
+          ${r.extra || ''}
+          <span class="acts">
+            ${r.toggle || ''}
+            <button class="btn" data-manage="${kind}" data-id="${r.id}">编辑</button>
+            <button class="btn danger" data-del="${kind}" data-id="${r.id}">删除</button>
+          </span>
+        </div>`).join('') : `<div class="setting-row"><span class="v">（还没有${title}）</span></div>`}
     </div>`;
-  $('#themeSwitch').onclick = toggleTheme;
+
+  let html = '';
+
+  if (tab === 'general') {
+    html = SETTINGS_GENERAL.map(block => `
+      <div class="setting-block">
+        <div class="setting-head">${block.title}</div>
+        ${block.rows.map(([k, v]) => `<div class="setting-row"><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('')}
+      </div>`).join('') + `
+      <div class="setting-block">
+        <div class="setting-head">外观</div>
+        <div class="setting-row"><span class="k">主题</span><span class="v">跟随系统 / 深色 / 浅色</span>
+          <span class="spacer"></span><button class="switch" id="themeSwitch"></button></div>
+        <div class="setting-row"><span class="k">密度</span><span class="v">紧凑</span></div>
+      </div>`;
+  }
+
+  if (tab === 'projects') {
+    html = manageTable('project', '项目', PROJECTS.map(p => ({
+      id: p.id, name: p.name, sub: `${p.key} · ${p.desc}` })));
+  }
+
+  if (tab === 'labels') {
+    html = manageTable('label', '标签', LABELS.map(l => ({
+      id: l.id, name: l.name, sub: l.color,
+      extra: `<span class="chip ghost">${l.color}</span>` })));
+  }
+
+  if (tab === 'skills') {
+    html = manageTable('skill', '技能', SKILLS.map(s => ({
+      id: s.id, name: s.name, sub: s.body.slice(0, 40),
+      toggle: `<button class="btn" data-toggle-skill="${s.id}">${s.enabled ? '停用' : '启用'}</button>` })));
+  }
+
+  if (tab === 'squads') {
+    html = manageTable('squad', '小队', SQUADS.map(q => ({
+      id: q.id, name: q.name, sub: `${q.members} 人` })));
+  }
+
+  if (tab === 'autopilots') {
+    html = manageTable('autopilot', 'Autopilot', AUTOPILOTS.map(a => ({
+      id: a.id, name: a.name, sub: `${a.trigger}${a.cron ? ' · ' + a.cron : ''}`,
+      toggle: `<button class="btn" data-toggle-auto="${a.id}">${a.enabled ? '停用' : '启用'}</button>
+               <button class="btn" data-fire-auto="${a.id}">立即运行</button>` })));
+  }
+
+  if (tab === 'agents') {
+    html = manageTable('agent', '智能体', AGENTS.map((a, i) => ({
+      id: 'ag' + i, name: a.name, sub: `${a.provider} · 并发 ${a.active}/${a.max}`,
+      toggle: `<button class="btn" data-toggle-agent="${i}">${a.status === 'disabled' ? '启用' : '停用'}</button>` })));
+  }
+
+  if (tab === 'runtimes') {
+    html = `
+      <div class="setting-block">
+        <div class="setting-head">运行时</div>
+        ${RUNTIMES.map(r => `
+          <div class="setting-row">
+            <span class="k">${r.name}</span>
+            <span class="v">${r.host} · ${r.apps.map(a => `<span class="chip ghost">${a}</span>`).join(' ')}</span>
+            <span class="spacer"></span>
+            <span class="v">${r.label}</span>
+          </div>`).join('')}
+      </div>`;
+  }
+
+  if (tab === 'integrations') {
+    html = `
+      <div class="setting-block">
+        <div class="setting-head">集成与渠道</div>
+        <div class="setting-row"><span class="k">GitHub</span><span class="v">已启用</span></div>
+        <div class="setting-row"><span class="k">Slack</span><span class="v">渠道 · 已停用</span></div>
+      </div>`;
+  }
+
+  $('#settingsBody').innerHTML = html;
+
+  const ts = $('#themeSwitch');
+  if (ts) ts.onclick = toggleTheme;
+  $$('#settingsBody [data-manage]').forEach(b => b.onclick = () => openManage(b.dataset.manage, b.dataset.id));
+  $$('#settingsBody [data-del]').forEach(b => b.onclick = () => {
+    toast(`已删除${b.dataset.del === 'label' ? '标签' : '对象'}（设计稿）`, 'ok');
+  });
+  $$('#settingsBody [data-toggle-skill]').forEach(b => b.onclick = () => toast('技能状态已切换（设计稿）', 'ok'));
+  $$('#settingsBody [data-toggle-auto]').forEach(b => b.onclick = () => toast('Autopilot 已切换（设计稿）', 'ok'));
+  $$('#settingsBody [data-fire-auto]').forEach(b => b.onclick = () => toast('已触发，任务已建', 'ok'));
+  $$('#settingsBody [data-toggle-agent]').forEach(b => b.onclick = () => toast('智能体已切换（设计稿）', 'ok'));
 }
+
+/* ===================================================================
+   管理模态：新建 / 编辑各类对象
+   =================================================================== */
+const MANAGE_FIELDS = {
+  agent:     { title: '智能体', name: '智能体名字', sub: 'provider', subPh: 'mcode', text: '系统提示词', textPh: '追加在技能之后的系统提示词', extraA: '模型', extraAPh: '留空用默认', extraB: '并发数' },
+  project:   { title: '项目', name: '项目名', sub: '短码', subPh: '英文短码，如 TEAM' },
+  label:     { title: '标签', name: '标签名', sub: '颜色', subPh: '#8b8f96' },
+  skill:     { title: '技能', name: '技能名', text: '技能正文', textPh: '这段内容会进 Agent 的提示词' },
+  squad:     { title: '小队', name: '小队名' },
+  autopilot: { title: 'Autopilot', name: 'Autopilot 名字', text: '提示词', textPh: '到点自动开任务时用这段提示词', extraA: 'cron（留空则手动触发）', extraAPh: '0 9 * * *' },
+};
+
+function openManage(kind, id) {
+  const f = MANAGE_FIELDS[kind];
+  if (!f) return;
+  state.manage = { kind, id: id || null };
+  $('#manageTitle').textContent = (id ? '编辑' : '新建') + f.title;
+  $('#manageSub').textContent = '配置改完立刻生效';
+
+  const field = (label, key, ph) => `
+    <div class="field"><label>${label}</label>
+      <input type="text" id="mf-${key}" placeholder="${ph || ''}"></div>`;
+
+  let body = field(f.name, 'name');
+  if (f.sub) body += field(f.sub, 'sub', f.subPh);
+  if (f.text) body += `<div class="field"><label>${f.text}</label><textarea id="mf-text" placeholder="${f.textPh || ''}"></textarea></div>`;
+  if (f.extraA) body += field(f.extraA, 'extraA', f.extraAPh);
+  if (f.extraB) body += field(f.extraB, 'extraB');
+
+  if (kind === 'autopilot') {
+    body += `<div class="field"><label>交给智能体</label>
+      <div class="picks">${AGENTS.map((a, i) => `<button class="pick" data-mf-agent="${i}">${a.name}</button>`).join('')}</div></div>`;
+  }
+  $('#manageBody').innerHTML = body;
+
+  /* 编辑时把当前值带进来 */
+  if (id) {
+    const cur = {
+      agent: AGENTS[+id.replace('ag', '')],
+      project: PROJECTS.find(p => p.id === id),
+      label: LABELS.find(l => l.id === id),
+      skill: SKILLS.find(s => s.id === id),
+      squad: SQUADS.find(q => q.id === id),
+      autopilot: AUTOPILOTS.find(a => a.id === id),
+    }[kind];
+    if (cur) {
+      const set = (k, v) => { const el = $('#mf-' + k); if (el) el.value = v || ''; };
+      set('name', cur.name);
+      if (kind === 'agent') { set('sub', cur.provider); set('extraB', cur.max); }
+      if (kind === 'project') set('sub', cur.key);
+      if (kind === 'label') set('sub', cur.color);
+      if (kind === 'skill') set('text', cur.body);
+      if (kind === 'autopilot') { set('text', cur.prompt); set('extraA', cur.cron); }
+    }
+  }
+
+  $('#modalManage').classList.add('show');
+  $('#scrim').classList.add('show');
+  $$('#manageBody [data-mf-agent]').forEach(b => b.onclick = () => b.classList.toggle('on'));
+}
+
+function closeManage() {
+  $('#modalManage').classList.remove('show');
+  $('#scrim').classList.remove('show');
+  state.manage = null;
+}
+
 
 /* ===================================================================
    视图切换 / 模态 / 命令面板
@@ -1280,13 +1537,59 @@ function openModal(stateId) {
   $('#modalNewSub').textContent = `建在「${st ? st.name : '排队'}」列 · 一句话说清要做什么`;
   $('#newTitle').value = '';
   $('#newBody').value = '';
+  /* 每次打开都重置选择：上一次选的项目不该留在这一条上 */
+  state.new = { project: null, assignee: null, agent: null, squad: null, labels: new Set() };
+  renderNewPicks();
   $('#modalNew').classList.add('show');
   $('#scrim').classList.add('show');
   setTimeout(() => $('#newTitle').focus(), 30);
 }
+
+/* 新建任务里的选择器：项目 / 负责人 / 智能体 / 小队 / 标签 */
+function renderNewPicks() {
+  const pick = (on, label, bot) =>
+    `<button class="pick ${on ? 'on' : ''}" data-np="${label}">${bot ? `<span class="dot"></span>` : ''}${label}</button>`;
+
+  $('#newProjects').innerHTML = PROJECTS.map(p =>
+    pick(state.new.project === p.id, p.key)).join('') || '<span class="v">（没有项目）</span>';
+
+  $('#newAssignee').innerHTML = ['我', '林舟'].map(n =>
+    pick(state.new.assignee === n, n)).join('');
+
+  $('#newAgents').innerHTML = AGENTS.map(a =>
+    pick(state.new.agent === a.name, a.name, true)).join('');
+
+  $('#newSquads').innerHTML = SQUADS.map(q =>
+    pick(state.new.squad === q.id, q.name)).join('') || '<span class="v">（没有小队）</span>';
+
+  $('#newLabels').innerHTML = LABELS.map(l =>
+    pick(state.new.labels.has(l.id), l.name)).join('') || '<span class="v">（没有标签）</span>';
+
+  const bind = (sel, key, isLabel) => {
+    $$(`${sel} [data-np]`).forEach(b => b.onclick = () => {
+      const v = b.dataset.np;
+      if (isLabel) {
+        const id = LABELS.find(l => l.name === v).id;
+        state.new.labels.has(id) ? state.new.labels.delete(id) : state.new.labels.add(id);
+      } else {
+        state.new[key] = state.new[key] === v ? null : v;
+        /* 智能体与人是互斥的：选了智能体就不再有人 */
+        if (key === 'agent' && state.new.agent) state.new.assignee = null;
+        if (key === 'assignee' && state.new.assignee) state.new.agent = null;
+      }
+      renderNewPicks();
+    });
+  };
+  bind('#newProjects', 'project');
+  bind('#newAssignee', 'assignee');
+  bind('#newAgents', 'agent');
+  bind('#newSquads', 'squad');
+  bind('#newLabels', 'labels', true);
+}
+
 function closeModal() {
   $('#modalNew').classList.remove('show');
-  if (!$('#palette').classList.contains('show')) $('#scrim').classList.remove('show');
+  if (!$('#palette').classList.contains('show') && !$('#modalManage').classList.contains('show')) $('#scrim').classList.remove('show');
 }
 
 const COMMANDS = [
@@ -1321,7 +1624,7 @@ function openPalette() {
 }
 function closePalette() {
   $('#palette').classList.remove('show');
-  if (!$('#modalNew').classList.contains('show')) $('#scrim').classList.remove('show');
+  if (!$('#modalNew').classList.contains('show') && !$('#modalManage').classList.contains('show')) $('#scrim').classList.remove('show');
 }
 function toggleTheme() {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
@@ -1337,14 +1640,26 @@ $$('.rail-btn[data-view]').forEach(b => b.onclick = () => switchView(b.dataset.v
 $('#themeBtn').onclick = toggleTheme;
 $('#newIssueBtn').onclick = () => openModal('todo');
 $('#newCancel').onclick = closeModal;
-$('#scrim').onclick = () => { closeModal(); closePalette(); };
+$('#manageCancel').onclick = closeManage;
+$('#manageSave').onclick = () => {
+  const kind = state.manage && state.manage.kind;
+  const name = ($('#mf-name') || {}).value || '';
+  if (!name.trim()) { const el = $('#mf-name'); if (el) el.focus(); return; }
+  closeManage();
+  toast(`${kind ? MANAGE_FIELDS[kind].title : '对象'}已保存`, 'ok');
+};
+$('#scrim').onclick = () => { closeModal(); closePalette(); closeManage(); };
 $('#newSubmit').onclick = () => {
   const title = $('#newTitle').value.trim();
   if (!title) { $('#newTitle').focus(); return; }
   const n = 130 + issues.length;
   const key = 'TT-' + n;
-  issues.unshift({ key, title, state: 'todo', prio: state.prio, assignee: $('#newAssignee').value || null,
-    agent: null, labels: [], time: '刚刚', comments: 0, body: $('#newBody').value.trim() });
+  const labels = LABELS.filter(l => state.new.labels.has(l.id)).map(l => l.name);
+  issues.unshift({ key, title, state: 'todo', prio: state.prio,
+    assignee: state.new.agent ? null : state.new.assignee,
+    agent: state.new.agent, labels,
+    project: state.new.project, squad: state.new.squad,
+    time: '刚刚', comments: 0, body: $('#newBody').value.trim() });
   closeModal();
   toast(`已创建 ${key}`, 'ok');
   renderBoard(); renderSide();

@@ -88,6 +88,15 @@ pub enum RuntimeKind {
     Remote,
 }
 
+impl RuntimeKind {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Local => "本机",
+            Self::Remote => "远程",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeStatus {

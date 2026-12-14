@@ -279,6 +279,14 @@ impl Store {
         collect(rows)
     }
 
+    pub fn update_label(&self, l: &Label) -> StoreResult<()> {
+        self.db().execute(
+            "UPDATE labels SET name=?2, color=?3 WHERE id=?1",
+            params![l.id.to_string(), l.name, l.color],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_label(&self, id: LabelId) -> StoreResult<bool> {
         let n = self
             .db()

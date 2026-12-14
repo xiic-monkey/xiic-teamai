@@ -28,6 +28,7 @@ use teamai_store::{IssueFilter, SharedStore, Store, StoreError};
 use thiserror::Error;
 use tokio::sync::broadcast;
 
+mod admin;
 mod autopilot;
 mod chat;
 mod dispatch;
