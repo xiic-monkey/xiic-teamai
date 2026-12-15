@@ -155,8 +155,8 @@ async fn daemon_作为独立进程接活跑完并把任务推进待评审() {
     // ---- daemon：真的另一个进程
     // 固定 runtime 编号：重连之后还应当是同一条记录，而不是多出一台机器
     let runtime_id = RuntimeId::new();
-    // 接口里的 id 是 UUID 形态（serde 透明序列化），短形态只用于人看
-    let runtime_key = runtime_id.as_uuid().to_string();
+    // 接口里的 id 与命令行一致，都是短形态
+    let runtime_key = runtime_id.to_string();
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_teamai-daemon"))
         .current_dir(&repo)
         .arg("--server")

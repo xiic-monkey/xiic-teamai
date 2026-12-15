@@ -21,7 +21,11 @@ pub use error::ApiError;
 pub use state::AppState;
 
 use std::sync::Arc;
+use std::time::Duration;
 use teamai_service::Team;
+
+/// 调度器轮询间隔：回收失联租约、让空闲 agent 认领排队任务、触发到期的 Autopilot。
+pub const SCHEDULER_INTERVAL: Duration = Duration::from_secs(30);
 
 /// 组装应用但不监听：测试可以直接拿去 `oneshot` 或绑到随机端口。
 pub fn app(team: Arc<Team>, token: impl Into<String>) -> axum::Router {
@@ -38,11 +42,23 @@ pub async fn serve(team: Arc<Team>, addr: &str, token: impl Into<String>) -> std
 ///
 /// 拆出来是为了让调用方自己掌握端口：绑定失败时它还没「开始监听」，
 /// 不该先把地址报出去。
+///
+/// 服务端自带调度器：服务端是团队共享的那一份数据，Autopilot 到点触发、
+/// 空闲 agent 认领排队任务、回收失联租约都该在这儿发生——
+///
+/// 不然只有开着桌面端的机器才会自动派活。
 pub async fn serve_with_listener(
     team: Arc<Team>,
     listener: tokio::net::TcpListener,
     token: impl Into<String>,
 ) -> std::io::Result<()> {
+    // 调度器：sender 必须活到服务结束，掉了循环就退出
+    let (_stop, stop_rx) = tokio::sync::watch::channel(false);
+    {
+        let team = Arc::clone(&team);
+        tokio::spawn(async move { team.scheduler_loop(SCHEDULER_INTERVAL, stop_rx).await });
+    }
+
     let router = app(team, token);
     let local = listener.local_addr()?;
     tracing::info!(%local, "teamai serve 已启动");

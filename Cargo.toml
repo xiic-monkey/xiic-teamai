@@ -38,3 +38,24 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "time"] }
 rusqlite = { version = "0.37", features = ["bundled", "chrono"] }
 agent-client-protocol = { version = "5.7.0", features = ["process"] }
+
+# ---- 开发构建无 debug ----
+# 基本不做 debug，默认关掉全部调试信息以减小 target 体积
+# 需断点时临时用：cargo build --profile debugging
+[profile.dev]
+debug = 0
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test]
+debug = 0
+strip = "debuginfo"
+
+[profile.release]
+strip = true
+
+[profile.debugging]
+inherits = "dev"
+debug = true

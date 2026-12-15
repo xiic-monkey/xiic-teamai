@@ -11,7 +11,6 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use teamai_core::agent::Agent;
 use teamai_service::{Team, TeamConfig};
 
 const TOKEN: &str = "parity-token-1234";
@@ -136,6 +135,49 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
 
     take(backend, &["inbox", "--unread"], &mut runs, &mut ids);
     take(backend, &["usage"], &mut runs, &mut ids);
+    // 管理对象：两种后端都应可用
+    take(backend, &["agent", "new", "小码", "--provider", "mcode", "--concurrency", "5"], &mut runs, &mut ids);
+    take(backend, &["agent", "ls"], &mut runs, &mut ids);
+    take(backend, &["project", "new", "项目甲", "PJ"], &mut runs, &mut ids);
+    take(backend, &["project", "ls"], &mut runs, &mut ids);
+    take(backend, &["label", "new", "紧急", "--color", "#ff0000"], &mut runs, &mut ids);
+    take(backend, &["label", "ls"], &mut runs, &mut ids);
+    let label_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["label", "rm", label_id.as_str()], &mut runs, &mut ids);
+    take(backend, &["skill", "new", "写码", "--body", "只用 Rust"], &mut runs, &mut ids);
+    take(backend, &["skill", "ls"], &mut runs, &mut ids);
+
+    take(
+        backend,
+        &["squad", "new", "后端组", "--desc", "管服务端", "--leader", "我"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["squad", "ls"], &mut runs, &mut ids);
+    take(backend, &["squad", "show", "后端组"], &mut runs, &mut ids);
+    take(backend, &["squad", "add-member", "后端组", "小码"], &mut runs, &mut ids);
+    take(backend, &["member"], &mut runs, &mut ids);
+    take(backend, &["squad", "rm-member", "后端组", "小码"], &mut runs, &mut ids);
+    take(backend, &["squad", "edit", "后端组", "--desc", "改描述"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "new", "小队任务", "--squad", "后端组"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "ls", "--squad", "后端组"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["autopilot", "new", "巡检", "--prompt", "看看构建", "--project", "PJ", "--agent", "小码", "--squad", "后端组"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["autopilot", "ls"], &mut runs, &mut ids);
+    let auto_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["autopilot", "fire", auto_id.as_str()], &mut runs, &mut ids);
+    take(backend, &["squad", "dispatch", "后端组", "1"], &mut runs, &mut ids);
+    take(backend, &["squad", "rm", "后端组"], &mut runs, &mut ids);
     take(backend, &["issue", "dispatch", "1", "--agent", "小码"], &mut runs, &mut ids);
 
     (runs, ids)
@@ -149,8 +191,6 @@ async fn 本地与远程后端给出同样的结果() {
     make_repo(&repo);
 
     // ---- 本机侧：命令行自己开库
-    // 智能体两边都用接口建好（`agent new` 是本机命令，远程模式下不可用），
-    // 这样两边跑的命令序列才能完全一样。
     let local_db = dir.join("local.db");
     let local_team = Team::bootstrap(
         &local_db,
@@ -161,9 +201,6 @@ async fn 本地与远程后端给出同样的结果() {
         },
     )
     .unwrap();
-    local_team
-        .create_agent(Agent::new(local_team.workspace().id, "小码", "mcode"))
-        .unwrap();
 
     let local = Backend::Local {
         db: local_db.clone(),
@@ -182,9 +219,6 @@ async fn 本地与远程后端给出同样的结果() {
         },
     )
     .unwrap();
-    // 远程模式下 `agent new` 是本机命令，所以服务端这边直接建一个同名智能体
-    team.create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
-        .unwrap();
 
     let router = teamai_server::app(team.clone(), TOKEN);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -198,8 +232,11 @@ async fn 本地与远程后端给出同样的结果() {
     };
 
     // ---- 两边跑同一串命令
-    let (local_runs, local_ids) = drive(&local);
-    let (remote_runs, remote_ids) = drive(&remote);
+    let (local_runs, mut local_ids) = drive(&local);
+    let (remote_runs, mut remote_ids) = drive(&remote);
+    // 成员编号两边各自生成，输出里出现时也要抹掉
+    local_ids.extend(local_team.members().unwrap().iter().map(|m| m.id.to_string()));
+    remote_ids.extend(team.members().unwrap().iter().map(|m| m.id.to_string()));
 
     assert_eq!(
         local_runs.len(),
@@ -221,6 +258,17 @@ async fn 本地与远程后端给出同样的结果() {
         );
     }
 
+    // 成员列表要明确显示所属小队，不能两边一起漏掉也算过
+    let member_run = local_runs
+        .iter()
+        .find(|r| r.label == "member")
+        .expect("应当跑过 member");
+    assert!(
+        member_run.output.contains("· 小队 后端组"),
+        "成员输出应显示所属小队：{}",
+        member_run.output
+    );
+
     // ---- 再比真实数据：两边的会话与消息应当一模一样
     let local_threads = local_team.threads().unwrap();
     let remote_threads = team.threads().unwrap();
@@ -233,7 +281,7 @@ async fn 本地与远程后端给出同样的结果() {
     assert_eq!(local_msgs.len(), remote_msgs.len(), "消息条数应当一致");
     assert_eq!(local_msgs[0].body, remote_msgs[0].body);
 
-    // 任务与评论也要一致
+    // 任务与评论也要一致（现在有多条任务，按标题找第一条）
     let local_issues = local_team
         .issues(&teamai_store::IssueFilter::default())
         .unwrap();
@@ -241,17 +289,24 @@ async fn 本地与远程后端给出同样的结果() {
         .issues(&teamai_store::IssueFilter::default())
         .unwrap();
     assert_eq!(local_issues.len(), remote_issues.len());
-    assert_eq!(local_issues[0].title, remote_issues[0].title);
-    assert_eq!(local_issues[0].body, remote_issues[0].body);
+    let local_first = local_issues
+        .iter()
+        .find(|i| i.title == "任务甲")
+        .expect("本机应有「任务甲」");
+    let remote_first = remote_issues
+        .iter()
+        .find(|i| i.title == "任务甲")
+        .expect("服务端应有「任务甲」");
+    assert_eq!(local_first.body, remote_first.body);
 
-    let local_comments = local_team.comments(local_issues[0].id, 20).unwrap();
-    let remote_comments = team.comments(remote_issues[0].id, 20).unwrap();
+    let local_comments = local_team.comments(local_first.id, 20).unwrap();
+    let remote_comments = team.comments(remote_first.id, 20).unwrap();
     assert_eq!(local_comments.len(), remote_comments.len());
     assert_eq!(local_comments[0].body, remote_comments[0].body);
 
     // 派活：两边都应当留下运行记录
-    let local_runs = local_team.runs(local_issues[0].id, 10).unwrap();
-    let remote_runs = team.runs(remote_issues[0].id, 10).unwrap();
+    let local_runs = local_team.runs(local_first.id, 10).unwrap();
+    let remote_runs = team.runs(remote_first.id, 10).unwrap();
     assert!(!local_runs.is_empty(), "本机应当有运行记录");
     assert!(!remote_runs.is_empty(), "服务端应当有运行记录");
 
@@ -288,15 +343,13 @@ async fn 远程模式拒绝本机专属命令并说明原因() {
         .arg(format!("http://{addr}"))
         .arg("--token")
         .arg(TOKEN)
-        .arg("agent")
-        .arg("new")
-        .arg("小码")
+        .arg("mcp")
         .output()
         .unwrap();
     assert!(!out.status.success(), "本机专属命令在远程模式下应当失败");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("agent") && err.contains("--server"),
+        err.contains("mcp") && err.contains("--server"),
         "报错要说清楚是哪个命令、怎么改：{err}"
     );
 

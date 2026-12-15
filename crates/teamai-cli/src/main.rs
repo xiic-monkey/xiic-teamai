@@ -12,13 +12,9 @@ mod remote;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use teamai_core::agent::Agent;
-use teamai_core::automation::Autopilot;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind};
-use teamai_core::ids::{AgentId, LabelId};
+use teamai_core::ids::LabelId;
 use teamai_core::issue::{Issue, IssuePriority};
-use teamai_core::org::{Skill, Squad};
-use teamai_core::project::Project;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
 use teamai_store::IssueFilter;
@@ -104,13 +100,13 @@ fn main() -> CliResult {
         "chat" => cmd_chat(&ctx, &rt, args),
         "inbox" => cmd_inbox(&ctx, args),
         "ws" | "workspace" => cmd_workspace(ctx.team("workspace")?),
-        "agent" => cmd_agent(ctx.team("agent")?, args),
-        "project" => cmd_project(ctx.team("project")?, args),
-        "member" => cmd_member(ctx.team("member")?),
-        "label" => cmd_label(ctx.team("label")?, args),
-        "skill" => cmd_skill(ctx.team("skill")?, args),
-        "squad" => cmd_squad(ctx.team("squad")?, args),
-        "autopilot" => cmd_autopilot(ctx.team("autopilot")?, &rt, args),
+        "agent" => cmd_agent(&ctx, args),
+        "project" => cmd_project(&ctx, args),
+        "member" => cmd_member(&ctx),
+        "label" => cmd_label(&ctx, args),
+        "skill" => cmd_skill(&ctx, args),
+        "squad" => cmd_squad(&ctx, &rt, args),
+        "autopilot" => cmd_autopilot(&ctx, &rt, args),
         "mcp" => cmd_mcp(ctx.team("mcp")?, &rt),
         "serve" => cmd_serve(ctx.team("serve")?, &rt, args),
         "run" => cmd_run(&ctx, &rt, args),
@@ -202,7 +198,7 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
     match sub {
         "new" => {
             let title = args.pos(0).ok_or(
-                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--priority high] [--assignee 名字]",
+                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]",
             )?;
             let mut new = NewIssue::new(title);
             if let Some(body) = args.opt("--body") {
@@ -210,6 +206,9 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             if let Some(key) = args.opt("--project") {
                 new.project_id = Some(backend::find_project(ctx, &key)?.id);
+            }
+            if let Some(squad) = args.opt("--squad") {
+                new.squad_id = Some(backend::find_squad(ctx, &squad)?.id);
             }
             if let Some(p) = args.opt("--priority") {
                 new.priority = parse_priority(&p)?;
@@ -228,6 +227,10 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 search: args.opt("--search"),
                 project_id: match args.opt("--project") {
                     Some(k) => Some(backend::find_project(ctx, &k)?.id),
+                    None => None,
+                },
+                squad_id: match args.opt("--squad") {
+                    Some(k) => Some(backend::find_squad(ctx, &k)?.id),
                     None => None,
                 },
                 ..Default::default()
@@ -256,6 +259,12 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 issue.priority.label(),
                 lookup.member(issue.assignee)
             );
+            if let Some(sid) = issue.squad_id
+                && let Ok(squads) = ctx.squads()
+                && let Some(squad) = squads.iter().find(|s| s.id == sid)
+            {
+                println!("小队 {}", squad.name);
+            }
             if !issue.body.trim().is_empty() {
                 println!("\n{}", issue.body.trim());
             }
@@ -392,7 +401,7 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
 
 // ---------------------------------------------------------------- 智能体
 
-fn cmd_agent(team: &Arc<Team>, raw: &[String]) -> CliResult {
+fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
@@ -401,26 +410,26 @@ fn cmd_agent(team: &Arc<Team>, raw: &[String]) -> CliResult {
                 .pos(0)
                 .ok_or("用法：teamai agent new <名字> [--provider mcode]")?;
             let provider = args.opt("--provider").unwrap_or_else(|| "mcode".into());
-            let mut agent = Agent::new(team.workspace().id, name, provider);
-            agent.model = args.opt("--model");
-            if let Some(p) = args.opt("--prompt") {
-                agent.system_prompt = p;
-            }
-            if let Some(n) = args.opt("--concurrency") {
-                agent.max_concurrency = n.parse().unwrap_or(1);
-            }
-            let agent = team.create_agent(agent)?;
+            let agent = ctx.create_agent(
+                &name,
+                &provider,
+                args.opt("--model"),
+                args.opt("--prompt"),
+                args.opt("--concurrency").map(|n| n.parse().unwrap_or(1)),
+            )?;
             println!("{}  {}（{}）", agent.id, agent.name, agent.provider);
             Ok(())
         }
         "ls" | "list" => {
-            let agents = team.agents()?;
+            let agents = ctx.agents()?;
             if agents.is_empty() {
                 println!("（没有智能体）");
                 return Ok(());
             }
+            // 在跑的运行按智能体计数：两种后端都能拿到，不用回到 store
+            let runs = ctx.active_runs()?;
             for a in &agents {
-                let active = team.store().active_run_count(a.id).unwrap_or(0);
+                let active = runs.iter().filter(|r| r.agent_id == a.id).count();
                 println!(
                     "{}  {}  {}  {}/{}  {}",
                     a.id,
@@ -433,29 +442,32 @@ fn cmd_agent(team: &Arc<Team>, raw: &[String]) -> CliResult {
             }
             Ok(())
         }
+        "rm" | "delete" => {
+            let id = args.pos(0).ok_or("用法：teamai agent rm <id>")?;
+            let agent = backend::find_agent(ctx, &id)?;
+            ctx.delete_agent(agent.id)?;
+            println!("已删除智能体 {}", agent.name);
+            Ok(())
+        }
         other => Err(format!("未知子命令：agent {other}").into()),
     }
 }
 
 // ---------------------------------------------------------------- 项目
 
-fn cmd_project(team: &Arc<Team>, raw: &[String]) -> CliResult {
+fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
         "new" => {
             let name = args.pos(0).ok_or("用法：teamai project new <名字> <短码>")?;
             let key = args.pos(1).ok_or("缺少项目短码")?;
-            let mut project = Project::new(team.workspace().id, name, key);
-            if let Some(url) = args.opt("--repo") {
-                project.repo_url = Some(url);
-            }
-            let project = team.create_project(project)?;
+            let project = ctx.create_project(&name, &key, args.opt("--repo"))?;
             println!("{}  {}（{}）", project.id, project.name, project.key);
             Ok(())
         }
         "ls" | "list" => {
-            for p in team.projects()? {
+            for p in ctx.projects()? {
                 println!("{}  {}（{}）", p.id, p.name, p.key);
             }
             Ok(())
@@ -466,20 +478,33 @@ fn cmd_project(team: &Arc<Team>, raw: &[String]) -> CliResult {
 
 // ---------------------------------------------------------------- 成员 / 标签 / 技能 / 小队
 
-fn cmd_member(team: &Arc<Team>) -> CliResult {
-    for m in team.members()? {
+fn cmd_member(ctx: &Ctx) -> CliResult {
+    let squads = ctx.squads()?;
+    for m in ctx.members()? {
+        let in_squads: Vec<String> = ctx
+            .squads_of_member(m.id)?
+            .into_iter()
+            .filter_map(|id| squads.iter().find(|s| s.id == id))
+            .map(|s| s.name.clone())
+            .collect();
+        let squad = if in_squads.is_empty() {
+            String::new()
+        } else {
+            format!(" · 小队 {}", in_squads.join("、"))
+        };
         println!(
-            "{}  {}  {}{}",
+            "{}  {}  {}{}{}",
             m.id,
             m.name,
             m.role.label(),
-            if m.is_agent() { " · 智能体" } else { "" }
+            if m.is_agent() { " · 智能体" } else { "" },
+            squad
         );
     }
     Ok(())
 }
 
-fn cmd_label(team: &Arc<Team>, raw: &[String]) -> CliResult {
+fn cmd_label(ctx: &Ctx, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
@@ -488,12 +513,12 @@ fn cmd_label(team: &Arc<Team>, raw: &[String]) -> CliResult {
                 .pos(0)
                 .ok_or("用法：teamai label new <名字> [--color #fff]")?;
             let color = args.opt("--color").unwrap_or_else(|| "#8b8f96".into());
-            let label = team.create_label(name, color)?;
+            let label = ctx.create_label(&name, &color)?;
             println!("{}  {}", label.id, label.name);
             Ok(())
         }
         "ls" | "list" => {
-            let labels = team.labels()?;
+            let labels = ctx.labels()?;
             if labels.is_empty() {
                 println!("（没有标签）");
             }
@@ -504,7 +529,7 @@ fn cmd_label(team: &Arc<Team>, raw: &[String]) -> CliResult {
         }
         "rm" => {
             let id: LabelId = args.pos(0).ok_or("用法：teamai label rm <id>")?.parse()?;
-            team.delete_label(id)?;
+            ctx.delete_label(id)?;
             println!("已删除");
             Ok(())
         }
@@ -512,7 +537,7 @@ fn cmd_label(team: &Arc<Team>, raw: &[String]) -> CliResult {
     }
 }
 
-fn cmd_skill(team: &Arc<Team>, raw: &[String]) -> CliResult {
+fn cmd_skill(ctx: &Ctx, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
@@ -521,12 +546,12 @@ fn cmd_skill(team: &Arc<Team>, raw: &[String]) -> CliResult {
                 .pos(0)
                 .ok_or("用法：teamai skill new <名字> --body <正文>")?;
             let body = args.opt("--body").ok_or("缺少 --body")?;
-            let skill = team.create_skill(Skill::new(team.workspace().id, name, body))?;
+            let skill = ctx.create_skill(&name, &body)?;
             println!("{}  {}", skill.id, skill.name);
             Ok(())
         }
         "ls" | "list" => {
-            let skills = team.skills()?;
+            let skills = ctx.skills()?;
             if skills.is_empty() {
                 println!("（没有技能）");
             }
@@ -544,28 +569,147 @@ fn cmd_skill(team: &Arc<Team>, raw: &[String]) -> CliResult {
     }
 }
 
-fn cmd_squad(team: &Arc<Team>, raw: &[String]) -> CliResult {
+fn cmd_squad(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
         "new" => {
-            let name = args.pos(0).ok_or("用法：teamai squad new <名字>")?;
-            let squad = team.create_squad(Squad::new(team.workspace().id, name))?;
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai squad new <名字> [--desc 描述] [--leader 成员]")?;
+            let desc = args.opt("--desc").unwrap_or_default();
+            let leader = match args.opt("--leader") {
+                Some(name) => Some(backend::find_member(ctx, &name)?.id),
+                None => None,
+            };
+            let squad = ctx.create_squad(&name, &desc, leader)?;
             println!("{}  {}", squad.id, squad.name);
             Ok(())
         }
         "ls" | "list" => {
-            let squads = team.squads()?;
+            let squads = ctx.squads()?;
             if squads.is_empty() {
                 println!("（没有小队）");
             }
+            let members = ctx.members()?;
             for s in squads {
-                let n = team
-                    .store()
-                    .list_squad_members(s.id)
-                    .unwrap_or_default()
-                    .len();
-                println!("{}  {}  {} 人", s.id, s.name, n);
+                let n = ctx.squad_members(s.id).unwrap_or_default().len();
+                let leader = s
+                    .leader_id
+                    .and_then(|id| members.iter().find(|m| m.id == id))
+                    .map(|m| m.name.clone())
+                    .unwrap_or_else(|| "未设队长".into());
+                println!("{}  {}  {} 人  队长 {}", s.id, s.name, n, leader);
+            }
+            Ok(())
+        }
+        "show" => {
+            let key = args.pos(0).ok_or("用法：teamai squad show <小队>")?;
+            let squad = backend::find_squad(ctx, &key)?;
+            let members = ctx.members()?;
+            let leader = squad
+                .leader_id
+                .and_then(|id| members.iter().find(|m| m.id == id))
+                .map(|m| m.name.clone())
+                .unwrap_or_else(|| "未设队长".into());
+            println!("{}  {}（{}）", squad.name, squad.id, leader);
+            if !squad.description.trim().is_empty() {
+                println!("描述  {}", squad.description.trim());
+            }
+            let ids = ctx.squad_members(squad.id)?;
+            if ids.is_empty() {
+                println!("成员  （空）");
+            } else {
+                println!("成员  {} 人", ids.len());
+                for id in ids {
+                    match members.iter().find(|m| m.id == id) {
+                        Some(m) => println!(
+                            "  {}  {}{}",
+                            m.id,
+                            m.name,
+                            if m.is_agent() { " · 智能体" } else { "" }
+                        ),
+                        None => println!("  {id}  ?"),
+                    }
+                }
+            }
+            Ok(())
+        }
+        "edit" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai squad edit <小队> [--name 名字] [--desc 描述] [--leader 成员|none]")?;
+            let mut squad = backend::find_squad(ctx, &key)?;
+            if let Some(name) = args.opt("--name") {
+                squad.name = name;
+            }
+            if let Some(desc) = args.opt("--desc") {
+                squad.description = desc;
+            }
+            if let Some(leader) = args.opt("--leader") {
+                if leader == "none" || leader == "-" {
+                    squad.leader_id = None;
+                } else {
+                    let member = backend::find_member(ctx, &leader)?;
+                    squad.leader_id = Some(member.id);
+                }
+            }
+            let squad = ctx.update_squad(squad)?;
+            println!("{}  {}", squad.id, squad.name);
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let key = args.pos(0).ok_or("用法：teamai squad rm <小队>")?;
+            let squad = backend::find_squad(ctx, &key)?;
+            ctx.delete_squad(squad.id)?;
+            println!("已删除小队 {}", squad.name);
+            Ok(())
+        }
+        "add-member" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai squad add-member <小队> <成员>")?;
+            let name = args.pos(1).ok_or("缺少成员名字")?;
+            let squad = backend::find_squad(ctx, &key)?;
+            let member = backend::find_member(ctx, &name)?;
+            ctx.add_squad_member(squad.id, member.id)?;
+            println!("已把 {} 加入小队「{}」", member.name, squad.name);
+            Ok(())
+        }
+        "rm-member" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai squad rm-member <小队> <成员>")?;
+            let name = args.pos(1).ok_or("缺少成员名字")?;
+            let squad = backend::find_squad(ctx, &key)?;
+            let member = backend::find_member(ctx, &name)?;
+            ctx.remove_squad_member(squad.id, member.id)?;
+            println!("已把 {} 移出小队「{}」", member.name, squad.name);
+            Ok(())
+        }
+        "dispatch" => {
+            let squad_key = args
+                .pos(0)
+                .ok_or("用法：teamai squad dispatch <小队> <KEY>")?;
+            let issue_key = args.pos(1).ok_or("用法：teamai squad dispatch <小队> <KEY>")?;
+            let squad = backend::find_squad(ctx, &squad_key)?;
+            let issue = backend::find_issue(ctx, &issue_key)?;
+            let updated = ctx.assign_squad(issue.id, Some(squad.id))?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "{} 已交给小队「{}」，负责人：{}",
+                lookup.issue_key(&updated),
+                squad.name,
+                lookup.member(updated.assignee)
+            );
+            // 队长是智能体成员就立刻派活，不等调度器
+            let members = ctx.members()?;
+            if let Some(assignee) = updated.assignee
+                && let Some(member) = members.iter().find(|m| m.id == assignee)
+                && let Some(agent_id) = member.agent_id
+            {
+                let run = ctx.dispatch(updated.id, agent_id, rt)?;
+                println!("已派给 {}，运行 {}", member.name, run);
             }
             Ok(())
         }
@@ -575,7 +719,7 @@ fn cmd_squad(team: &Arc<Team>, raw: &[String]) -> CliResult {
 
 // ---------------------------------------------------------------- Autopilot
 
-fn cmd_autopilot(team: &Arc<Team>, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResult {
+fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
@@ -584,18 +728,20 @@ fn cmd_autopilot(team: &Arc<Team>, rt: &tokio::runtime::Runtime, raw: &[String])
                 "用法：teamai autopilot new <名字> --prompt <提示词> [--cron \"0 9 * * *\"]",
             )?;
             let prompt = args.opt("--prompt").ok_or("缺少 --prompt")?;
-            let mut auto = Autopilot::new(team.workspace().id, name, prompt);
-            if let Some(expr) = args.opt("--cron") {
-                auto.trigger = teamai_core::automation::TriggerKind::Cron;
-                auto.cron_expr = Some(expr);
-            }
-            if let Some(agent) = args.opt("--agent") {
-                auto.agent_id = Some(find_agent(team, &agent)?.id);
-            }
-            if let Some(project) = args.opt("--project") {
-                auto.project_id = Some(find_project(team, &project)?.id);
-            }
-            let auto = team.create_autopilot(auto)?;
+            let cron = args.opt("--cron");
+            let project = match args.opt("--project") {
+                Some(key) => Some(backend::find_project(ctx, &key)?.id),
+                None => None,
+            };
+            let agent = match args.opt("--agent") {
+                Some(name) => Some(backend::find_agent(ctx, &name)?.id),
+                None => None,
+            };
+            let squad = match args.opt("--squad") {
+                Some(key) => Some(backend::find_squad(ctx, &key)?.id),
+                None => None,
+            };
+            let auto = ctx.create_autopilot(&name, &prompt, cron, project, agent, squad)?;
             println!(
                 "{}  {}  {}{}",
                 auto.id,
@@ -608,7 +754,7 @@ fn cmd_autopilot(team: &Arc<Team>, rt: &tokio::runtime::Runtime, raw: &[String])
             Ok(())
         }
         "ls" | "list" => {
-            let autos = team.autopilots()?;
+            let autos = ctx.autopilots()?;
             if autos.is_empty() {
                 println!("（没有 Autopilot）");
             }
@@ -629,12 +775,12 @@ fn cmd_autopilot(team: &Arc<Team>, rt: &tokio::runtime::Runtime, raw: &[String])
             let id = id
                 .parse()
                 .map_err(|_| format!("无法解析的 Autopilot id: {id}"))?;
-            let team2 = Arc::clone(team);
-            // 触发会派活，执行体是 spawn 出去的，所以要 runtime 上下文
-            let fired = rt.block_on(async move { team2.fire_autopilot(id) })?;
+            // 触发会派活，本机模式要 runtime 上下文
+            let fired = ctx.fire_autopilot(id, rt)?;
             match fired {
                 Some(issue) => {
-                    println!("已触发，任务 {}", issue_key(team, &team.issue(issue)?));
+                    let lookup = ctx.lookup()?;
+                    println!("已触发，任务 {}", lookup.issue_key(&ctx.issue(issue)?));
                 }
                 None => println!("已触发"),
             }
@@ -922,16 +1068,6 @@ fn issue_line(issue: &Issue, lookup: &backend::Lookup) -> String {
     )
 }
 
-fn issue_key(team: &Arc<Team>, issue: &Issue) -> String {
-    match issue
-        .project_id
-        .and_then(|p| team.store().get_project(p).ok().flatten())
-    {
-        Some(p) => p.issue_key(issue.number),
-        None => format!("#{}", issue.number),
-    }
-}
-
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -970,25 +1106,6 @@ fn render_log(log: &RunLogEntry) -> Option<String> {
     })
 }
 
-fn find_project(team: &Arc<Team>, key: &str) -> CliResult<Project> {
-    team.projects()?
-        .into_iter()
-        .find(|p| p.key.eq_ignore_ascii_case(key) || p.name == key)
-        .ok_or_else(|| format!("找不到项目 {key}").into())
-}
-
-fn find_agent(team: &Arc<Team>, name: &str) -> CliResult<Agent> {
-    if let Ok(id) = name.parse::<AgentId>()
-        && let Some(a) = team.store().get_agent(id)?
-    {
-        return Ok(a);
-    }
-    team.agents()?
-        .into_iter()
-        .find(|a| a.name == name)
-        .ok_or_else(|| format!("找不到智能体 {name}").into())
-}
-
 fn parse_priority(s: &str) -> CliResult<IssuePriority> {
     Ok(match s.to_lowercase().as_str() {
         "none" | "无" => IssuePriority::None,
@@ -1024,8 +1141,8 @@ fn print_help() {
 用法：teamai [--db <路径>] <命令> [参数]
 
   ws                              工作区总览
-  issue new <标题> [--body B] [--project 短码] [--priority high] [--assignee 名字]
-  issue ls [--open] [--search 关键词] [--project 短码]
+  issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]
+  issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队]
   issue show <KEY>
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>
   issue assign <KEY> <名字|none>
@@ -1042,8 +1159,13 @@ fn print_help() {
   member                          成员列表
   label new|ls|rm
   skill new <名字> --body <正文> | skill ls
-  squad new|ls
-  autopilot new <名字> --prompt P [--cron "0 9 * * *"] [--agent 名字]
+  squad new <名字> [--desc 描述] [--leader 成员]
+  squad ls | squad show <小队>
+  squad edit <小队> [--name 名字] [--desc 描述] [--leader 成员|none]
+  squad rm <小队>
+  squad add-member <小队> <成员> | squad rm-member <小队> <成员>
+  squad dispatch <小队> <KEY>      把任务交给小队（队长是智能体则立刻派活）
+  autopilot new <名字> --prompt P [--cron "0 9 * * *"] [--agent 名字] [--project 短码] [--squad 小队]
   autopilot ls | autopilot fire <id>
   chat new <标题>
   chat ls

@@ -329,6 +329,7 @@ async fn execute(ctx: Ctx, req: RunRequest) {
         body: req.body.clone(),
         handoff: req.handoff.clone(),
         skills: req.skills.clone(),
+        squad: req.squad.clone(),
         system_prompt: req.system_prompt.clone(),
         provider,
         repo: ctx.cfg.repo.clone(),

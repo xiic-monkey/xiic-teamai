@@ -15,9 +15,9 @@ use teamai_core::agent::Agent;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
-use teamai_core::ids::{AgentId, ChatThreadId, IssueId, MemberId, RunId};
+use teamai_core::ids::{AgentId, ChatThreadId, IssueId, MemberId, RunId, SquadId};
 use teamai_core::issue::{Activity, Comment, Issue};
-use teamai_core::org::Member;
+use teamai_core::org::{Member, Squad};
 use teamai_core::project::Project;
 use teamai_core::usage::Usage;
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -68,7 +68,7 @@ impl Remote {
         self.rt.block_on(fut)
     }
 
-    async fn decode<T: DeserializeOwned>(res: reqwest::Response) -> CliResult<T> {
+    async fn text_of(res: reqwest::Response) -> CliResult<String> {
         let status = res.status();
         let text = res.text().await?;
         if !status.is_success() {
@@ -78,6 +78,11 @@ impl Remote {
                 .unwrap_or(text);
             return Err(format!("服务端 {}：{message}", status.as_u16()).into());
         }
+        Ok(text)
+    }
+
+    async fn decode<T: DeserializeOwned>(res: reqwest::Response) -> CliResult<T> {
+        let text = Self::text_of(res).await?;
         Ok(serde_json::from_str(&text)?)
     }
 
@@ -92,6 +97,20 @@ impl Remote {
             .json(&body)
             .send()
             .await?;
+        Self::decode(res).await
+    }
+
+    async fn patch<T: DeserializeOwned>(&self, path: &str, body: Value) -> CliResult<T> {
+        let res = self
+            .auth(self.client.patch(self.url(path)))
+            .json(&body)
+            .send()
+            .await?;
+        Self::decode(res).await
+    }
+
+    async fn delete<T: DeserializeOwned>(&self, path: &str) -> CliResult<T> {
+        let res = self.auth(self.client.delete(self.url(path))).send().await?;
         Self::decode(res).await
     }
 
@@ -111,6 +130,194 @@ impl Remote {
 
     pub fn agents(&self) -> CliResult<Vec<Agent>> {
         self.block(self.get("/api/agents"))
+    }
+
+    pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
+        self.block(self.get("/api/labels"))
+    }
+
+    pub fn skills(&self) -> CliResult<Vec<teamai_core::org::Skill>> {
+        self.block(self.get("/api/skills"))
+    }
+
+    pub fn squads(&self) -> CliResult<Vec<Squad>> {
+        self.block(self.get("/api/squads"))
+    }
+
+    // ------------------------------------------------------------ 管理对象
+
+    pub fn create_agent(
+        &self,
+        name: &str,
+        provider: &str,
+        model: Option<String>,
+        system_prompt: Option<String>,
+        max_concurrency: Option<u32>,
+    ) -> CliResult<Agent> {
+        let body = json!({
+            "name": name,
+            "provider": provider,
+            "model": model,
+            "system_prompt": system_prompt.unwrap_or_default(),
+            "max_concurrency": max_concurrency,
+        });
+        self.block(self.post("/api/agents", body))
+    }
+
+    pub fn delete_agent(&self, id: AgentId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/agents/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn create_project(
+        &self,
+        name: &str,
+        key: &str,
+        repo_url: Option<String>,
+    ) -> CliResult<Project> {
+        let body = json!({
+            "name": name,
+            "key": key,
+            "repo_url": repo_url,
+        });
+        self.block(self.post("/api/projects", body))
+    }
+
+    pub fn create_label(&self, name: &str, color: &str) -> CliResult<teamai_core::issue::Label> {
+        let body = json!({ "name": name, "color": color });
+        self.block(self.post("/api/labels", body))
+    }
+
+    pub fn delete_label(&self, id: teamai_core::ids::LabelId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/labels/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn create_skill(
+        &self,
+        name: &str,
+        body: &str,
+    ) -> CliResult<teamai_core::org::Skill> {
+        let payload = json!({ "name": name, "body": body });
+        self.block(self.post("/api/skills", payload))
+    }
+
+    pub fn autopilots(&self) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
+        self.block(self.get("/api/autopilots"))
+    }
+
+    pub fn create_autopilot(
+        &self,
+        name: &str,
+        prompt: &str,
+        cron_expr: Option<String>,
+        project_id: Option<teamai_core::ids::ProjectId>,
+        agent_id: Option<AgentId>,
+        squad_id: Option<SquadId>,
+    ) -> CliResult<teamai_core::automation::Autopilot> {
+        let body = json!({
+            "name": name,
+            "prompt": prompt,
+            "trigger": if cron_expr.is_some() { "cron" } else { "manual" },
+            "cron_expr": cron_expr,
+            "project_id": project_id.map(|p| p.to_string()),
+            "agent_id": agent_id.map(|a| a.to_string()),
+            "squad_id": squad_id.map(|s| s.to_string()),
+        });
+        self.block(self.post("/api/autopilots", body))
+    }
+
+    pub fn fire_autopilot(&self, id: teamai_core::ids::AutopilotId) -> CliResult<Option<IssueId>> {
+        let fut = async {
+            let payload: Value = self
+                .post(&format!("/api/autopilots/{id}/fire"), json!({}))
+                .await?;
+            Ok(payload
+                .get("issue_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.parse::<IssueId>().ok()))
+        };
+        self.block(fut)
+    }
+
+    pub fn create_squad(
+        &self,
+        name: &str,
+        description: &str,
+        leader_id: Option<MemberId>,
+    ) -> CliResult<Squad> {
+        let body = json!({
+            "name": name,
+            "description": description,
+            "leader_id": leader_id.map(|m| m.to_string()),
+        });
+        self.block(self.post("/api/squads", body))
+    }
+
+    pub fn update_squad(&self, squad: &Squad) -> CliResult<Squad> {
+        let body = json!({
+            "name": squad.name,
+            "description": squad.description,
+            "leader_id": squad.leader_id.map(|m| m.to_string()),
+        });
+        self.block(self.patch(&format!("/api/squads/{}", squad.id), body))
+    }
+
+    pub fn delete_squad(&self, id: SquadId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/squads/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn squad_members(&self, id: SquadId) -> CliResult<Vec<MemberId>> {
+        self.block(self.get(&format!("/api/squads/{id}/members")))
+    }
+
+    pub fn squads_of_member(&self, id: MemberId) -> CliResult<Vec<SquadId>> {
+        self.block(self.get(&format!("/api/members/{id}/squads")))
+    }
+
+    pub fn add_squad_member(&self, id: SquadId, member: MemberId) -> CliResult<()> {
+        let fut = async {
+            let _: Value = self
+                .post(
+                    &format!("/api/squads/{id}/members"),
+                    json!({ "member_id": member.to_string() }),
+                )
+                .await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn remove_squad_member(&self, id: SquadId, member: MemberId) -> CliResult<()> {
+        let fut = async {
+            let _: Value = self
+                .delete(&format!("/api/squads/{id}/members/{member}"))
+                .await?;
+            Ok(())
+        };
+        self.block(fut)
     }
 
     // ------------------------------------------------------------ 任务
@@ -181,15 +388,15 @@ impl Remote {
     pub fn assign(&self, id: IssueId, assignee: Option<MemberId>) -> CliResult<()> {
         let body = json!({ "assignee": assignee.map(|m| m.to_string()) });
         let fut = async {
-            let res = self
-                .auth(self.client.patch(self.url(&format!("/api/issues/{id}"))))
-                .json(&body)
-                .send()
-                .await?;
-            let _: Value = Self::decode(res).await?;
+            let _: Value = self.patch(&format!("/api/issues/{id}"), body).await?;
             Ok(())
         };
         self.block(fut)
+    }
+
+    pub fn assign_squad(&self, id: IssueId, squad: Option<SquadId>) -> CliResult<Issue> {
+        let body = json!({ "squad_id": squad.map(|s| s.to_string()) });
+        self.block(self.patch(&format!("/api/issues/{id}"), body))
     }
 
     pub fn comment(&self, id: IssueId, body: &str) -> CliResult<(Comment, Vec<String>)> {

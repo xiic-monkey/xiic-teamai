@@ -15,6 +15,9 @@ use std::sync::Arc;
 use teamai_core::agent::AgentStatus;
 use teamai_core::event::{DomainEvent, EventKind};
 use teamai_core::exec::RunStatus;
+use teamai_core::ids::IssueId;
+use teamai_core::issue::Issue;
+use teamai_core::org::Member;
 use teamai_core::workflow::StateCategory;
 
 impl Team {
@@ -91,36 +94,98 @@ impl Team {
         let mut claimed = 0;
 
         for issue in candidates {
-            let Some(assignee) = issue.assignee else {
-                continue;
-            };
-            // 只认领指派给 agent 的任务；指派给人的不抢
-            let Some(member) = members.iter().find(|m| m.id == assignee) else {
-                continue;
-            };
-            if !member.is_agent() {
-                continue;
-            }
-            let Some(agent_id) = member.agent_id else {
-                continue;
-            };
-            let Ok(Some(agent)) = self.store().get_agent(agent_id) else {
-                continue;
-            };
-            if matches!(agent.status, AgentStatus::Disabled | AgentStatus::Offline) {
-                continue;
-            }
-            if self.store().active_run_count(agent_id).unwrap_or(i64::MAX)
-                >= agent.max_concurrency as i64
-            {
-                continue;
-            }
-
-            match self.dispatch(issue.id, agent_id) {
-                Ok(_) => claimed += 1,
-                Err(e) => tracing::warn!(issue = %issue.id, error = %e, "自动认领派活失败"),
+            if self.claim_one(&issue, &members) {
+                claimed += 1;
             }
         }
         claimed
+    }
+
+    /// 立刻尝试把一条任务派给负责人（仅限排队中、无活跃运行、负责人是智能体成员）。
+    /// 返回是否真的派出去了。建任务或改挂小队后调用，不用等下一轮调度器。
+    pub fn claim_issue(self: &Arc<Self>, issue_id: IssueId) -> bool {
+        let Ok(issue) = self.issue(issue_id) else {
+            return false;
+        };
+        let queued = self
+            .state(issue.state_id)
+            .map(|s| s.category == StateCategory::Todo)
+            .unwrap_or(false);
+        if !queued {
+            return false;
+        }
+        let busy = self
+            .store()
+            .list_runs(issue.id, 50)
+            .map(|rs| rs.iter().any(|r| r.status.is_active()))
+            .unwrap_or(true);
+        if busy {
+            return false;
+        }
+        let members = self.members().unwrap_or_default();
+        self.claim_one(&issue, &members)
+    }
+
+    /// 认领单条任务：默认归小队队长，只认指派给 agent 成员的任务。
+    fn claim_one(self: &Arc<Self>, issue: &Issue, members: &[Member]) -> bool {
+        // 没指派但挂了小队：交给队长接活。
+        // 队长是智能体成员时落到下面「指派给 agent 成员」的认领；
+        // 队长是人时任务记在他名下，从这里起不再自动派，等人自己处理。
+        let assignee = match issue.assignee {
+            Some(assignee) => Some(assignee),
+            None => match issue.squad_id {
+                Some(squad_id) => {
+                    let leader = self
+                        .store()
+                        .get_squad(squad_id)
+                        .ok()
+                        .flatten()
+                        .and_then(|s| s.leader_id);
+                    match leader {
+                        Some(leader) => match self.assign(issue.id, Some(leader)) {
+                            Ok(updated) => updated.assignee,
+                            Err(e) => {
+                                tracing::warn!(issue = %issue.id, error = %e, "小队任务交给队长失败");
+                                None
+                            }
+                        },
+                        None => None,
+                    }
+                }
+                None => None,
+            },
+        };
+        let Some(assignee) = assignee else {
+            return false;
+        };
+        // 只认领指派给 agent 的任务；指派给人的不抢
+        let Some(member) = members.iter().find(|m| m.id == assignee) else {
+            return false;
+        };
+        if !member.is_agent() {
+            return false;
+        }
+        let Some(agent_id) = member.agent_id else {
+            return false;
+        };
+        let Ok(Some(agent)) = self.store().get_agent(agent_id) else {
+            return false;
+        };
+        if matches!(agent.status, AgentStatus::Disabled | AgentStatus::Offline) {
+            return false;
+        }
+        if self.store().active_run_count(agent_id).unwrap_or(i64::MAX)
+            >= agent.max_concurrency as i64
+        {
+            return false;
+        }
+
+        match self.dispatch(issue.id, agent_id) {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::warn!(issue = %issue.id, error = %e, "自动认领派活失败");
+                false
+            }
+        }
     }
 }

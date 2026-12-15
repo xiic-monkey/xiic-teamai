@@ -98,6 +98,11 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_comment",
         "teamai_issue_dispatch",
         "teamai_issue_review",
+        "teamai_squad_create",
+        "teamai_squad_update",
+        "teamai_squad_add_member",
+        "teamai_squad_remove_member",
+        "teamai_issue_assign_squad",
         "teamai_run_logs",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
@@ -163,6 +168,176 @@ fn 改列名走状态机_非法目标说清原因() {
     let msg = text_of(&bad);
     assert!(msg.contains("玄学列"), "{msg}");
     assert!(msg.contains("待办") || msg.contains("排队"), "要给出可选列：{msg}");
+}
+
+#[test]
+fn 小队能列出且建任务挂小队默认归队长() {
+    let (team, server) = fixture("squad");
+    let me = team.me();
+    let mut squad = teamai_core::org::Squad::new(team.workspace().id, "后端组");
+    squad.description = "管服务端".into();
+    squad.leader_id = Some(me.id);
+    let squad_id = squad.id;
+    team.create_squad(squad).unwrap();
+
+    let listed = call(&server, "teamai_squad_list", json!({}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let body: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(body["squads"][0]["name"], "后端组");
+    assert_eq!(body["squads"][0]["leader"], me.name);
+
+    let created = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "挂小队", "squad": "后端组"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let parsed: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(parsed["squad"], "后端组");
+    assert_eq!(parsed["assignee"], me.name);
+    let issue = team
+        .issues(&Default::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "挂小队")
+        .expect("任务应当真的落库");
+    assert_eq!(issue.squad_id, Some(squad_id));
+    assert_eq!(issue.assignee, Some(me.id));
+
+    // 按小队过滤列表、详情带小队名
+    let filtered = call(&server, "teamai_issue_list", json!({"squad": "后端组"}));
+    let listed: Value = serde_json::from_str(&text_of(&filtered)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["squad"], "后端组");
+    let detail = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert_eq!(detail["squad"]["name"], "后端组");
+    assert_eq!(detail["squad"]["leader"], me.name);
+
+    // 不认识的小队给出可读错误
+    let bad = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "错小队", "squad": "不存在"}),
+    );
+    assert_eq!(bad["isError"], true);
+    assert!(text_of(&bad).contains("后端组"), "要列出可选小队：{}", text_of(&bad));
+}
+
+#[test]
+fn 小队写工具_建改加成员与任务改挂() {
+    let (team, server) = fixture("squad_write");
+    let me = team.me();
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+
+    // 建小队：队长自动算成员
+    let created = call(
+        &server,
+        "teamai_squad_create",
+        json!({"name": "前端组", "description": "管页面", "leader": me.name}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let parsed: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(parsed["name"], "前端组");
+    assert_eq!(parsed["leader"], me.name);
+    assert_eq!(parsed["members"], json!([me.name]));
+
+    // 重名被拒
+    let dup = call(&server, "teamai_squad_create", json!({"name": "前端组"}));
+    assert_eq!(dup["isError"], true);
+    assert!(text_of(&dup).contains("占用"), "{}", text_of(&dup));
+
+    // 加智能体成员
+    let added = call(
+        &server,
+        "teamai_squad_add_member",
+        json!({"squad": "前端组", "member": "小码"}),
+    );
+    assert_eq!(added["isError"], false, "{}", text_of(&added));
+    let parsed: Value = serde_json::from_str(&text_of(&added)).unwrap();
+    assert!(
+        parsed["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m == "小码（智能体）"),
+        "{parsed}"
+    );
+    let squad = team.squads().unwrap().into_iter().find(|s| s.name == "前端组").unwrap();
+    assert!(team.squad_members(squad.id).unwrap().contains(&agent_member_id(&team, agent.id)));
+
+    // 改名 + 清空队长：旧队长退出成员
+    let updated = call(
+        &server,
+        "teamai_squad_update",
+        json!({"squad": "前端组", "name": "前端小组", "leader": ""}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let parsed: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(parsed["name"], "前端小组");
+    assert_eq!(parsed["leader"], Value::Null);
+    assert!(!parsed["members"].as_array().unwrap().iter().any(|m| m == me.name.as_str()), "{parsed}");
+
+    // 把智能体设为队长，再移除成员：队长一并清空
+    let led = call(
+        &server,
+        "teamai_squad_update",
+        json!({"squad": "前端小组", "leader": "小码"}),
+    );
+    assert_eq!(led["isError"], false, "{}", text_of(&led));
+    let removed = call(
+        &server,
+        "teamai_squad_remove_member",
+        json!({"squad": "前端小组", "member": "小码"}),
+    );
+    assert_eq!(removed["isError"], false, "{}", text_of(&removed));
+    let parsed: Value = serde_json::from_str(&text_of(&removed)).unwrap();
+    assert_eq!(parsed["leader"], Value::Null);
+    assert!(parsed["note"].as_str().unwrap_or("").contains("队长已一并清空"), "{parsed}");
+
+    // 任务改挂小队：没负责人默认归队长；传空字符串移出
+    let issue = call(&server, "teamai_issue_create", json!({"title": "改挂我"}));
+    assert_eq!(issue["isError"], false, "{}", text_of(&issue));
+
+    // 建一个运维组（队长是人）再改挂
+    let created = call(
+        &server,
+        "teamai_squad_create",
+        json!({"name": "运维组", "leader": me.name}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let assigned = call(
+        &server,
+        "teamai_issue_assign_squad",
+        json!({"key": "MAIN-1", "squad": "运维组"}),
+    );
+    assert_eq!(assigned["isError"], false, "{}", text_of(&assigned));
+    let parsed: Value = serde_json::from_str(&text_of(&assigned)).unwrap();
+    assert_eq!(parsed["squad"], "运维组");
+    assert_eq!(parsed["assignee"], me.name);
+    assert_eq!(parsed["dispatched"], false);
+
+    let cleared = call(
+        &server,
+        "teamai_issue_assign_squad",
+        json!({"key": "MAIN-1", "squad": ""}),
+    );
+    assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
+    let parsed: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
+    assert_eq!(parsed["squad"], Value::Null);
+    let stored = team.issues(&Default::default()).unwrap().into_iter().find(|i| i.title == "改挂我").unwrap();
+    assert_eq!(stored.squad_id, None);
+}
+
+fn agent_member_id(team: &Arc<Team>, agent_id: teamai_core::ids::AgentId) -> teamai_core::ids::MemberId {
+    team.members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent_id))
+        .expect("智能体应当有对应成员")
+        .id
 }
 
 #[test]

@@ -340,6 +340,7 @@ impl Team {
             body: issue.body.clone(),
             handoff,
             skills,
+            squad: self.squad_context(&issue),
             system_prompt: Some(agent.system_prompt.clone()).filter(|s| !s.trim().is_empty()),
             provider,
             repo: self.repo().to_path_buf(),

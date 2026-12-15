@@ -806,9 +806,9 @@ const STATES = [
 ];
 
 let issues = [
-  { key: 'TT-128', title: '登录页在弱网下白屏', state: 'todo',    prio: 2, assignee: '我',   agent: null,     labels: ['登录'], time: '刚刚',   comments: 3, body: '弱网下首屏请求没回来，骨架屏没兜住，直接白屏。\n\n验收：3G 限速下首屏 3 秒内出骨架，超时要有兜底文案。' },
-  { key: 'TT-127', title: '把 WebSocket 重连改成指数退避', state: 'todo', prio: 3, assignee: '林舟', agent: null, labels: ['服务端'], time: '12 分钟前', comments: 1, body: '现在断线后固定 2 秒重连，服务端重启时会被打挂。' },
-  { key: 'TT-124', title: '导出报表缺少分页', state: 'doing',   prio: 3, assignee: '我',   agent: '小码',  labels: ['报表'],   time: '1 分钟前', comments: 2, body: '导出超过 500 行就截断，前端没提示。', running: true },
+  { key: 'TT-128', title: '登录页在弱网下白屏', state: 'todo',    prio: 2, assignee: '我',   agent: null,     squad: 'q2', labels: ['登录'], time: '刚刚',   comments: 3, body: '弱网下首屏请求没回来，骨架屏没兜住，直接白屏。\n\n验收：3G 限速下首屏 3 秒内出骨架，超时要有兜底文案。' },
+  { key: 'TT-127', title: '把 WebSocket 重连改成指数退避', state: 'todo', prio: 3, assignee: '林舟', agent: null, squad: 'q1', labels: ['服务端'], time: '12 分钟前', comments: 1, body: '现在断线后固定 2 秒重连，服务端重启时会被打挂。' },
+  { key: 'TT-124', title: '导出报表缺少分页', state: 'doing',   prio: 3, assignee: '我',   agent: '小码',  squad: 'q1', labels: ['报表'],   time: '1 分钟前', comments: 2, body: '导出超过 500 行就截断，前端没提示。', running: true },
   { key: 'TT-121', title: '补一条权限回放的端到端测试', state: 'doing', prio: 4, assignee: '林舟', agent: 'codex', labels: ['测试'], time: '8 分钟前', comments: 0, body: '复用 fake_agent 夹具，走 HTTP 接口回复权限。' },
   { key: 'TT-119', title: '设计稿切到新配色', state: 'review',  prio: 2, assignee: '林舟', agent: '小码', labels: ['设计'], time: '3 分钟前', comments: 4, body: '深浅两套令牌都过了对比度检查。' },
   { key: 'TT-117', title: 'token 成本按 provider 拆分统计', state: 'review', prio: 3, assignee: '我', agent: 'codex', labels: ['用量'], time: '25 分钟前', comments: 1, body: '成本用 int64 ticks 存，1e-10 USD 一格。' },
@@ -840,6 +840,7 @@ const COMMENTS = [
 const ACTIVITY = [
   { x: '创建了任务', t: '昨天 09:12', on: false },
   { x: '指派给 林舟', t: '昨天 09:14', on: false },
+  { x: '挂到了小队 后端组', t: '昨天 09:15', on: true },
   { x: '状态 排队 → 执行中', t: '昨天 09:31', on: true },
   { x: '开始执行 · 运行 run_8a2f', t: '昨天 09:31', on: true },
   { x: '请求权限：写入 remote.rs', t: '今天 09:44', on: true },
@@ -894,14 +895,18 @@ const SKILLS = [
   { id: 's3', name: '排障', body: '先看日志再改代码。', enabled: false },
 ];
 
+/* 小队：队长自动算成员，members 包含队长 */
 const SQUADS = [
-  { id: 'q1', name: '后端组', members: 3 },
-  { id: 'q2', name: '前端组', members: 2 },
+  { id: 'q1', name: '后端组', description: '服务端与存储', leader: '林舟', members: ['林舟', '我', '小码'] },
+  { id: 'q2', name: '前端组', description: '看板与交互', leader: '我', members: ['我', 'codex'] },
 ];
 
+/* 成员池：人 + 智能体（智能体也是成员，可当队长） */
+const SQUAD_POOL = ['我', '林舟', '小码', 'codex'];
+
 const AUTOPILOTS = [
-  { id: 'a1', name: '每日巡检', trigger: '定时', cron: '0 9 * * *', enabled: true },
-  { id: 'a2', name: '发布前自检', trigger: '手动', cron: '', enabled: false },
+  { id: 'a1', name: '每日巡检', trigger: '定时', cron: '0 9 * * *', enabled: true, agent: '小码', squad: 'q1' },
+  { id: 'a2', name: '发布前自检', trigger: '手动', cron: '', enabled: false, agent: '', squad: '' },
 ];
 
 /* 设置页的分区。顺序与侧边栏一致 */
@@ -989,11 +994,22 @@ const SIDE = {
       <button class="side-row">${icon('user','sm')}指派给我<span class="count">6</span></button>
     </div>
     <div class="side-group">
+      <div class="side-label">小队</div>
+      ${SQUADS.map(q => `
+        <button class="side-row ${state.filters.has('sq:'+q.id) ? 'on' : ''}" data-filter="sq:${q.id}">
+          ${icon('check','sm check')}${avatar(q.name)} ${q.name}<span class="count">${issues.filter(i => i.squad === q.id).length}</span>
+        </button>`).join('') || '<span class="v" style="padding:4px 8px">（没有小队）</span>'}
+    </div>
+    <div class="side-group">
       <div class="side-label">负责人</div>
-      ${['我','林舟'].map(n => `
+      ${['我','林舟'].map(n => {
+        const inSquads = SQUADS.filter(q => q.members.includes(n)).map(q => q.name);
+        const label = inSquads.length ? `${n}（${inSquads.join('、')}）` : n;
+        return `
         <button class="side-row ${state.filters.has('as:'+n) ? 'on' : ''}" data-filter="as:${n}">
-          ${icon('check','sm check')}${avatar(n)} ${n}<span class="count">${issues.filter(i => i.assignee === n).length}</span>
-        </button>`).join('')}
+          ${icon('check','sm check')}${avatar(n)} ${label}<span class="count">${issues.filter(i => i.assignee === n).length}</span>
+        </button>`;
+      }).join('')}
     </div>
     <div class="side-group">
       <div class="side-label">智能体</div>
@@ -1079,6 +1095,7 @@ function matches(i) {
   for (const f of state.filters) {
     if (f.startsWith('as:') && i.assignee !== f.slice(3)) return false;
     if (f.startsWith('ag:') && i.agent !== f.slice(3)) return false;
+    if (f.startsWith('sq:') && i.squad !== f.slice(3)) return false;
   }
   return true;
 }
@@ -1159,6 +1176,10 @@ function renderDetail() {
     return;
   }
   const st = stateOf(i.state);
+  const squad = SQUADS.find(q => q.id === i.squad);
+  const squadLabel = squad
+    ? `${squad.name}（队长 ${squad.leader || '未设'}）` + (squad.members.length ? ` 成员：${squad.members.join('、')}` : '')
+    : '未挂';
   head.innerHTML = `
     <div class="detail-kicker">
       ${prioMark(i.prio)}
@@ -1172,6 +1193,7 @@ function renderDetail() {
     <div class="detail-meta">
       <span>负责人 <b>${i.assignee || '未指派'}</b></span>
       <span>智能体 <b>${i.agent || '未指派'}</b></span>
+      <span>小队 <b>${squad ? squad.name : '未挂'}</b></span>
       <span>评论 <b>${i.comments}</b></span>
       ${i.running ? `<span>运行 <b style="color:var(--accent)">● 进行中</b></span>` : ''}
     </div>
@@ -1210,9 +1232,15 @@ function renderDetail() {
         <dt>状态</dt><dd>${st.name}</dd>
         <dt>优先级</dt><dd>${prioName(i.prio)}</dd>
         <dt>负责人</dt><dd>${i.assignee || '未指派'}</dd>
+        <dt>小队</dt><dd>${squadLabel}</dd>
         <dt>标签</dt><dd>${i.labels.join('、') || '—'}</dd>
         <dt>分支</dt><dd>${i.key.toLowerCase().replace('-', '-')}</dd>
       </dl>
+      ${SQUADS.length ? `
+        <div class="section-label">改挂小队</div>
+        <div class="picks" id="detailSquads">
+          ${SQUADS.map(q => `<button class="pick ${i.squad === q.id ? 'on' : ''}" data-squad-chip="${q.id}">${q.name}</button>`).join('')}
+        </div>` : ''}
       <div class="section-label">最近运行</div>
       <dl class="kv">
         <dt>状态</dt><dd style="color:${i.running ? 'var(--accent)' : 'var(--text-2)'}">${i.running ? '● 运行中' : '已失败（已重试 1 次）'}</dd>
@@ -1240,6 +1268,24 @@ function renderDetail() {
   }
 
   $$('#detailTabs [data-tab]').forEach(t => t.onclick = () => { state.detailTab = t.dataset.tab; renderDetail(); });
+  $$('#detailBody [data-squad-chip]').forEach(b => b.onclick = () => {
+    const qid = b.dataset.squadChip;
+    const q = SQUADS.find(x => x.id === qid);
+    if (i.squad === qid) {
+      i.squad = null;
+      toast('已移出小队');
+    } else {
+      i.squad = qid;
+      const leaderAgent = q && AGENTS.find(a => a.name === q.leader);
+      if (!i.assignee && !i.agent && q && q.leader) {
+        if (leaderAgent) i.agent = q.leader; else i.assignee = q.leader;
+      }
+      const dispatched = leaderAgent && i.agent === q.leader;
+      toast(`已改挂小队：${q.name}` + (dispatched ? ` · 已派活给 ${q.leader}` : ''), 'ok');
+    }
+    ACTIVITY.unshift({ x: i.squad ? `挂到了小队 ${q.name}` : '移出了小队', t: '刚刚', on: true });
+    renderBoard(); renderDetail(); renderSide();
+  });
   $$('#permSlot [data-perm]').forEach(b => b.onclick = () => {
     i.pending = false;
     toast(`已回复：小码继续执行（${b.dataset.perm}）`, 'ok');
@@ -1390,14 +1436,17 @@ function renderSettings() {
 
   if (tab === 'squads') {
     html = manageTable('squad', '小队', SQUADS.map(q => ({
-      id: q.id, name: q.name, sub: `${q.members} 人` })));
+      id: q.id, name: q.name, sub: `队长 ${q.leader || '未设'} · ${q.members.length} 人` })));
   }
 
   if (tab === 'autopilots') {
-    html = manageTable('autopilot', 'Autopilot', AUTOPILOTS.map(a => ({
-      id: a.id, name: a.name, sub: `${a.trigger}${a.cron ? ' · ' + a.cron : ''}`,
-      toggle: `<button class="btn" data-toggle-auto="${a.id}">${a.enabled ? '停用' : '启用'}</button>
-               <button class="btn" data-fire-auto="${a.id}">立即运行</button>` })));
+    html = manageTable('autopilot', 'Autopilot', AUTOPILOTS.map(a => {
+      const sq = SQUADS.find(q => q.id === a.squad);
+      return {
+        id: a.id, name: a.name, sub: `${a.trigger}${a.cron ? ' · ' + a.cron : ''}${sq ? ' · ' + sq.name : ''}`,
+        toggle: `<button class="btn" data-toggle-auto="${a.id}">${a.enabled ? '停用' : '启用'}</button>
+                 <button class="btn" data-fire-auto="${a.id}">立即运行</button>` };
+    }));
   }
 
   if (tab === 'agents') {
@@ -1451,14 +1500,32 @@ const MANAGE_FIELDS = {
   project:   { title: '项目', name: '项目名', sub: '短码', subPh: '英文短码，如 TEAM' },
   label:     { title: '标签', name: '标签名', sub: '颜色', subPh: '#8b8f96' },
   skill:     { title: '技能', name: '技能名', text: '技能正文', textPh: '这段内容会进 Agent 的提示词' },
-  squad:     { title: '小队', name: '小队名' },
+  squad:     { title: '小队', name: '小队名', text: '描述', textPh: '这支小队负责什么' },
   autopilot: { title: 'Autopilot', name: 'Autopilot 名字', text: '提示词', textPh: '到点自动开任务时用这段提示词', extraA: 'cron（留空则手动触发）', extraAPh: '0 9 * * *' },
 };
+
+const SQUAD_LABEL = n => AGENTS.some(a => a.name === n) ? `${n}（智能体）` : n;
 
 function openManage(kind, id) {
   const f = MANAGE_FIELDS[kind];
   if (!f) return;
+  const cur = id ? {
+    agent: AGENTS[+id.replace('ag', '')],
+    project: PROJECTS.find(p => p.id === id),
+    label: LABELS.find(l => l.id === id),
+    skill: SKILLS.find(s => s.id === id),
+    squad: SQUADS.find(q => q.id === id),
+    autopilot: AUTOPILOTS.find(a => a.id === id),
+  }[kind] : null;
   state.manage = { kind, id: id || null };
+  if (kind === 'squad') {
+    state.manage.leader = cur ? cur.leader : null;
+    state.manage.members = new Set(cur ? cur.members : []);
+  }
+  if (kind === 'autopilot') {
+    state.manage.agent = cur ? cur.agent : null;
+    state.manage.squad = cur ? cur.squad : null;
+  }
   $('#manageTitle').textContent = (id ? '编辑' : '新建') + f.title;
   $('#manageSub').textContent = '配置改完立刻生效';
 
@@ -1474,34 +1541,64 @@ function openManage(kind, id) {
 
   if (kind === 'autopilot') {
     body += `<div class="field"><label>交给智能体</label>
-      <div class="picks">${AGENTS.map((a, i) => `<button class="pick" data-mf-agent="${i}">${a.name}</button>`).join('')}</div></div>`;
+      <div class="picks" id="mf-agents">${AGENTS.map(a => `<button class="pick ${state.manage.agent === a.name ? 'on' : ''}" data-mf-agent="${a.name}">${a.name}</button>`).join('')}</div></div>`;
+    if (SQUADS.length) {
+      body += `<div class="field"><label>或者挂给小队（没指定智能体时由队长接活）</label>
+        <div class="picks" id="mf-squads">${SQUADS.map(q => `<button class="pick ${state.manage.squad === q.id ? 'on' : ''}" data-mf-squad="${q.id}">${q.name}</button>`).join('')}</div></div>`;
+    }
+  }
+  if (kind === 'squad') {
+    body += `<div class="field"><label>队长（再点一次取消）</label>
+      <div class="picks" id="mf-leader">${SQUAD_POOL.map(n => `<button class="pick ${state.manage.leader === n ? 'on' : ''}" data-mf-leader="${n}">${SQUAD_LABEL(n)}</button>`).join('')}</div></div>`;
+    body += `<div class="field"><label>成员（队长自动算成员）</label>
+      <div class="picks" id="mf-members">${SQUAD_POOL.map(n => `<button class="pick ${state.manage.members.has(n) ? 'on' : ''}" data-mf-member="${n}">${SQUAD_LABEL(n)}</button>`).join('')}</div></div>`;
   }
   $('#manageBody').innerHTML = body;
 
   /* 编辑时把当前值带进来 */
-  if (id) {
-    const cur = {
-      agent: AGENTS[+id.replace('ag', '')],
-      project: PROJECTS.find(p => p.id === id),
-      label: LABELS.find(l => l.id === id),
-      skill: SKILLS.find(s => s.id === id),
-      squad: SQUADS.find(q => q.id === id),
-      autopilot: AUTOPILOTS.find(a => a.id === id),
-    }[kind];
-    if (cur) {
-      const set = (k, v) => { const el = $('#mf-' + k); if (el) el.value = v || ''; };
-      set('name', cur.name);
-      if (kind === 'agent') { set('sub', cur.provider); set('extraB', cur.max); }
-      if (kind === 'project') set('sub', cur.key);
-      if (kind === 'label') set('sub', cur.color);
-      if (kind === 'skill') set('text', cur.body);
-      if (kind === 'autopilot') { set('text', cur.prompt); set('extraA', cur.cron); }
-    }
+  if (cur) {
+    const set = (k, v) => { const el = $('#mf-' + k); if (el) el.value = v || ''; };
+    set('name', cur.name);
+    if (kind === 'agent') { set('sub', cur.provider); set('extraB', cur.max); }
+    if (kind === 'project') set('sub', cur.key);
+    if (kind === 'label') set('sub', cur.color);
+    if (kind === 'skill') set('text', cur.body);
+    if (kind === 'squad') set('text', cur.description);
+    if (kind === 'autopilot') { set('text', cur.prompt); set('extraA', cur.cron); }
   }
 
   $('#modalManage').classList.add('show');
   $('#scrim').classList.add('show');
-  $$('#manageBody [data-mf-agent]').forEach(b => b.onclick = () => b.classList.toggle('on'));
+  const syncSquadPicks = () => {
+    $$('#manageBody [data-mf-leader]').forEach(x => x.classList.toggle('on', state.manage.leader === x.dataset.mfLeader));
+    $$('#manageBody [data-mf-member]').forEach(x => x.classList.toggle('on', state.manage.members.has(x.dataset.mfMember)));
+  };
+  $$('#manageBody [data-mf-agent]').forEach(b => b.onclick = () => {
+    const v = b.dataset.mfAgent;
+    state.manage.agent = state.manage.agent === v ? null : v;
+    $$('#manageBody [data-mf-agent]').forEach(x => x.classList.toggle('on', state.manage.agent === x.dataset.mfAgent));
+  });
+  $$('#manageBody [data-mf-squad]').forEach(b => b.onclick = () => {
+    const v = b.dataset.mfSquad;
+    state.manage.squad = state.manage.squad === v ? null : v;
+    $$('#manageBody [data-mf-squad]').forEach(x => x.classList.toggle('on', state.manage.squad === x.dataset.mfSquad));
+  });
+  $$('#manageBody [data-mf-leader]').forEach(b => b.onclick = () => {
+    const v = b.dataset.mfLeader;
+    state.manage.leader = state.manage.leader === v ? null : v;
+    if (state.manage.leader) state.manage.members.add(v);
+    syncSquadPicks();
+  });
+  $$('#manageBody [data-mf-member]').forEach(b => b.onclick = () => {
+    const v = b.dataset.mfMember;
+    if (state.manage.members.has(v)) {
+      state.manage.members.delete(v);
+      if (state.manage.leader === v) state.manage.leader = null;
+    } else {
+      state.manage.members.add(v);
+    }
+    syncSquadPicks();
+  });
 }
 
 function closeManage() {
@@ -1645,6 +1742,39 @@ $('#manageSave').onclick = () => {
   const kind = state.manage && state.manage.kind;
   const name = ($('#mf-name') || {}).value || '';
   if (!name.trim()) { const el = $('#mf-name'); if (el) el.focus(); return; }
+  const editing = state.manage && state.manage.id;
+  if (kind === 'squad') {
+    const description = ($('#mf-text') || {}).value || '';
+    const leader = state.manage.leader || null;
+    const members = [...state.manage.members];
+    if (leader && !members.includes(leader)) members.push(leader);
+    if (editing) {
+      const q = SQUADS.find(x => x.id === editing);
+      if (q) Object.assign(q, { name: name.trim(), description, leader, members });
+    } else {
+      SQUADS.push({ id: 'q' + Date.now(), name: name.trim(), description, leader, members });
+    }
+    closeManage();
+    toast('小队已保存', 'ok');
+    renderSettings(); renderSide(); renderBoard(); renderDetail();
+    return;
+  }
+  if (kind === 'autopilot') {
+    const a = editing ? AUTOPILOTS.find(x => x.id === editing) : null;
+    const prompt = ($('#mf-text') || {}).value || '';
+    const cron = ($('#mf-extraA') || {}).value || '';
+    if (a) {
+      Object.assign(a, {
+        name: name.trim(), prompt, cron,
+        trigger: cron ? '定时' : '手动',
+        agent: state.manage.agent || '', squad: state.manage.squad || '',
+      });
+    }
+    closeManage();
+    toast('Autopilot 已保存', 'ok');
+    renderSettings(); renderSide();
+    return;
+  }
   closeManage();
   toast(`${kind ? MANAGE_FIELDS[kind].title : '对象'}已保存`, 'ok');
 };
@@ -1655,13 +1785,21 @@ $('#newSubmit').onclick = () => {
   const n = 130 + issues.length;
   const key = 'TT-' + n;
   const labels = LABELS.filter(l => state.new.labels.has(l.id)).map(l => l.name);
+  /* 挂了小队又没指定负责人：负责人默认归队长；队长是智能体则直接派活 */
+  const squad = SQUADS.find(q => q.id === state.new.squad);
+  let agent = state.new.agent;
+  let assignee = agent ? null : state.new.assignee;
+  let dispatched = false;
+  if (squad && !agent && !assignee && squad.leader) {
+    if (AGENTS.some(a => a.name === squad.leader)) { agent = squad.leader; dispatched = true; }
+    else assignee = squad.leader;
+  }
   issues.unshift({ key, title, state: 'todo', prio: state.prio,
-    assignee: state.new.agent ? null : state.new.assignee,
-    agent: state.new.agent, labels,
+    assignee, agent, labels,
     project: state.new.project, squad: state.new.squad,
     time: '刚刚', comments: 0, body: $('#newBody').value.trim() });
   closeModal();
-  toast(`已创建 ${key}`, 'ok');
+  toast(`已创建 ${key}` + (dispatched ? ` · 已派活给 ${agent}` : ''), 'ok');
   renderBoard(); renderSide();
 };
 $$('#prioSeg button').forEach(b => b.onclick = () => {

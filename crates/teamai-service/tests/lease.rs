@@ -5,6 +5,7 @@ use std::time::Duration;
 use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::exec::{Run, RunStatus};
 use teamai_core::ids::MemberId;
+use teamai_core::org::Squad;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
 
@@ -77,6 +78,23 @@ async fn 排队中指派给agent的任务被自动认领() {
 }
 
 #[tokio::test]
+async fn 建完任务立刻认领不等调度器() {
+    let team = fixture("claim-now");
+    let (agent, member_id) = agent_with_member(&team, "小码");
+    let issue = team
+        .create_issue(NewIssue::new("立刻认领").assignee(member_id))
+        .unwrap();
+
+    assert!(team.claim_issue(issue.id), "排队中指派给 agent 应立刻派出");
+    let runs = team.runs(issue.id, 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].agent_id, agent.id);
+    // 已有活跃运行，再调不重复派
+    assert!(!team.claim_issue(issue.id));
+    assert_eq!(team.runs(issue.id, 10).unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn 调度循环会自动认领待办任务() {
     let team = fixture("scheduler");
     let (_agent, member_id) = agent_with_member(&team, "小码");
@@ -106,6 +124,79 @@ async fn 指派给人的任务不被agent抢走() {
 
     assert_eq!(team.claim_ready_issues(), 0, "指派给人的任务 agent 不该碰");
     assert!(team.runs(issue.id, 10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn 挂小队的任务由agent队长接活() {
+    let team = fixture("squad-leader-agent");
+    let (agent, member_id) = agent_with_member(&team, "队长");
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(member_id);
+    let squad = team.create_squad(squad).unwrap();
+    team.add_squad_member(squad.id, member_id).unwrap();
+    let issue = team
+        .create_issue(NewIssue::new("小队任务").squad(squad.id))
+        .unwrap();
+    assert_eq!(issue.assignee, Some(member_id), "没指派时负责人应归队长");
+
+    let claimed = team.claim_ready_issues();
+    assert_eq!(claimed, 1, "队长是智能体成员的应被自动认领");
+    let runs = team.runs(issue.id, 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].agent_id, agent.id);
+}
+
+#[tokio::test]
+async fn 认领时清空负责人的小队任务补交给队长() {
+    let team = fixture("squad-leader-reclaim");
+    let (agent, member_id) = agent_with_member(&team, "队长");
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(member_id);
+    let squad = team.create_squad(squad).unwrap();
+    let issue = team
+        .create_issue(NewIssue::new("小队任务").squad(squad.id))
+        .unwrap();
+    // 模拟负责人被清掉但任务还挂在小队
+    team.assign(issue.id, None).unwrap();
+    assert!(team.issue(issue.id).unwrap().assignee.is_none());
+
+    let claimed = team.claim_ready_issues();
+    assert_eq!(claimed, 1);
+    let after = team.issue(issue.id).unwrap();
+    assert_eq!(after.assignee, Some(member_id), "认领时补交给队长");
+    let runs = team.runs(issue.id, 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].agent_id, agent.id);
+}
+
+#[tokio::test]
+async fn 队长是人的小队任务不自动派() {
+    let team = fixture("squad-leader-human");
+    agent_with_member(&team, "小码");
+    let human = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "人的小队");
+    squad.leader_id = Some(human);
+    let squad = team.create_squad(squad).unwrap();
+    let issue = team
+        .create_issue(NewIssue::new("人带的小队任务").squad(squad.id))
+        .unwrap();
+    assert_eq!(issue.assignee, Some(human));
+
+    let bare = team
+        .create_squad(Squad::new(team.workspace().id, "无队长"))
+        .unwrap();
+    let bare_issue = team
+        .create_issue(NewIssue::new("无队长任务").squad(bare.id))
+        .unwrap();
+    assert!(bare_issue.assignee.is_none());
+
+    assert_eq!(
+        team.claim_ready_issues(),
+        0,
+        "队长是人或没队长都不该自动派"
+    );
+    assert!(team.runs(issue.id, 10).unwrap().is_empty());
+    assert!(team.runs(bare_issue.id, 10).unwrap().is_empty());
 }
 
 #[tokio::test]

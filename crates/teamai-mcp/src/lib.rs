@@ -102,6 +102,12 @@ impl McpServer {
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
             "teamai_project_list" => self.project_list(),
+            "teamai_squad_list" => self.squad_list(),
+            "teamai_squad_create" => self.squad_create(args),
+            "teamai_squad_update" => self.squad_update(args),
+            "teamai_squad_add_member" => self.squad_add_member(args),
+            "teamai_squad_remove_member" => self.squad_remove_member(args),
+            "teamai_issue_assign_squad" => self.issue_assign_squad(args),
             "teamai_inbox_list" => self.inbox_list(args),
             "teamai_run_logs" => self.run_logs(args),
             "teamai_usage" => self.usage(),
@@ -130,11 +136,15 @@ impl McpServer {
             let state = self.resolve_state(want)?;
             filter.state_ids = vec![state.id];
         }
+        if let Some(squad) = args.get("squad").and_then(Value::as_str) {
+            filter.squad_id = Some(self.find_squad(squad)?.id);
+        }
 
         let issues = self.team.issues(&filter).map_err(|e| e.to_string())?;
         let states = self.team.states().map_err(|e| e.to_string())?;
         let projects = self.team.projects().map_err(|e| e.to_string())?;
         let members = self.team.members().map_err(|e| e.to_string())?;
+        let squads = self.team.squads().map_err(|e| e.to_string())?;
 
         let rows: Vec<Value> = issues
             .iter()
@@ -153,6 +163,9 @@ impl McpServer {
                     "assignee": i.assignee
                         .and_then(|m| members.iter().find(|x| x.id == m))
                         .map(|m| m.name.clone()),
+                    "squad": i.squad_id
+                        .and_then(|s| squads.iter().find(|x| x.id == s))
+                        .map(|s| s.name.clone()),
                 })
             })
             .collect();
@@ -164,6 +177,30 @@ impl McpServer {
         let states = self.team.states().map_err(|e| e.to_string())?;
         let projects = self.team.projects().map_err(|e| e.to_string())?;
         let members = self.team.members().map_err(|e| e.to_string())?;
+        let squads = self.team.squads().map_err(|e| e.to_string())?;
+        let squad = issue
+            .squad_id
+            .and_then(|id| squads.iter().find(|s| s.id == id));
+        let squad_json = match squad {
+            Some(s) => {
+                let roster: Vec<String> = self
+                    .team
+                    .squad_members(s.id)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|id| members.iter().find(|m| &m.id == id))
+                    .map(|m| m.name.clone())
+                    .collect();
+                json!({
+                    "name": s.name,
+                    "leader": s.leader_id
+                        .and_then(|id| members.iter().find(|m| m.id == id))
+                        .map(|m| m.name.clone()),
+                    "members": roster,
+                })
+            }
+            None => Value::Null,
+        };
         let key = projects
             .iter()
             .find(|p| Some(p.id) == issue.project_id)
@@ -212,6 +249,7 @@ impl McpServer {
             "assignee": issue.assignee
                 .and_then(|m| members.iter().find(|x| x.id == m))
                 .map(|m| m.name.clone()),
+            "squad": squad_json,
             "comments": comments,
             "runs": runs,
         }))
@@ -276,6 +314,39 @@ impl McpServer {
         Ok(json!({ "count": rows.len(), "projects": rows }))
     }
 
+    fn squad_list(&self) -> Result<Value, String> {
+        let squads = self.team.squads().map_err(|e| e.to_string())?;
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = squads
+            .iter()
+            .map(|s| {
+                let roster: Vec<String> = self
+                    .team
+                    .squad_members(s.id)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|id| members.iter().find(|m| &m.id == id))
+                    .map(|m| {
+                        if m.is_agent() {
+                            format!("{}（智能体）", m.name)
+                        } else {
+                            m.name.clone()
+                        }
+                    })
+                    .collect();
+                json!({
+                    "name": s.name,
+                    "description": s.description,
+                    "leader": s.leader_id
+                        .and_then(|id| members.iter().find(|m| m.id == id))
+                        .map(|m| m.name.clone()),
+                    "members": roster,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "squads": rows }))
+    }
+
     fn inbox_list(&self, args: &Value) -> Result<Value, String> {
         let unread_only = args.get("unread_only").and_then(Value::as_bool) == Some(true);
         let items = self
@@ -318,6 +389,17 @@ impl McpServer {
         if let Some(p) = args.get("priority").and_then(Value::as_str) {
             new.priority = parse_priority(p)?;
         }
+        if let Some(name) = args.get("assignee").and_then(Value::as_str) {
+            let members = self.team.members().map_err(|e| e.to_string())?;
+            let member = members
+                .iter()
+                .find(|m| m.name == name)
+                .ok_or_else(|| format!("找不到成员 {name}"))?;
+            new.assignee = Some(member.id);
+        }
+        if let Some(name) = args.get("squad").and_then(Value::as_str) {
+            new.squad_id = Some(self.find_squad(name)?.id);
+        }
         if let Some(project) = args.get("project").and_then(Value::as_str) {
             let projects = self.team.projects().map_err(|e| e.to_string())?;
             let found = projects
@@ -337,7 +419,21 @@ impl McpServer {
 
         let issue = self.team.create_issue(new).map_err(|e| e.to_string())?;
         let key = self.key_of(issue.project_id, issue.number);
-        Ok(json!({ "created": key, "title": issue.title }))
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let assignee = issue
+            .assignee
+            .and_then(|id| members.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone());
+        let squad = match issue.squad_id {
+            Some(id) => self.team.squad(id).ok().map(|s| s.name),
+            None => None,
+        };
+        Ok(json!({
+            "created": key,
+            "title": issue.title,
+            "assignee": assignee,
+            "squad": squad,
+        }))
     }
 
     fn issue_move(&self, args: &Value) -> Result<Value, String> {
@@ -432,7 +528,177 @@ impl McpServer {
         }))
     }
 
+    // ------------------------------------------------------------ 小队写操作
+
+    fn squad_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name（小队名字）")?;
+        let mut squad = teamai_core::org::Squad::new(self.team.workspace().id, name.trim());
+        if let Some(desc) = args.get("description").and_then(Value::as_str) {
+            squad.description = desc.to_string();
+        }
+        if let Some(leader) = args.get("leader").and_then(Value::as_str) {
+            let leader = leader.trim();
+            if !leader.is_empty() {
+                squad.leader_id = Some(self.find_member(leader)?.id);
+            }
+        }
+        let squad = self.team.create_squad(squad).map_err(|e| e.to_string())?;
+        self.squad_json(&squad)
+    }
+
+    fn squad_update(&self, args: &Value) -> Result<Value, String> {
+        let which = args
+            .get("squad")
+            .and_then(Value::as_str)
+            .ok_or("必须给 squad（小队名）")?;
+        let mut squad = self.find_squad(which)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            squad.name = name.trim().to_string();
+        }
+        if let Some(desc) = args.get("description").and_then(Value::as_str) {
+            squad.description = desc.to_string();
+        }
+        if let Some(leader) = args.get("leader") {
+            squad.leader_id = match leader.as_str().map(str::trim) {
+                Some(text) if !text.is_empty() => Some(self.find_member(text)?.id),
+                _ => None,
+            };
+        }
+        let squad = self.team.update_squad(squad).map_err(|e| e.to_string())?;
+        self.squad_json(&squad)
+    }
+
+    fn squad_add_member(&self, args: &Value) -> Result<Value, String> {
+        let which = args
+            .get("squad")
+            .and_then(Value::as_str)
+            .ok_or("必须给 squad（小队名）")?;
+        let member_name = args
+            .get("member")
+            .and_then(Value::as_str)
+            .ok_or("必须给 member（成员或智能体名字）")?;
+        let squad = self.find_squad(which)?;
+        let member = self.find_member(member_name)?;
+        self.team
+            .add_squad_member(squad.id, member.id)
+            .map_err(|e| e.to_string())?;
+        self.squad_json(&self.team.squad(squad.id).map_err(|e| e.to_string())?)
+    }
+
+    fn squad_remove_member(&self, args: &Value) -> Result<Value, String> {
+        let which = args
+            .get("squad")
+            .and_then(Value::as_str)
+            .ok_or("必须给 squad（小队名）")?;
+        let member_name = args
+            .get("member")
+            .and_then(Value::as_str)
+            .ok_or("必须给 member（成员或智能体名字）")?;
+        let squad = self.find_squad(which)?;
+        let member = self.find_member(member_name)?;
+        let was_leader = squad.leader_id == Some(member.id);
+        self.team
+            .remove_squad_member(squad.id, member.id)
+            .map_err(|e| e.to_string())?;
+        let updated = self.team.squad(squad.id).map_err(|e| e.to_string())?;
+        let mut out = self.squad_json(&updated)?;
+        if was_leader {
+            out["note"] = json!("移除的是队长，队长已一并清空");
+        }
+        Ok(out)
+    }
+
+    fn issue_assign_squad(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let raw = args
+            .get("squad")
+            .and_then(Value::as_str)
+            .ok_or("必须给 squad（小队名；传空字符串表示移出小队）")?;
+        let squad_id = if raw.trim().is_empty() {
+            None
+        } else {
+            Some(self.find_squad(raw)?.id)
+        };
+        let updated = self
+            .team
+            .assign_squad(issue.id, squad_id)
+            .map_err(|e| e.to_string())?;
+        let squad = match updated.squad_id {
+            Some(id) => self.team.squad(id).ok().map(|s| s.name),
+            None => None,
+        };
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let assignee = updated
+            .assignee
+            .and_then(|id| members.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone());
+        let dispatched = squad_id.is_some() && self.team.claim_issue(updated.id);
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "squad": squad,
+            "assignee": assignee,
+            "dispatched": dispatched,
+        }))
+    }
+
     // ------------------------------------------------------------ 小工具
+
+    fn squad_json(&self, squad: &teamai_core::org::Squad) -> Result<Value, String> {
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let roster: Vec<String> = self
+            .team
+            .squad_members(squad.id)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| members.iter().find(|m| &m.id == id))
+            .map(|m| {
+                if m.is_agent() {
+                    format!("{}（智能体）", m.name)
+                } else {
+                    m.name.clone()
+                }
+            })
+            .collect();
+        Ok(json!({
+            "name": squad.name,
+            "description": squad.description,
+            "leader": squad.leader_id
+                .and_then(|id| members.iter().find(|m| m.id == id))
+                .map(|m| m.name.clone()),
+            "members": roster,
+        }))
+    }
+
+    fn find_member(&self, text: &str) -> Result<teamai_core::org::Member, String> {
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::MemberId>()
+            && let Some(m) = members.iter().find(|m| m.id == id)
+        {
+            return Ok(m.clone());
+        }
+        let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
+        members
+            .into_iter()
+            .find(|m| m.name == text || m.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到成员「{text}」，现有：{}", names.join(" / ")))
+    }
+
+    fn find_squad(&self, text: &str) -> Result<teamai_core::org::Squad, String> {
+        let squads = self.team.squads().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::SquadId>()
+            && let Some(s) = squads.iter().find(|s| s.id == id)
+        {
+            return Ok(s.clone());
+        }
+        let names: Vec<String> = squads.iter().map(|s| s.name.clone()).collect();
+        squads
+            .into_iter()
+            .find(|s| s.name == text || s.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到小队「{text}」，现有：{}", names.join(" / ")))
+    }
 
     fn find_issue(&self, args: &Value) -> Result<teamai_core::issue::Issue, String> {
         let key = args
@@ -528,6 +794,7 @@ fn tool_list() -> Value {
                     "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
+                    "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）"},
                     "limit": {"type": "integer", "description": "最多返回多少条，默认 50"}
                 }
             }
@@ -543,14 +810,16 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_issue_create",
-            "description": "新建任务。会把活记到看板上，不会自动派给谁。",
+            "description": "新建任务。会把活记到看板上；指定 squad 且不指定 assignee 时负责人默认归队长，队长是智能体则会被自动派活。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": {"type": "string", "description": "一句话说清要做什么"},
                     "body": {"type": "string", "description": "背景、验收标准"},
                     "priority": {"type": "string", "description": "urgent/high/medium/low/none"},
-                    "project": {"type": "string", "description": "项目短码，不填就用默认项目"}
+                    "project": {"type": "string", "description": "项目短码，不填就用默认项目"},
+                    "squad": {"type": "string", "description": "小队名，不填就不挂小队"},
+                    "assignee": {"type": "string", "description": "负责人名字（成员或智能体），不填就按小队队长规则"}
                 },
                 "required": ["title"]
             }
@@ -613,6 +882,74 @@ fn tool_list() -> Value {
             "name": "teamai_project_list",
             "description": "列出项目及其短码。建任务时如果不知道短码，先看这里。",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_squad_list",
+            "description": "列出小队：名字、说明、队长、成员。建任务要挂小队时先看这里。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_squad_create",
+            "description": "新建小队。队长自动算成员；名字重复会被拒绝。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "小队名字"},
+                    "description": {"type": "string", "description": "小队说明"},
+                    "leader": {"type": "string", "description": "队长名字（成员或智能体），可不填"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_squad_update",
+            "description": "改小队：名字、说明、队长。换队长会自动把新队长加入成员、旧队长移出成员；leader 传空字符串表示清空队长。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "squad": {"type": "string", "description": "当前小队名"},
+                    "name": {"type": "string", "description": "新名字"},
+                    "description": {"type": "string", "description": "新说明"},
+                    "leader": {"type": "string", "description": "新队长名字，空字符串清空"}
+                },
+                "required": ["squad"]
+            }
+        },
+        {
+            "name": "teamai_squad_add_member",
+            "description": "把成员或智能体加进小队。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "squad": {"type": "string", "description": "小队名"},
+                    "member": {"type": "string", "description": "成员或智能体名字"}
+                },
+                "required": ["squad", "member"]
+            }
+        },
+        {
+            "name": "teamai_squad_remove_member",
+            "description": "把成员或智能体移出小队。移出的是队长时会同时清空队长。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "squad": {"type": "string", "description": "小队名"},
+                    "member": {"type": "string", "description": "成员或智能体名字"}
+                },
+                "required": ["squad", "member"]
+            }
+        },
+        {
+            "name": "teamai_issue_assign_squad",
+            "description": "把任务改挂到某个小队，或传空字符串移出小队。任务还没负责人时默认归新队长；队长是智能体会立刻派活。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "任务编号，如 MAIN-1"},
+                    "squad": {"type": "string", "description": "小队名；空字符串表示移出小队"}
+                },
+                "required": ["key", "squad"]
+            }
         },
         {
             "name": "teamai_inbox_list",

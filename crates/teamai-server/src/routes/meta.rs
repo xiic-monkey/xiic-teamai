@@ -5,7 +5,7 @@ use axum::extract::State;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
 use teamai_core::issue::Label;
-use teamai_core::org::{Member, Skill, Squad};
+use teamai_core::org::{Member, Skill};
 use teamai_core::project::Project;
 use teamai_core::workflow::WorkflowState;
 
@@ -46,10 +46,6 @@ pub async fn projects(State(st): State<AppState>) -> Result<Json<Vec<Project>>, 
 
 pub async fn labels(State(st): State<AppState>) -> Result<Json<Vec<Label>>, ApiError> {
     Ok(Json(st.team.labels()?))
-}
-
-pub async fn squads(State(st): State<AppState>) -> Result<Json<Vec<Squad>>, ApiError> {
-    Ok(Json(st.team.squads()?))
 }
 
 pub async fn skills(State(st): State<AppState>) -> Result<Json<Vec<Skill>>, ApiError> {

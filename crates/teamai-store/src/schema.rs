@@ -394,3 +394,8 @@ pub const V2: &str = r#"
 ALTER TABLE runs ADD COLUMN heartbeat_at INTEGER;
 CREATE INDEX idx_runs_heartbeat ON runs(status, heartbeat_at);
 "#;
+
+/// v3：Autopilot 可以挂小队，触发出来的任务默认交给队长。
+pub const V3: &str = r#"
+ALTER TABLE autopilots ADD COLUMN squad_id TEXT REFERENCES squads(id) ON DELETE SET NULL;
+"#;

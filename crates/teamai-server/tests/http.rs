@@ -12,7 +12,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
 use teamai_core::ids::IssueId;
-use teamai_service::{Team, TeamConfig};
+use teamai_service::{NewIssue, Team, TeamConfig};
 use tokio::net::TcpStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -467,7 +467,310 @@ async fn 派活后经接口回复权限_运行跑完并进待评审() {
     );
 }
 
+// ---------------------------------------------------------------- 小队
+
+#[tokio::test]
+async fn 小队写接口与任务改挂() {
+    let s = start("squads").await;
+    let me = s.team.me().id;
+
+    let res = s
+        .post("/api/squads")
+        .json(&json!({
+            "name": "后端组",
+            "description": "管服务端",
+            "leader_id": me.to_string(),
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let squad: Value = res.json().await.unwrap();
+    let squad_id = squad["id"].as_str().unwrap().to_string();
+    let me_json = me.to_string();
+    assert_eq!(squad["leader_id"], me_json);
+
+    // 队长自动入队
+    let members: Vec<String> = s.json_get(&format!("/api/squads/{squad_id}/members")).await;
+    assert_eq!(members, vec![me_json]);
+
+    // 改描述、清队长
+    let res = s
+        .client
+        .patch(format!("{}/api/squads/{squad_id}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "description": "改过", "leader_id": null }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    let updated: Value = res.json().await.unwrap();
+    assert_eq!(updated["description"], "改过");
+    assert!(updated["leader_id"].is_null());
+
+    // 加成员
+    let res = s
+        .post(&format!("/api/squads/{squad_id}/members"))
+        .json(&json!({ "member_id": me.to_string() }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+
+    // 建任务并改挂小队，再移出小队
+    let issue: Value = s
+        .post("/api/issues")
+        .json(&json!({ "title": "挂小队任务" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let issue_id = issue["id"].as_str().unwrap().to_string();
+    let res = s
+        .client
+        .patch(format!("{}/api/issues/{issue_id}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "squad_id": squad_id }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    let patched: Value = res.json().await.unwrap();
+    assert_eq!(patched["squad_id"], squad_id);
+
+    let res = s
+        .client
+        .patch(format!("{}/api/issues/{issue_id}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "squad_id": null }))
+        .send()
+        .await
+        .unwrap();
+    let cleared: Value = res.json().await.unwrap();
+    assert!(cleared["squad_id"].is_null());
+
+    // 移出成员、删小队
+    let res = s
+        .client
+        .delete(format!("{}/api/squads/{squad_id}/members/{me}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    let res = s
+        .client
+        .delete(format!("{}/api/squads/{squad_id}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+
+    // 空名字建小队是 400
+    let res = s
+        .post("/api/squads")
+        .json(&json!({ "name": " " }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
 // ---------------------------------------------------------------- 错误码
+
+#[tokio::test]
+async fn 服务端启动自带调度器() {
+    let base = std::env::temp_dir().join(format!("teamai-server-sched-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let repo = base.join("repo");
+    make_repo(&repo);
+    let team = Team::bootstrap(
+        base.join("t.db"),
+        TeamConfig {
+            repo,
+            worktree_root: base.join("worktrees"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let agent = team
+        .create_agent(Agent::new(
+            team.workspace().id,
+            "小码",
+            "no-such-provider-sched-test",
+        ))
+        .unwrap();
+    let member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .expect("智能体应有对应成员");
+    let issue = team
+        .create_issue(NewIssue::new("等调度器认领").assignee(member.id))
+        .unwrap();
+    assert!(
+        team.runs(issue.id, 5).unwrap().is_empty(),
+        "建完还没到调度器，不该有运行"
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let handle = tokio::spawn(teamai_server::serve_with_listener(
+        team.clone(),
+        listener,
+        TOKEN,
+    ));
+    // 调度器第一 tick 立即执行，不用真的等 30 秒
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while team.runs(issue.id, 5).unwrap().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "serve_with_listener 启动后调度器应当自动认领排队任务"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    handle.abort();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn 管理对象写接口() {
+    let s = start("admin-write").await;
+
+    let patch = |path: String| {
+        s.client
+            .patch(format!("{}{path}", s.base))
+            .bearer_auth(TOKEN)
+    };
+    let del = |path: String| {
+        s.client
+            .delete(format!("{}{path}", s.base))
+            .bearer_auth(TOKEN)
+    };
+
+    // 智能体：建、改（含状态）、删
+    let res = s
+        .post("/api/agents")
+        .json(&json!({"name": "远程小码", "provider": "mcode", "max_concurrency": 2}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let agent: Value = res.json().await.unwrap();
+    let aid = agent["id"].as_str().unwrap().to_string();
+    assert_eq!(agent["name"], "远程小码");
+    assert_eq!(agent["max_concurrency"], 2);
+    let res = patch(format!("/api/agents/{aid}"))
+        .json(&json!({"name": "改过", "status": "disabled"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let patched: Value = res.json().await.unwrap();
+    assert_eq!(patched["name"], "改过");
+    assert_eq!(patched["status"], "disabled");
+    assert_eq!(del(format!("/api/agents/{aid}")).send().await.unwrap().status(), 204);
+
+    // 项目：短码大写、可改可删
+    let res = s
+        .post("/api/projects")
+        .json(&json!({"name": "项目一", "key": "p1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let project: Value = res.json().await.unwrap();
+    assert_eq!(project["key"], "P1");
+    let pid = project["id"].as_str().unwrap().to_string();
+    let res = patch(format!("/api/projects/{pid}"))
+        .json(&json!({"name": "项目改了"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["name"], "项目改了");
+    assert_eq!(del(format!("/api/projects/{pid}")).send().await.unwrap().status(), 204);
+
+    // 标签
+    let res = s
+        .post("/api/labels")
+        .json(&json!({"name": "紧急", "color": "#ff0000"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let label: Value = res.json().await.unwrap();
+    let lid = label["id"].as_str().unwrap().to_string();
+    let res = patch(format!("/api/labels/{lid}"))
+        .json(&json!({"name": "很急"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["name"], "很急");
+    assert_eq!(del(format!("/api/labels/{lid}")).send().await.unwrap().status(), 204);
+
+    // 技能：空正文 400，正常建改删
+    let res = s
+        .post("/api/skills")
+        .json(&json!({"name": "空", "body": "  "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "空正文应当是 400");
+    let res = s
+        .post("/api/skills")
+        .json(&json!({"name": "写码", "body": "只用 Rust"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let skill: Value = res.json().await.unwrap();
+    let sid = skill["id"].as_str().unwrap().to_string();
+    let res = patch(format!("/api/skills/{sid}"))
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["enabled"], false);
+    assert_eq!(del(format!("/api/skills/{sid}")).send().await.unwrap().status(), 204);
+
+    // Autopilot：建、列、触发、改、删
+    let res = s
+        .post("/api/autopilots")
+        .json(&json!({"name": "巡检", "prompt": "看看构建", "trigger": "manual"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let auto: Value = res.json().await.unwrap();
+    let aid = auto["id"].as_str().unwrap().to_string();
+    let listed: Vec<Value> = s.json_get("/api/autopilots").await;
+    assert!(listed.iter().any(|a| a["id"] == aid.as_str()));
+    let res = s
+        .post(&format!("/api/autopilots/{aid}/fire"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let fired: Value = res.json().await.unwrap();
+    assert!(fired["issue_id"].as_str().is_some(), "触发应返回新任务编号：{fired}");
+    let res = patch(format!("/api/autopilots/{aid}"))
+        .json(&json!({"name": "巡检改", "enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let patched: Value = res.json().await.unwrap();
+    assert_eq!(patched["name"], "巡检改");
+    assert_eq!(patched["enabled"], false);
+    assert_eq!(del(format!("/api/autopilots/{aid}")).send().await.unwrap().status(), 204);
+}
 
 #[tokio::test]
 async fn 非法输入给_4xx_不给_500() {

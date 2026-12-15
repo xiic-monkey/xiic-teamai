@@ -54,6 +54,11 @@ impl NewIssue {
         self
     }
 
+    pub fn squad(mut self, squad: SquadId) -> Self {
+        self.squad_id = Some(squad);
+        self
+    }
+
     pub fn priority(mut self, p: IssuePriority) -> Self {
         self.priority = p;
         self
@@ -80,6 +85,15 @@ impl Team {
         if let Some(p) = new.project_id {
             let _ = self.project(p)?;
         }
+        // 挂了小队又没指定负责人：由队长接活。
+        // 队长是智能体成员时会被 `claim_ready_issues` 自动派活，是人时留给队长自己处理。
+        let mut assignee = new.assignee;
+        if let Some(squad_id) = new.squad_id {
+            let squad = self.squad(squad_id)?;
+            if assignee.is_none() {
+                assignee = squad.leader_id;
+            }
+        }
         let mut issue = Issue::new(
             self.workspace().id,
             new.project_id,
@@ -89,7 +103,7 @@ impl Team {
         );
         issue.body = new.body;
         issue.priority = new.priority;
-        issue.assignee = new.assignee;
+        issue.assignee = assignee;
         issue.creator = Some(self.me().id);
         issue.parent = new.parent;
         issue.squad_id = new.squad_id;
@@ -214,6 +228,27 @@ impl Team {
                 )
                 .with_issue(id),
             )?;
+        }
+        Ok(issue)
+    }
+
+    /// 把任务挂到小队（`None` 表示移出小队）。
+    /// 小队有队长且任务还没负责人时，负责人默认归队长。
+    pub fn assign_squad(&self, id: IssueId, squad: Option<SquadId>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        let leader = match squad {
+            Some(squad_id) => self.squad(squad_id)?.leader_id,
+            None => None,
+        };
+        issue.squad_id = squad;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.record(id, ActivityKind::SquadChanged { squad })?;
+        self.publish_updated(id)?;
+        if issue.assignee.is_none()
+            && let Some(leader) = leader
+        {
+            return self.assign(id, Some(leader));
         }
         Ok(issue)
     }
@@ -452,7 +487,22 @@ impl Team {
 
     pub fn create_squad(&self, mut squad: teamai_core::org::Squad) -> ServiceResult<teamai_core::org::Squad> {
         squad.workspace_id = self.workspace().id;
+        let name = squad.name.trim().to_string();
+        if name.is_empty() {
+            return Err(ServiceError::invalid("小队名字不能为空"));
+        }
+        if self.squads()?.iter().any(|s| s.name == name) {
+            return Err(ServiceError::invalid(format!("小队名字「{name}」已被占用")));
+        }
+        squad.name = name;
+        if let Some(leader) = squad.leader_id {
+            self.ensure_member(leader)?;
+        }
         self.store().insert_squad(&squad)?;
+        // 队长自动算小队成员
+        if let Some(leader) = squad.leader_id {
+            self.store().add_squad_member(squad.id, leader)?;
+        }
         Ok(squad)
     }
 

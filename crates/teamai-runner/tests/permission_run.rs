@@ -93,6 +93,7 @@ fn setup(name: &str, provider: ProviderSpec, timeout: Duration) -> Fixture {
         title: issue.title.clone(),
         body: issue.body.clone(),
         skills: Vec::new(),
+        squad: None,
         system_prompt: None,
         provider,
         repo,

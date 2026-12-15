@@ -15,9 +15,9 @@ use teamai_core::agent::AgentStatus;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
-use teamai_core::ids::{ChatThreadId, IssueId, MemberId, ProjectId, RunId, StateId};
+use teamai_core::ids::{ChatThreadId, IssueId, MemberId, ProjectId, RunId, SquadId, StateId};
 use teamai_core::issue::{Activity, Comment, Issue};
-use teamai_core::org::Member;
+use teamai_core::org::{Member, Squad};
 use teamai_core::project::Project;
 use teamai_core::usage::Usage;
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -83,6 +83,225 @@ impl Ctx {
         }
     }
 
+    pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
+        match self {
+            Self::Local(t) => Ok(t.labels()?),
+            Self::Remote(r) => r.labels(),
+        }
+    }
+
+    pub fn skills(&self) -> CliResult<Vec<teamai_core::org::Skill>> {
+        match self {
+            Self::Local(t) => Ok(t.skills()?),
+            Self::Remote(r) => r.skills(),
+        }
+    }
+
+    pub fn squads(&self) -> CliResult<Vec<Squad>> {
+        match self {
+            Self::Local(t) => Ok(t.squads()?),
+            Self::Remote(r) => r.squads(),
+        }
+    }
+
+    pub fn create_squad(
+        &self,
+        name: &str,
+        description: &str,
+        leader_id: Option<MemberId>,
+    ) -> CliResult<Squad> {
+        match self {
+            Self::Local(t) => {
+                let mut squad = Squad::new(t.workspace().id, name);
+                squad.description = description.to_string();
+                squad.leader_id = leader_id;
+                Ok(t.create_squad(squad)?)
+            }
+            Self::Remote(r) => r.create_squad(name, description, leader_id),
+        }
+    }
+
+    pub fn update_squad(&self, squad: Squad) -> CliResult<Squad> {
+        match self {
+            Self::Local(t) => Ok(t.update_squad(squad)?),
+            Self::Remote(r) => r.update_squad(&squad),
+        }
+    }
+
+    pub fn delete_squad(&self, id: SquadId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_squad(id)?),
+            Self::Remote(r) => r.delete_squad(id),
+        }
+    }
+
+    pub fn squad_members(&self, id: SquadId) -> CliResult<Vec<MemberId>> {
+        match self {
+            Self::Local(t) => Ok(t.squad_members(id)?),
+            Self::Remote(r) => r.squad_members(id),
+        }
+    }
+
+    pub fn squads_of_member(&self, id: MemberId) -> CliResult<Vec<SquadId>> {
+        match self {
+            Self::Local(t) => Ok(t.squads_of_member(id)?),
+            Self::Remote(r) => r.squads_of_member(id),
+        }
+    }
+
+    // ------------------------------------------------------------ 管理对象
+
+    pub fn create_agent(
+        &self,
+        name: &str,
+        provider: &str,
+        model: Option<String>,
+        system_prompt: Option<String>,
+        max_concurrency: Option<u32>,
+    ) -> CliResult<Agent> {
+        match self {
+            Self::Local(t) => {
+                let mut agent = Agent::new(t.workspace().id, name, provider);
+                agent.model = model;
+                if let Some(prompt) = system_prompt {
+                    agent.system_prompt = prompt;
+                }
+                if let Some(n) = max_concurrency {
+                    agent.max_concurrency = n.max(1);
+                }
+                Ok(t.create_agent(agent)?)
+            }
+            Self::Remote(r) => r.create_agent(name, provider, model, system_prompt, max_concurrency),
+        }
+    }
+
+    pub fn delete_agent(&self, id: teamai_core::ids::AgentId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_agent(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_agent(id),
+        }
+    }
+
+    pub fn create_project(
+        &self,
+        name: &str,
+        key: &str,
+        repo_url: Option<String>,
+    ) -> CliResult<Project> {
+        match self {
+            Self::Local(t) => {
+                let mut project = Project::new(t.workspace().id, name, key);
+                project.repo_url = repo_url;
+                Ok(t.create_project(project)?)
+            }
+            Self::Remote(r) => r.create_project(name, key, repo_url),
+        }
+    }
+
+    pub fn create_label(
+        &self,
+        name: &str,
+        color: &str,
+    ) -> CliResult<teamai_core::issue::Label> {
+        match self {
+            Self::Local(t) => Ok(t.create_label(name, color)?),
+            Self::Remote(r) => r.create_label(name, color),
+        }
+    }
+
+    pub fn delete_label(&self, id: teamai_core::ids::LabelId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_label(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_label(id),
+        }
+    }
+
+    pub fn create_skill(&self, name: &str, body: &str) -> CliResult<teamai_core::org::Skill> {
+        match self {
+            Self::Local(t) => {
+                Ok(t.create_skill(teamai_core::org::Skill::new(
+                    t.workspace().id,
+                    name,
+                    body,
+                ))?)
+            }
+            Self::Remote(r) => r.create_skill(name, body),
+        }
+    }
+
+    pub fn autopilots(&self) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
+        match self {
+            Self::Local(t) => Ok(t.autopilots()?),
+            Self::Remote(r) => r.autopilots(),
+        }
+    }
+
+    pub fn create_autopilot(
+        &self,
+        name: &str,
+        prompt: &str,
+        cron_expr: Option<String>,
+        project_id: Option<ProjectId>,
+        agent_id: Option<teamai_core::ids::AgentId>,
+        squad_id: Option<SquadId>,
+    ) -> CliResult<teamai_core::automation::Autopilot> {
+        match self {
+            Self::Local(t) => {
+                let mut auto = teamai_core::automation::Autopilot::new(
+                    t.workspace().id,
+                    name,
+                    prompt,
+                );
+                if let Some(expr) = cron_expr {
+                    auto.trigger = teamai_core::automation::TriggerKind::Cron;
+                    auto.cron_expr = Some(expr);
+                }
+                auto.project_id = project_id;
+                auto.agent_id = agent_id;
+                auto.squad_id = squad_id;
+                Ok(t.create_autopilot(auto)?)
+            }
+            Self::Remote(r) => r.create_autopilot(name, prompt, cron_expr, project_id, agent_id, squad_id),
+        }
+    }
+
+    /// 立刻触发一次 Autopilot。返回新建的任务编号（没有就 `None`）。
+    ///
+    /// 触发可能派活，本机模式要 runtime 上下文；远程模式由服务端自己派。
+    pub fn fire_autopilot(
+        &self,
+        id: teamai_core::ids::AutopilotId,
+        rt: &tokio::runtime::Runtime,
+    ) -> CliResult<Option<IssueId>> {
+        match self {
+            Self::Local(t) => {
+                let team = Arc::clone(t);
+                Ok(rt.block_on(async move { team.fire_autopilot(id) })?)
+            }
+            Self::Remote(r) => r.fire_autopilot(id),
+        }
+    }
+
+    pub fn add_squad_member(&self, id: SquadId, member: MemberId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.add_squad_member(id, member)?),
+            Self::Remote(r) => r.add_squad_member(id, member),
+        }
+    }
+
+    pub fn remove_squad_member(&self, id: SquadId, member: MemberId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.remove_squad_member(id, member)?),
+            Self::Remote(r) => r.remove_squad_member(id, member),
+        }
+    }
+
     /// 一次性取齐渲染要用的查找表。
     pub fn lookup(&self) -> CliResult<Lookup> {
         Ok(Lookup {
@@ -144,6 +363,13 @@ impl Ctx {
                 Ok(())
             }
             Self::Remote(r) => r.assign(id, assignee),
+        }
+    }
+
+    pub fn assign_squad(&self, id: IssueId, squad: Option<SquadId>) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.assign_squad(id, squad)?),
+            Self::Remote(r) => r.assign_squad(id, squad),
         }
     }
 
@@ -360,6 +586,19 @@ pub fn find_project(ctx: &Ctx, key: &str) -> CliResult<Project> {
         .into_iter()
         .find(|p| p.key.eq_ignore_ascii_case(key) || p.name == key)
         .ok_or_else(|| format!("找不到项目 {key}").into())
+}
+
+pub fn find_squad(ctx: &Ctx, key: &str) -> CliResult<Squad> {
+    let squads = ctx.squads()?;
+    if let Ok(id) = key.parse::<teamai_core::ids::SquadId>()
+        && let Some(s) = squads.iter().find(|s| s.id == id)
+    {
+        return Ok(s.clone());
+    }
+    squads
+        .into_iter()
+        .find(|s| s.name == key)
+        .ok_or_else(|| format!("找不到小队 {key}").into())
 }
 
 pub fn find_member(ctx: &Ctx, name: &str) -> CliResult<Member> {

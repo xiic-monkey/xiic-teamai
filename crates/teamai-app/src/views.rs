@@ -647,11 +647,47 @@ impl Workbench {
                 view_rows.push(self.side_filter_row(p, "指派给我", false, "mine", self.mine_count(), cx));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
+                if !self.squads.is_empty() {
+                    let mut squad_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                    for s in &self.squads {
+                        let n = self
+                            .issues
+                            .iter()
+                            .filter(|i| i.squad_id == Some(s.id))
+                            .count() as i64;
+                        squad_rows.push(self.side_filter_row(
+                            p,
+                            &s.name,
+                            false,
+                            &format!("sq:{}", s.id),
+                            n,
+                            cx,
+                        ));
+                    }
+                    groups.push(self.side_group(p, "小队", squad_rows, cx));
+                }
+
                 let members = self.team.members().unwrap_or_default();
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 for m in &members {
                     let n = self.issues.iter().filter(|i| i.assignee == Some(m.id)).count() as i64;
-                    rows.push(self.side_filter_row(p, &m.name, false, &format!("as:{}", m.id), n, cx));
+                    let in_squads: Vec<String> = self
+                        .squads
+                        .iter()
+                        .filter(|s| {
+                            self.squad_members
+                                .get(&s.id)
+                                .map(|ids| ids.contains(&m.id))
+                                .unwrap_or(false)
+                        })
+                        .map(|s| s.name.clone())
+                        .collect();
+                    let label = if in_squads.is_empty() {
+                        m.name.clone()
+                    } else {
+                        format!("{}（{}）", m.name, in_squads.join("、"))
+                    };
+                    rows.push(self.side_filter_row(p, &label, false, &format!("as:{}", m.id), n, cx));
                 }
                 groups.push(self.side_group(p, "负责人", rows, cx));
 
@@ -1616,6 +1652,36 @@ impl Workbench {
                     .unwrap_or_else(|| "未指派".to_string());
                 let (prio_c, prio_t) = prio_color(issue.priority, p);
                 let body = issue.body.trim();
+                let squad_label = issue
+                    .squad_id
+                    .and_then(|id| self.squads.iter().find(|s| s.id == id))
+                    .map(|s| {
+                        let ids = self
+                            .squad_members
+                            .get(&s.id)
+                            .cloned()
+                            .unwrap_or_default();
+                        let leader = s
+                            .leader_id
+                            .and_then(|lid| self.members.iter().find(|m| m.id == lid))
+                            .map(|m| m.name.clone());
+                        let roster: Vec<String> = ids
+                            .iter()
+                            .filter(|mid| Some(**mid) != s.leader_id)
+                            .filter_map(|mid| self.members.iter().find(|m| m.id == *mid))
+                            .map(|m| m.name.clone())
+                            .collect();
+                        let mut text = s.name.clone();
+                        match leader {
+                            Some(l) => text.push_str(&format!("（队长 {l}）")),
+                            None => text.push_str("（未设队长）"),
+                        }
+                        if !roster.is_empty() {
+                            text.push_str(&format!(" 成员：{}", roster.join("、")));
+                        }
+                        text
+                    })
+                    .unwrap_or_else(|| "-".into());
                 let mut col = div()
                     .flex()
                     .flex_col()
@@ -1648,14 +1714,7 @@ impl Workbench {
                             .map(|p| p.name.clone())
                             .unwrap_or_else(|| "-".into()),
                     ),
-                    (
-                        "小队",
-                        issue
-                            .squad_id
-                            .and_then(|id| self.squads.iter().find(|s| s.id == id))
-                            .map(|s| s.name.clone())
-                            .unwrap_or_else(|| "-".into()),
-                    ),
+                    ("小队", squad_label),
                     (
                         "标签",
                         if issue.labels.is_empty() {
@@ -1688,6 +1747,44 @@ impl Workbench {
                     );
                 }
                 let _ = prio_c;
+                if !self.squads.is_empty() {
+                    let issue_id = issue.id;
+                    let current = issue.squad_id;
+                    let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                    for s in self.squads.clone() {
+                        let on = current == Some(s.id);
+                        let sid = s.id;
+                        row = row.child(
+                            div()
+                                .id(ElementId::from(format!("issue-squad-{}", sid)))
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .px(px(ui::SP_3))
+                                .py(px(3.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if on { p.accent } else { p.line })
+                                .bg(if on { p.accent_soft } else { p.panel_2 })
+                                .text_xs()
+                                .text_color(if on { p.accent } else { p.text_2 })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    let next = if current == Some(sid) {
+                                        None
+                                    } else {
+                                        Some(sid)
+                                    };
+                                    this.assign_squad(issue_id, next);
+                                    cx.notify();
+                                }))
+                                .child(s.name.clone()),
+                        );
+                    }
+                    col = col
+                        .child(section_label("改挂小队（再点一次移出）", p))
+                        .child(row);
+                }
                 col = col.child(section_label("最近运行", p)).child(self.run_summary());
                 col.into_any_element()
             }
@@ -2412,6 +2509,7 @@ impl Workbench {
             ManageKind::Project => ("短码", ""),
             ManageKind::Label => ("颜色", ""),
             ManageKind::Agent => ("provider", ""),
+            ManageKind::Squad => ("描述", ""),
             _ => ("", ""),
         };
         if !sub_label.is_empty()
@@ -2529,6 +2627,129 @@ impl Workbench {
                     );
                 }
                 body = body.child(field_label("交给智能体", p)).child(row);
+            }
+            if !self.squads.is_empty() {
+                let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for s in self.squads.clone() {
+                    let on = form.squad == Some(s.id);
+                    let id = s.id;
+                    row = row.child(
+                        div()
+                            .id(ElementId::from(format!("manage-squad-{}", id)))
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .px(px(ui::SP_3))
+                            .py(px(3.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.line })
+                            .bg(if on { p.accent_soft } else { p.panel_2 })
+                            .text_xs()
+                            .text_color(if on { p.accent } else { p.text_2 })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                let on = this
+                                    .manage
+                                    .as_ref()
+                                    .and_then(|f| f.squad)
+                                    .map(|cur| cur == id)
+                                    .unwrap_or(false);
+                                if let Some(f) = this.manage.as_mut() {
+                                    f.squad = if on { None } else { Some(id) };
+                                }
+                                cx.notify();
+                            }))
+                            .child(s.name.clone()),
+                    );
+                }
+                body = body
+                    .child(field_label("或者挂给小队（没指定智能体时由队长接活）", p))
+                    .child(row);
+            }
+        }
+
+        // 小队：队长 + 成员（点选 chip，可多选）
+        if kind == ManageKind::Squad {
+            let members = self.members.clone();
+            if members.is_empty() {
+                body = body
+                    .child(field_label("队长与成员", p))
+                    .child(div().text_xs().text_color(p.text_3).child("还没有成员"));
+            } else {
+                let mut leader_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for m in members.clone() {
+                    let on = form.leader == Some(m.id);
+                    let id = m.id;
+                    leader_row = leader_row.child(
+                        div()
+                            .id(ElementId::from(format!("squad-leader-{}", id)))
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .px(px(ui::SP_3))
+                            .py(px(3.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.line })
+                            .bg(if on { p.accent_soft } else { p.panel_2 })
+                            .text_xs()
+                            .text_color(if on { p.accent } else { p.text_2 })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                if let Some(f) = this.manage.as_mut() {
+                                    f.leader = if f.leader == Some(id) { None } else { Some(id) };
+                                    if let Some(leader) = f.leader
+                                        && !f.members.contains(&leader)
+                                    {
+                                        f.members.push(leader);
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(avatar(&m.name, m.is_agent(), p))
+                            .child(m.name.clone()),
+                    );
+                }
+                body = body.child(field_label("队长（再点一次取消）", p)).child(leader_row);
+
+                let mut member_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for m in members {
+                    let on = form.members.contains(&m.id);
+                    let id = m.id;
+                    member_row = member_row.child(
+                        div()
+                            .id(ElementId::from(format!("squad-member-{}", id)))
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .px(px(ui::SP_3))
+                            .py(px(3.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.line })
+                            .bg(if on { p.accent_soft } else { p.panel_2 })
+                            .text_xs()
+                            .text_color(if on { p.accent } else { p.text_2 })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                if let Some(f) = this.manage.as_mut() {
+                                    if let Some(pos) = f.members.iter().position(|x| *x == id) {
+                                        f.members.remove(pos);
+                                        if f.leader == Some(id) {
+                                            f.leader = None;
+                                        }
+                                    } else {
+                                        f.members.push(id);
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(avatar(&m.name, m.is_agent(), p))
+                            .child(m.name.clone()),
+                    );
+                }
+                body = body.child(field_label("成员（队长自动算成员）", p)).child(member_row);
             }
         }
 
@@ -2739,13 +2960,18 @@ impl Workbench {
                     self.squads
                         .iter()
                         .map(|x| {
-                            let n = self
-                                .team
-                                .store()
-                                .list_squad_members(x.id)
-                                .unwrap_or_default()
-                                .len();
-                            (x.id.to_string(), x.name.clone(), format!("{n} 人"))
+                            let n = self.team.squad_members(x.id).unwrap_or_default().len();
+                            let leader = x.leader_id.and_then(|id| {
+                                self.members
+                                    .iter()
+                                    .find(|m| m.id == id)
+                                    .map(|m| m.name.clone())
+                            });
+                            let detail = match leader {
+                                Some(name) => format!("{n} 人 · 队长 {name}"),
+                                None => format!("{n} 人 · 未设队长"),
+                            };
+                            (x.id.to_string(), x.name.clone(), detail)
                         })
                         .collect(),
                     cx,
@@ -2760,10 +2986,15 @@ impl Workbench {
                         .map(|x| {
                             let state = if x.enabled { "已启用" } else { "已停用" };
                             let cron = x.cron_expr.clone().unwrap_or_default();
+                            let squad = x
+                                .squad_id
+                                .and_then(|id| self.squads.iter().find(|s| s.id == id))
+                                .map(|s| format!(" · 小队 {}", s.name))
+                                .unwrap_or_default();
                             (
                                 x.id.to_string(),
                                 x.name.clone(),
-                                format!("{} · {}{}", x.trigger.label(), state, cron),
+                                format!("{} · {}{}{}", x.trigger.label(), state, cron, squad),
                             )
                         })
                         .collect(),

@@ -9,11 +9,14 @@ use uuid::Uuid;
 // 为什么是 8 字节而不是 4 字节：4 字节只有 2^32 个取值，十万条记录时
 // 生日碰撞概率已经超过 100%，必然撞号。8 字节（2^64）在同一量级下
 // 碰撞概率约 1e-10，可以忽略。
+//
+// 序列化也用短 ID，而不是 UUID：服务端接口、数据库、命令行三处必须是同一个
+// 字符串，否则同一个成员在 API 里是一串 UUID、在 CLI 里是 `mbr_xxx`，
+// 对不上号。解析端仍然兼容完整 UUID，老数据不受影响。
 macro_rules! newtype_id {
     ($name:ident, $prefix:literal, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-        #[serde(transparent)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(Uuid);
 
         impl $name {
@@ -68,6 +71,19 @@ macro_rules! newtype_id {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, "{}{}", $prefix, &self.0.simple().to_string()[..16])
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_str(&self.to_string())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let raw = String::deserialize(d)?;
+                Self::parse(&raw).map_err(serde::de::Error::custom)
             }
         }
     };

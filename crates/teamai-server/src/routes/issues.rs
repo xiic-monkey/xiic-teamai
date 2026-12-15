@@ -13,7 +13,7 @@ use teamai_service::NewIssue;
 use teamai_store::IssueFilter;
 
 use crate::error::{ApiError, parse_id};
-use crate::routes::{clamp_limit, flag, non_empty, non_empty_str};
+use crate::routes::{clamp_limit, double_option, flag, non_empty, non_empty_str};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------- 列表
@@ -137,7 +137,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(issue)))
 }
 
-/// 局部更新。字段缺省 = 不动；显式传 `null` = 清空（assignee / due_at / estimate）。
+/// 局部更新。字段缺省 = 不动；显式传 `null` = 清空（assignee / squad_id / due_at / estimate）。
 #[derive(Debug, Default, Deserialize)]
 pub struct PatchIssue {
     pub title: Option<String>,
@@ -145,6 +145,8 @@ pub struct PatchIssue {
     pub priority: Option<IssuePriority>,
     #[serde(default, deserialize_with = "double_option")]
     pub assignee: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub squad_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub due_at: Option<Option<i64>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -174,6 +176,13 @@ pub async fn patch(
         };
         team.assign(id, assignee)?;
     }
+    if let Some(squad) = req.squad_id {
+        let squad = match squad.as_deref().and_then(non_empty_str) {
+            Some(raw) => Some(parse_id::<SquadId>(raw, "小队")?),
+            None => None,
+        };
+        team.assign_squad(id, squad)?;
+    }
     if let Some(due) = req.due_at {
         team.set_due(id, due)?;
     }
@@ -181,15 +190,6 @@ pub async fn patch(
         team.set_estimate(id, estimate)?;
     }
     Ok(Json(team.issue(id)?))
-}
-
-/// 区分「字段没传」和「字段传了 null」。
-fn double_option<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    Option::<T>::deserialize(de).map(Some)
 }
 
 pub async fn delete(

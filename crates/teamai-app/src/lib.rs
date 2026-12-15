@@ -180,7 +180,7 @@ pub(crate) struct ManageForm {
     /// 编辑目标的对象 id（字符串形式，各种 id 都一样）。
     pub(crate) target: Option<String>,
     pub(crate) name: Option<Entity<InputState>>,
-    /// 项目短码 / 标签颜色 / 智能体 provider。
+    /// 项目短码 / 标签颜色 / 智能体 provider / 小队描述。
     pub(crate) sub: Option<Entity<InputState>>,
     /// 技能正文 / Autopilot 提示词 / 智能体系统提示词。
     pub(crate) text: Option<Entity<TextareaState>>,
@@ -190,6 +190,12 @@ pub(crate) struct ManageForm {
     pub(crate) extra_b: Option<Entity<InputState>>,
     /// Autopilot 交给谁跑。
     pub(crate) agent: Option<AgentId>,
+    /// Autopilot 挂的小队。
+    pub(crate) squad: Option<SquadId>,
+    /// 小队队长。
+    pub(crate) leader: Option<MemberId>,
+    /// 小队成员。
+    pub(crate) members: Vec<MemberId>,
     /// 编辑已有对象时的初始值。输入框建好后灌进去。
     pub(crate) prefill: ManagePrefill,
     /// 是否已经把初值灌进输入框。
@@ -264,6 +270,8 @@ pub struct Workbench {
     pub(crate) labels: Vec<Label>,
     pub(crate) skills: Vec<Skill>,
     pub(crate) squads: Vec<Squad>,
+    /// 每个小队的成员编号（随 reload 刷新，详情与设置页共用）。
+    pub(crate) squad_members: std::collections::HashMap<SquadId, Vec<MemberId>>,
     pub(crate) autopilots: Vec<Autopilot>,
     pub(crate) runtimes: Vec<Runtime>,
     pub(crate) integrations: Vec<Integration>,
@@ -349,6 +357,7 @@ impl Workbench {
             labels: Vec::new(),
             skills: Vec::new(),
             squads: Vec::new(),
+            squad_members: std::collections::HashMap::new(),
             autopilots: Vec::new(),
             runtimes: Vec::new(),
             integrations: Vec::new(),
@@ -394,6 +403,11 @@ impl Workbench {
         self.labels = self.team.labels().unwrap_or_default();
         self.skills = self.team.skills().unwrap_or_default();
         self.squads = self.team.squads().unwrap_or_default();
+        self.squad_members = self
+            .squads
+            .iter()
+            .map(|s| (s.id, self.team.squad_members(s.id).unwrap_or_default()))
+            .collect();
         self.autopilots = self.team.autopilots().unwrap_or_default();
         self.runtimes = self.team.runtimes().unwrap_or_default();
         self.integrations = self.team.integrations().unwrap_or_default();
@@ -578,7 +592,7 @@ impl Workbench {
             ManageKind::Project => ("项目名", "英文短码，如 TEAM", "", "", ""),
             ManageKind::Label => ("标签名", "#8b8f96", "", "", ""),
             ManageKind::Skill => ("技能名", "", "这段内容会进 Agent 的提示词", "", ""),
-            ManageKind::Squad => ("小队名", "", "", "", ""),
+            ManageKind::Squad => ("小队名", "小队描述", "", "", ""),
             ManageKind::Autopilot => (
                 "Autopilot 名字",
                 "",
@@ -690,7 +704,12 @@ impl Workbench {
             Ok(issue) => {
                 self.selected = Some(issue.id);
                 self.composing = false;
-                self.say(format!("已创建 #{}", issue.number));
+                let dispatched = self.claim_now(issue.id);
+                self.say(if dispatched {
+                    format!("已创建 #{}，已派给负责人", issue.number)
+                } else {
+                    format!("已创建 #{}", issue.number)
+                });
             }
             Err(e) => self.say(format!("创建失败：{e}")),
         }
@@ -894,6 +913,32 @@ impl Workbench {
         self.reload();
     }
 
+    /// 把任务挂到小队或移出小队。
+    fn assign_squad(&mut self, issue_id: IssueId, squad: Option<SquadId>) {
+        match self.team.assign_squad(issue_id, squad) {
+            Ok(updated) => {
+                let who = updated
+                    .assignee
+                    .and_then(|id| self.member_name(id))
+                    .unwrap_or_else(|| "未指派".to_string());
+                let dispatched = squad.is_some() && self.claim_now(updated.id);
+                self.say(match squad {
+                    Some(_) if dispatched => format!("已改挂小队，负责人：{who}，已派活"),
+                    Some(_) => format!("已改挂小队，负责人：{who}"),
+                    None => "已移出小队".to_string(),
+                });
+            }
+            Err(e) => self.say(format!("改挂失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 负责人是智能体时立刻派活，不等后台调度器。
+    fn claim_now(&self, issue_id: IssueId) -> bool {
+        let _guard = self.rt.enter();
+        self.team.claim_issue(issue_id)
+    }
+
     fn mark_all_read(&mut self) {
         match self.team.mark_all_inbox_read() {
             Ok(n) => self.say(format!("已读 {n} 条")),
@@ -959,6 +1004,7 @@ impl Workbench {
                 match s {
                     Some(s) => ManagePrefill {
                         name: s.name,
+                        sub: s.description,
                         ..Default::default()
                     },
                     None => ManagePrefill::default(),
@@ -978,6 +1024,29 @@ impl Workbench {
             }
             _ => ManagePrefill::default(),
         };
+        // 小队额外带出队长与成员
+        let mut leader = None;
+        let mut members = Vec::new();
+        if kind == ManageKind::Squad
+            && let Some(id) = &target
+            && let Ok(squad_id) = id.parse::<teamai_core::ids::SquadId>()
+        {
+            if let Ok(squad) = self.team.squad(squad_id) {
+                leader = squad.leader_id;
+            }
+            members = self.team.squad_members(squad_id).unwrap_or_default();
+        }
+        // Autopilot 额外带出智能体与小队
+        let mut agent = None;
+        let mut squad = None;
+        if kind == ManageKind::Autopilot
+            && let Some(id) = &target
+            && let Ok(auto_id) = id.parse::<teamai_core::ids::AutopilotId>()
+            && let Some(a) = self.autopilots.iter().find(|a| a.id == auto_id)
+        {
+            agent = a.agent_id;
+            squad = a.squad_id;
+        }
         self.manage = Some(ManageForm {
             kind,
             target,
@@ -986,7 +1055,10 @@ impl Workbench {
             text: None,
             extra_a: None,
             extra_b: None,
-            agent: None,
+            agent,
+            squad,
+            leader,
+            members,
             prefill,
             filled: false,
         });
@@ -1025,7 +1097,7 @@ impl Workbench {
             ManageKind::Project => self.save_project(&form, &name, &sub),
             ManageKind::Label => self.save_label(&form, &name, &sub),
             ManageKind::Skill => self.save_skill(&form, &name, &text),
-            ManageKind::Squad => self.save_squad(&form, &name),
+            ManageKind::Squad => self.save_squad(&form, &name, &sub),
             ManageKind::Autopilot => self.save_autopilot(&form, &name, &text, &extra_a),
         };
 
@@ -1180,30 +1252,48 @@ impl Workbench {
         }
     }
 
-    fn save_squad(&self, form: &ManageForm, name: &str) -> Result<String, String> {
-        match &form.target {
+    fn save_squad(&self, form: &ManageForm, name: &str, desc: &str) -> Result<String, String> {
+        let is_new = form.target.is_none();
+        let mut squad = match &form.target {
             Some(id) => {
                 let id: teamai_core::ids::SquadId =
                     id.parse().map_err(|_| "小队 id 无效".to_string())?;
-                let mut squad = self
-                    .team
-                    .squads()
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .find(|s| s.id == id)
-                    .ok_or_else(|| "找不到这个小队".to_string())?;
-                squad.name = name.to_string();
-                self.team
-                    .update_squad(squad)
-                    .map(|_| "小队已更新".to_string())
-                    .map_err(|e| format!("保存失败：{e}"))
+                self.team.squad(id).map_err(|e| e.to_string())?
             }
-            None => self
-                .team
-                .create_squad(Squad::new(self.team.workspace().id, name))
-                .map(|_| "小队已新建".to_string())
-                .map_err(|e| format!("保存失败：{e}")),
+            None => Squad::new(self.team.workspace().id, name),
+        };
+        squad.name = name.to_string();
+        squad.description = desc.to_string();
+        squad.leader_id = form.leader;
+        let saved = if is_new {
+            self.team.create_squad(squad)
+        } else {
+            self.team.update_squad(squad)
         }
+        .map_err(|e| format!("保存失败：{e}"))?;
+
+        // 成员按表单勾选做增删；队长自动算成员
+        let mut wanted = form.members.clone();
+        if let Some(leader) = form.leader
+            && !wanted.contains(&leader)
+        {
+            wanted.push(leader);
+        }
+        let current = self
+            .team
+            .squad_members(saved.id)
+            .map_err(|e| format!("读取小队成员失败：{e}"))?;
+        for member in wanted.iter().filter(|m| !current.contains(m)) {
+            self.team
+                .add_squad_member(saved.id, *member)
+                .map_err(|e| format!("加成员失败：{e}"))?;
+        }
+        for member in current.iter().filter(|m| !wanted.contains(m)) {
+            self.team
+                .remove_squad_member(saved.id, *member)
+                .map_err(|e| format!("移出成员失败：{e}"))?;
+        }
+        Ok(if is_new { "小队已新建" } else { "小队已更新" }.to_string())
     }
 
     fn save_autopilot(
@@ -1232,9 +1322,8 @@ impl Workbench {
             auto.trigger = TriggerKind::Cron;
             auto.cron_expr = Some(cron.to_string());
         }
-        if let Some(agent) = form.agent {
-            auto.agent_id = Some(agent);
-        }
+        auto.agent_id = form.agent;
+        auto.squad_id = form.squad;
         let saved = if form.target.is_none() {
             self.team.create_autopilot(auto).map_err(|e| e.to_string())
         } else {
@@ -1450,6 +1539,11 @@ impl Workbench {
             } else if let Some(aid) = f.strip_prefix("ag:") {
                 match issue.assignee.and_then(|m| self.agent_of_member(m)) {
                     Some(a) if a.to_string() == aid => {}
+                    _ => return false,
+                }
+            } else if let Some(sq) = f.strip_prefix("sq:") {
+                match issue.squad_id {
+                    Some(s) if s.to_string() == sq => {}
                     _ => return false,
                 }
             }

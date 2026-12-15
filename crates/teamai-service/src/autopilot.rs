@@ -19,6 +19,9 @@ impl Team {
     pub fn create_autopilot(&self, mut autopilot: Autopilot) -> ServiceResult<Autopilot> {
         autopilot.workspace_id = self.workspace().id;
         autopilot.validate()?;
+        if let Some(squad) = autopilot.squad_id {
+            let _ = self.squad(squad)?;
+        }
         autopilot.next_run_at = next_run(&autopilot, teamai_core::time::now_ms())?;
         self.store().insert_autopilot(&autopilot)?;
         Ok(autopilot)
@@ -26,6 +29,9 @@ impl Team {
 
     pub fn update_autopilot(&self, mut autopilot: Autopilot) -> ServiceResult<Autopilot> {
         autopilot.validate()?;
+        if let Some(squad) = autopilot.squad_id {
+            let _ = self.squad(squad)?;
+        }
         autopilot.next_run_at = next_run(&autopilot, teamai_core::time::now_ms())?;
         autopilot.updated_at = teamai_core::time::now_ms();
         self.store().update_autopilot(&autopilot)?;
@@ -53,6 +59,7 @@ impl Team {
         let mut new = NewIssue::new(autopilot.issue_title()).body(autopilot.prompt.clone());
         new.project_id = autopilot.project_id;
         new.assignee = autopilot.assignee;
+        new.squad_id = autopilot.squad_id;
         let issue = self.create_issue(new)?;
 
         let mut ok = true;

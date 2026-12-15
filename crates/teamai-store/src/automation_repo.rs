@@ -6,11 +6,11 @@ use teamai_core::automation::{
     Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind,
 };
 use teamai_core::ids::{
-    AutopilotId, ChatMessageId, ChatThreadId, IssueId, MemberId, ProjectId, WorkspaceId,
+    AutopilotId, ChatMessageId, ChatThreadId, IssueId, MemberId, ProjectId, SquadId, WorkspaceId,
 };
 
 const AUTOPILOT_COLS: &str = "id,workspace_id,project_id,name,prompt,trigger,cron_expr,\
-webhook_secret,agent_id,assignee,enabled,last_run_at,next_run_at,created_at,updated_at";
+webhook_secret,agent_id,assignee,squad_id,enabled,last_run_at,next_run_at,created_at,updated_at";
 const THREAD_COLS: &str = "id,workspace_id,title,participants,created_at,updated_at";
 
 impl Store {
@@ -20,8 +20,8 @@ impl Store {
         self.db().execute(
             "INSERT INTO autopilots
              (id,workspace_id,project_id,name,prompt,trigger,cron_expr,webhook_secret,agent_id,
-              assignee,enabled,last_run_at,next_run_at,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+              assignee,squad_id,enabled,last_run_at,next_run_at,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
             params![
                 a.id.to_string(),
                 a.workspace_id.to_string(),
@@ -33,6 +33,7 @@ impl Store {
                 a.webhook_secret,
                 a.agent_id.map(|x| x.to_string()),
                 a.assignee.map(|x| x.to_string()),
+                a.squad_id.map(|x| x.to_string()),
                 crate::b2i(a.enabled),
                 a.last_run_at,
                 a.next_run_at,
@@ -46,8 +47,8 @@ impl Store {
     pub fn update_autopilot(&self, a: &Autopilot) -> StoreResult<()> {
         self.db().execute(
             "UPDATE autopilots SET project_id=?2, name=?3, prompt=?4, trigger=?5, cron_expr=?6,
-                webhook_secret=?7, agent_id=?8, assignee=?9, enabled=?10, last_run_at=?11,
-                next_run_at=?12, updated_at=?13 WHERE id=?1",
+                webhook_secret=?7, agent_id=?8, assignee=?9, squad_id=?10, enabled=?11,
+                last_run_at=?12, next_run_at=?13, updated_at=?14 WHERE id=?1",
             params![
                 a.id.to_string(),
                 a.project_id.map(|p| p.to_string()),
@@ -58,6 +59,7 @@ impl Store {
                 a.webhook_secret,
                 a.agent_id.map(|x| x.to_string()),
                 a.assignee.map(|x| x.to_string()),
+                a.squad_id.map(|x| x.to_string()),
                 crate::b2i(a.enabled),
                 a.last_run_at,
                 a.next_run_at,
@@ -241,11 +243,12 @@ fn row_to_autopilot(row: &rusqlite::Row<'_>) -> rusqlite::Result<Autopilot> {
         webhook_secret: row.get(7)?,
         agent_id: crate::read_opt_id(row.get(8)?, 8)?,
         assignee: crate::read_opt_id(row.get(9)?, 9)?,
-        enabled: row.get::<_, i64>(10)? != 0,
-        last_run_at: row.get(11)?,
-        next_run_at: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
+        squad_id: crate::read_opt_id::<SquadId>(row.get(10)?, 10)?,
+        enabled: row.get::<_, i64>(11)? != 0,
+        last_run_at: row.get(12)?,
+        next_run_at: row.get(13)?,
+        created_at: row.get(14)?,
+        updated_at: row.get(15)?,
     })
 }
 

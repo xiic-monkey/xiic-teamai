@@ -2,7 +2,8 @@
 
 use crate::error::{CoreError, CoreResult};
 use crate::ids::{
-    AgentId, AutopilotId, ChatMessageId, ChatThreadId, IssueId, MemberId, ProjectId, WorkspaceId,
+    AgentId, AutopilotId, ChatMessageId, ChatThreadId, IssueId, MemberId, ProjectId, SquadId,
+    WorkspaceId,
 };
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,9 @@ pub struct Autopilot {
     pub webhook_secret: Option<String>,
     pub agent_id: Option<AgentId>,
     pub assignee: Option<MemberId>,
+    /// 触发出来的任务挂给哪个小队；没指定负责人时由队长接活。
+    #[serde(default)]
+    pub squad_id: Option<SquadId>,
     pub enabled: bool,
     pub last_run_at: Option<i64>,
     pub next_run_at: Option<i64>,
@@ -64,6 +68,7 @@ impl Autopilot {
             webhook_secret: None,
             agent_id: None,
             assignee: None,
+            squad_id: None,
             enabled: true,
             last_run_at: None,
             next_run_at: None,

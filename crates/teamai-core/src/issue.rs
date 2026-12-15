@@ -351,6 +351,10 @@ pub enum ActivityKind {
     ParentChanged {
         parent: Option<IssueId>,
     },
+    /// 挂到小队或移出小队。
+    SquadChanged {
+        squad: Option<SquadId>,
+    },
     RunStarted {
         run: RunId,
     },
@@ -386,6 +390,8 @@ impl ActivityKind {
             Self::LabelRemoved { .. } => "移除了标签".into(),
             Self::Commented { .. } => "评论了".into(),
             Self::ParentChanged { .. } => "变更了父任务".into(),
+            Self::SquadChanged { squad: Some(_) } => "挂到了小队".into(),
+            Self::SquadChanged { squad: None } => "移出了小队".into(),
             Self::RunStarted { .. } => "开始执行".into(),
             Self::RunFinished { ok, .. } => {
                 if *ok {

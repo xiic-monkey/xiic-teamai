@@ -17,6 +17,7 @@ use teamai_acp::PermissionDecision;
 use teamai_core::agent::Agent;
 use teamai_core::event::{PermissionChoice, PermissionChoiceKind, PermissionPrompt};
 use teamai_core::ids::{IssueId, RunId};
+use teamai_core::org::Squad;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
 
@@ -513,4 +514,301 @@ fn 聊天消息能派成任务(cx: &mut TestAppContext) {
     assert_eq!(选中, Some(任务.id), "应选中新派出的任务");
     let 提示 = 提示.unwrap_or_default();
     assert!(提示.contains("已派给"), "实际提示：{提示}");
+}
+
+// ---------------------------------------------------------------- 小队管理
+
+#[gpui_kit::test]
+fn 小队编辑能改描述队长与成员(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .expect("建智能体");
+    let agent_member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .expect("智能体应有对应成员")
+        .id;
+    let me = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.description = "管服务端".into();
+    squad.leader_id = Some(agent_member);
+    let squad = team.create_squad(squad).expect("建小队");
+    team.add_squad_member(squad.id, agent_member).unwrap();
+    team.add_squad_member(squad.id, me).unwrap();
+
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Squad, Some(squad.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+
+    let (描述, 队长, 成员) = vcx.update(|_, cx| {
+        let form = wb.read(cx).manage.as_ref().expect("管理模态应打开");
+        (form.prefill.sub.clone(), form.leader, form.members.clone())
+    });
+    assert_eq!(描述, "管服务端", "编辑时应带出原描述");
+    assert_eq!(队长, Some(agent_member), "编辑时应带出原队长");
+    assert!(
+        成员.contains(&agent_member) && 成员.contains(&me),
+        "应带出原成员：{成员:?}"
+    );
+
+    // 改描述、把队长换成我、成员只留我
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.sub = "改过的描述".into();
+            form.filled = false;
+            form.leader = Some(me);
+            form.members = vec![me];
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let after = team.squad(squad.id).expect("小队还在");
+    assert_eq!(after.description, "改过的描述");
+    assert_eq!(after.leader_id, Some(me));
+    assert_eq!(
+        team.squad_members(squad.id).unwrap(),
+        vec![me],
+        "成员应只剩我一个"
+    );
+}
+
+#[gpui_kit::test]
+fn 任务详情能改挂与移出小队(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let me = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(me);
+    let squad = team.create_squad(squad).expect("建小队");
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    let 任务 = vcx.update(|_, cx| wb.read(cx).issues[0].id);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| this.assign_squad(任务, Some(squad.id)))
+    });
+    重画(&mut vcx);
+
+    let after = team.issue(任务).unwrap();
+    assert_eq!(after.squad_id, Some(squad.id));
+    assert_eq!(after.assignee, Some(me), "没负责人时归队长");
+    let (成员表, 提示) = vcx.update(|_, cx| {
+        let wb = wb.read(cx);
+        (wb.squad_members.clone(), wb.notice.clone())
+    });
+    assert_eq!(
+        成员表.get(&squad.id).cloned().unwrap_or_default(),
+        vec![me],
+        "reload 应带出小队成员"
+    );
+    assert!(
+        提示.unwrap_or_default().contains("已改挂小队"),
+        "应有成功提示"
+    );
+
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.assign_squad(任务, None)));
+    重画(&mut vcx);
+    assert!(team.issue(任务).unwrap().squad_id.is_none(), "应能移出小队");
+}
+
+#[gpui_kit::test]
+fn 侧栏能按小队筛选任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let me = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(me);
+    let squad = team.create_squad(squad).expect("建小队");
+    team.create_issue(NewIssue::new("挂小队的任务").squad(squad.id))
+        .expect("建挂小队的任务");
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    let 全部 = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .count()
+        })
+    });
+    assert_eq!(全部, 2, "未筛选时两条都可见");
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            this.filters.insert(format!("sq:{}", squad.id));
+        })
+    });
+    重画(&mut vcx);
+    let 可见: Vec<String> = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .map(|i| i.title.clone())
+                .collect()
+        })
+    });
+    assert_eq!(可见, vec!["挂小队的任务".to_string()]);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            this.filters.remove(&format!("sq:{}", squad.id));
+        })
+    });
+    重画(&mut vcx);
+    let 恢复 = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .count()
+        })
+    });
+    assert_eq!(恢复, 2, "取消小队筛选后应恢复");
+}
+
+#[gpui_kit::test]
+fn 改挂给智能体队长的小队会立刻派活(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "队长智能体",
+            "no-such-provider-ui-test",
+        ))
+        .expect("建智能体");
+    let member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .expect("智能体应有对应成员");
+    let mut squad = Squad::new(team.workspace().id, "智能体小队");
+    squad.leader_id = Some(member.id);
+    let squad = team.create_squad(squad).expect("建小队");
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    let 任务 = vcx.update(|_, cx| wb.read(cx).issues[0].id);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| this.assign_squad(任务, Some(squad.id)))
+    });
+    重画(&mut vcx);
+
+    let runs = team.runs(任务, 10).unwrap();
+    assert_eq!(runs.len(), 1, "队长是智能体时应立刻派活，不等调度器");
+    assert_eq!(runs[0].agent_id, agent.id);
+    let 提示 = vcx.update(|_, cx| wb.read(cx).notice.clone());
+    assert!(
+        提示.unwrap_or_default().contains("已派活"),
+        "提示应说明已经派活"
+    );
+}
+
+#[gpui_kit::test]
+fn autopilot能挂小队并在编辑时带出(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let me = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "巡检组");
+    squad.leader_id = Some(me);
+    let squad = team.create_squad(squad).expect("建小队");
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Autopilot, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "每日巡检".into();
+            form.prefill.text = "看看有没有坏掉的构建".into();
+            form.squad = Some(squad.id);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let auto = team
+        .autopilots()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == "每日巡检")
+        .expect("应新建 Autopilot");
+    assert_eq!(auto.squad_id, Some(squad.id));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Autopilot, Some(auto.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+    let 带出 = vcx.update(|_, cx| wb.read(cx).manage.as_ref().unwrap().squad);
+    assert_eq!(带出, Some(squad.id), "编辑时应带出已挂小队");
+}
+
+#[gpui_kit::test]
+fn 新建小队带队长会自动入队(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "队长", "mcode"))
+        .expect("建智能体");
+    let agent_member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .expect("智能体应有对应成员")
+        .id;
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Squad, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "前端组".into();
+            form.prefill.sub = "做界面".into();
+            form.leader = Some(agent_member);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let squad = team
+        .squads()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.name == "前端组")
+        .expect("应新建出小队");
+    assert_eq!(squad.description, "做界面");
+    assert_eq!(squad.leader_id, Some(agent_member));
+    assert_eq!(
+        team.squad_members(squad.id).unwrap(),
+        vec![agent_member],
+        "队长应自动成为成员"
+    );
 }

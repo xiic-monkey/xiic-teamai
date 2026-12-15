@@ -83,6 +83,9 @@ pub struct RunRequest {
     /// 启用的技能片段
     #[serde(default)]
     pub skills: Vec<String>,
+    /// 小队上下文（任务挂了小队时才有）
+    #[serde(default)]
+    pub squad: Option<String>,
     pub system_prompt: Option<String>,
     /// daemon 在本机按这个名字解析 provider
     pub provider: String,
@@ -186,5 +189,6 @@ mod tests {
         }))
         .unwrap();
         assert!(req.skills.is_empty(), "skills 缺省应当为空");
+        assert!(req.squad.is_none(), "squad 缺省应当为空");
     }
 }

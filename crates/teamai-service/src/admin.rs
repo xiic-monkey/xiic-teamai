@@ -8,6 +8,7 @@ use crate::{ServiceError, ServiceResult, Team};
 use teamai_core::agent::{Agent, AgentStatus, RuntimeApp};
 use teamai_core::automation::Autopilot;
 use teamai_core::ids::*;
+use teamai_core::issue::Issue;
 use teamai_core::org::{Skill, Squad};
 use teamai_core::project::Project;
 
@@ -89,14 +90,95 @@ impl Team {
 
     // ------------------------------------------------------------ 小队
 
+    /// 按编号取小队。
+    pub fn squad(&self, id: SquadId) -> ServiceResult<Squad> {
+        self.store()
+            .get_squad(id)?
+            .ok_or_else(|| ServiceError::not_found("小队", id))
+    }
+
+    /// 小队成员编号（按加入顺序）。
+    pub fn squad_members(&self, id: SquadId) -> ServiceResult<Vec<MemberId>> {
+        Ok(self.store().list_squad_members(id)?)
+    }
+
+    /// 成员所在的小队编号。
+    pub fn squads_of_member(&self, id: MemberId) -> ServiceResult<Vec<SquadId>> {
+        self.ensure_member(id)?;
+        Ok(self.store().squads_of_member(id)?)
+    }
+
+    /// 小队上下文：任务挂了小队时注入提示词，告诉智能体它属于哪支小队、
+    /// 队长是谁、队友有哪些。没挂小队返回 `None`。
+    pub fn squad_context(&self, issue: &Issue) -> Option<String> {
+        let squad_id = issue.squad_id?;
+        let squad = self.squad(squad_id).ok()?;
+        let members = self.members().ok()?;
+        let lookup = |id: &MemberId| members.iter().find(|m| &m.id == id);
+
+        let mut lines = vec![format!("你属于小队「{}」。", squad.name)];
+        let desc = squad.description.trim();
+        if !desc.is_empty() {
+            lines.push(format!("小队说明：{desc}"));
+        }
+        match squad.leader_id.and_then(|id| lookup(&id)) {
+            Some(leader) => lines.push(format!("队长：{}", leader.name)),
+            None => lines.push("队长：未指定".into()),
+        }
+        let roster: Vec<String> = self
+            .squad_members(squad_id)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(lookup)
+            .map(|m| {
+                if m.is_agent() {
+                    format!("{}（智能体）", m.name)
+                } else {
+                    m.name.clone()
+                }
+            })
+            .collect();
+        if !roster.is_empty() {
+            lines.push(format!("成员：{}", roster.join("、")));
+        }
+        lines.push("需要队友接手时，在评论里 @ 对应名字。".into());
+        Some(lines.join("\n"))
+    }
+
     /// 改小队：名字、描述、队长。
+    ///
+    /// 队长与成员的关系是「队长自动算成员」：换队长或清掉队长时，
+    /// 旧队长会一并退出成员，免得成员名单里挂着一个其实已经不带队的人。
+    /// 仍想留他当普通成员，调用方随后再 `add_squad_member` 一次即可。
     pub fn update_squad(&self, mut squad: Squad) -> ServiceResult<Squad> {
         squad.workspace_id = self.workspace().id;
-        if squad.name.trim().is_empty() {
+        let name = squad.name.trim().to_string();
+        if name.is_empty() {
             return Err(ServiceError::invalid("小队名字不能为空"));
         }
+        if self.squads()?.iter().any(|s| s.id != squad.id && s.name == name) {
+            return Err(ServiceError::invalid(format!("小队名字「{name}」已被占用")));
+        }
+        squad.name = name;
+        if let Some(leader) = squad.leader_id {
+            self.ensure_member(leader)?;
+        }
+        // 换队长前先记住旧队长
+        let old_leader = self
+            .store()
+            .get_squad(squad.id)?
+            .and_then(|s| s.leader_id)
+            .filter(|old| Some(*old) != squad.leader_id);
         squad.updated_at = now();
         self.store().update_squad(&squad)?;
+        // 队长自动算小队成员
+        if let Some(leader) = squad.leader_id {
+            self.store().add_squad_member(squad.id, leader)?;
+        }
+        // 旧队长卸任：退出成员
+        if let Some(old) = old_leader {
+            self.store().remove_squad_member(squad.id, old)?;
+        }
         Ok(squad)
     }
 
@@ -108,15 +190,35 @@ impl Team {
         Ok(())
     }
 
+    /// 队长必须是工作区里存在的成员。
+    pub(crate) fn ensure_member(&self, id: MemberId) -> ServiceResult<()> {
+        if self.members()?.iter().any(|m| m.id == id) {
+            Ok(())
+        } else {
+            Err(ServiceError::not_found("成员", id))
+        }
+    }
+
     /// 把人加进小队。
     pub fn add_squad_member(&self, squad_id: SquadId, member_id: MemberId) -> ServiceResult<()> {
+        let _ = self.squad(squad_id)?;
+        self.ensure_member(member_id)?;
         self.store().add_squad_member(squad_id, member_id)?;
         Ok(())
     }
 
     /// 把人移出小队。
+    ///
+    /// 移出的正好是队长时，顺手清掉队长：否则小队会留一个不在成员里的队长，
+    /// 任务挂上去也找不到人接。
     pub fn remove_squad_member(&self, squad_id: SquadId, member_id: MemberId) -> ServiceResult<()> {
+        let mut squad = self.squad(squad_id)?;
         self.store().remove_squad_member(squad_id, member_id)?;
+        if squad.leader_id == Some(member_id) {
+            squad.leader_id = None;
+            squad.updated_at = now();
+            self.store().update_squad(&squad)?;
+        }
         Ok(())
     }
 

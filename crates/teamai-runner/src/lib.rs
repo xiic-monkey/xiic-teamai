@@ -56,6 +56,8 @@ pub struct RunSpec {
     pub handoff: Option<String>,
     /// 已渲染好的技能正文，按顺序注入提示词。
     pub skills: Vec<String>,
+    /// 小队上下文：任务挂了小队时由服务端拼好（小队名、队长、成员）。
+    pub squad: Option<String>,
     pub system_prompt: Option<String>,
     pub provider: ProviderSpec,
     /// 仓库根目录（用于建 worktree）
@@ -600,6 +602,13 @@ fn build_prompt(spec: &RunSpec) -> String {
             p.push_str(h);
         }
     }
+    if let Some(s) = spec.squad.as_deref() {
+        let s = s.trim();
+        if !s.is_empty() {
+            p.push_str("\n\n## 小队\n\n");
+            p.push_str(s);
+        }
+    }
     p.push_str("\n\n完成后请给出改动摘要。\n");
     p
 }
@@ -624,6 +633,7 @@ mod tests {
             body: "复现步骤".into(),
             handoff: None,
             skills: vec!["先写测试".into()],
+            squad: None,
             system_prompt: Some("你是 Rust 工程师".into()),
             provider: ProviderSpec::new("fake", "true"),
             repo: PathBuf::from("/tmp"),
@@ -649,6 +659,15 @@ mod tests {
         let p = build_prompt(&s);
         assert!(p.contains("## 接力上下文（任务评论）"));
         assert!(p.contains("小甲：接口改好了，前端你来接"));
+    }
+
+    #[test]
+    fn prompt_包含小队上下文() {
+        let mut s = spec();
+        s.squad = Some("你属于小队「后端」。\n队长：小甲".into());
+        let p = build_prompt(&s);
+        assert!(p.contains("## 小队"));
+        assert!(p.contains("你属于小队「后端」"));
     }
 
     #[test]

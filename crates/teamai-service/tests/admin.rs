@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::automation::{Autopilot, TriggerKind};
+use teamai_core::ids::{MemberId, SquadId};
 use teamai_core::org::{Skill, Squad};
 use teamai_core::project::Project;
-use teamai_service::{Team, TeamConfig};
+use teamai_service::{NewIssue, Team, TeamConfig};
 
 fn fixture(name: &str) -> Arc<Team> {
     let dir = std::env::temp_dir().join(format!(
@@ -168,6 +169,127 @@ fn 小队成员能加能删() {
     );
 }
 
+#[test]
+fn 小队能读能改描述与队长() {
+    let team = fixture("squad-read");
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+    let leader = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .unwrap()
+        .id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.description = "管服务端".into();
+    squad.leader_id = Some(leader);
+    let squad = team.create_squad(squad).unwrap();
+    team.add_squad_member(squad.id, leader).unwrap();
+    team.add_squad_member(squad.id, team.me().id).unwrap();
+
+    let got = team.squad(squad.id).unwrap();
+    assert_eq!(got.description, "管服务端");
+    assert_eq!(got.leader_id, Some(leader));
+    assert_eq!(team.squad_members(squad.id).unwrap().len(), 2);
+
+    let mut edited = got;
+    edited.description = "改过了".into();
+    edited.leader_id = None;
+    team.update_squad(edited).unwrap();
+    let after = team.squad(squad.id).unwrap();
+    assert_eq!(after.description, "改过了");
+    assert!(after.leader_id.is_none());
+}
+
+#[test]
+fn 挂小队的任务默认归队长() {
+    let team = fixture("squad-assign");
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+    let leader = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .unwrap()
+        .id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(leader);
+    let squad = team.create_squad(squad).unwrap();
+    let bare = team
+        .create_squad(Squad::new(team.workspace().id, "无队长"))
+        .unwrap();
+    let me = team.me().id;
+
+    // 只挂小队 → 负责人默认是队长
+    let a = team
+        .create_issue(NewIssue::new("小队任务").squad(squad.id))
+        .unwrap();
+    assert_eq!(a.assignee, Some(leader));
+    assert_eq!(a.squad_id, Some(squad.id));
+
+    // 明确指派了人 → 保留原负责人
+    let b = team
+        .create_issue(NewIssue::new("明确指派").squad(squad.id).assignee(me))
+        .unwrap();
+    assert_eq!(b.assignee, Some(me));
+
+    // 没队长的任务不硬塞负责人
+    let c = team
+        .create_issue(NewIssue::new("无队长任务").squad(bare.id))
+        .unwrap();
+    assert!(c.assignee.is_none());
+
+    // 已有任务交给小队：没负责人就归队长，已有负责人不动
+    let d = team.create_issue(NewIssue::new("后挂小队")).unwrap();
+    let d = team.assign_squad(d.id, Some(squad.id)).unwrap();
+    assert_eq!(d.squad_id, Some(squad.id));
+    assert_eq!(d.assignee, Some(leader));
+    let e = team
+        .create_issue(NewIssue::new("已有负责人").assignee(me))
+        .unwrap();
+    let e = team.assign_squad(e.id, Some(squad.id)).unwrap();
+    assert_eq!(e.assignee, Some(me));
+    let d = team.assign_squad(d.id, None).unwrap();
+    assert!(d.squad_id.is_none());
+}
+
+#[test]
+fn 小队上下文包含成员与队长() {
+    let team = fixture("squad-context");
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+    let leader = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .unwrap()
+        .id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.description = "管服务端".into();
+    squad.leader_id = Some(leader);
+    let squad = team.create_squad(squad).unwrap();
+    team.add_squad_member(squad.id, leader).unwrap();
+    team.add_squad_member(squad.id, team.me().id).unwrap();
+    let issue = team
+        .create_issue(NewIssue::new("带小队上下文").squad(squad.id))
+        .unwrap();
+
+    let ctx = team.squad_context(&issue).expect("挂了小队应有上下文");
+    assert!(ctx.contains("你属于小队「后端组」"), "{ctx}");
+    assert!(ctx.contains("小队说明：管服务端"), "{ctx}");
+    assert!(ctx.contains("队长：小码"), "{ctx}");
+    assert!(ctx.contains("小码（智能体）"), "{ctx}");
+
+    let plain = team.create_issue(NewIssue::new("没挂小队")).unwrap();
+    assert!(team.squad_context(&plain).is_none());
+}
+
 // ---------------------------------------------------------------- 标签
 
 #[test]
@@ -206,4 +328,127 @@ fn autopilot停用后不再触发() {
     let off = team.set_autopilot_enabled(saved.id, false).unwrap();
     assert!(!off.enabled);
     assert!(team.fire_autopilot(saved.id).is_err(), "停用后触发应当被拒绝");
+}
+
+#[test]
+fn autopilot挂小队触发后任务归小队与队长() {
+    let team = fixture("autopilot-squad");
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+    let leader = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .unwrap()
+        .id;
+    let mut squad = Squad::new(team.workspace().id, "巡检组");
+    squad.leader_id = Some(leader);
+    let squad = team.create_squad(squad).unwrap();
+
+    let mut auto = Autopilot::new(team.workspace().id, "每日巡检", "看看构建");
+    auto.squad_id = Some(squad.id);
+    let auto = team.create_autopilot(auto).unwrap();
+    assert_eq!(auto.squad_id, Some(squad.id));
+
+    let issue_id = team.fire_autopilot(auto.id).unwrap().unwrap();
+    let issue = team.issue(issue_id).unwrap();
+    assert_eq!(issue.squad_id, Some(squad.id));
+    assert_eq!(issue.assignee, Some(leader), "没指定负责人时由队长接活");
+
+    let mut bad = Autopilot::new(team.workspace().id, "坏配置", "随便");
+    bad.squad_id = Some(SquadId::new());
+    assert!(team.create_autopilot(bad).is_err(), "不存在的小队要拒绝");
+}
+
+#[test]
+fn 小队校验名字队长与成员() {
+    let team = fixture("squad-validate");
+    assert!(
+        team.create_squad(Squad::new(team.workspace().id, "  "))
+            .is_err(),
+        "空名字要拒绝"
+    );
+    let me = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(me);
+    let squad = team.create_squad(squad).unwrap();
+    assert_eq!(
+        team.squad_members(squad.id).unwrap(),
+        vec![me],
+        "队长自动入队"
+    );
+    assert!(
+        team.create_squad(Squad::new(team.workspace().id, "后端组"))
+            .is_err(),
+        "重名要拒绝"
+    );
+
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+    let agent_member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.agent_id == Some(agent.id))
+        .unwrap()
+        .id;
+    let mut edited = team.squad(squad.id).unwrap();
+    edited.leader_id = Some(agent_member);
+    let edited = team.update_squad(edited).unwrap();
+    assert_eq!(edited.leader_id, Some(agent_member));
+    let members = team.squad_members(squad.id).unwrap();
+    assert!(
+        members.contains(&agent_member),
+        "新队长自动入队：{members:?}"
+    );
+    assert!(
+        !members.contains(&me),
+        "旧队长卸任后应退出成员：{members:?}"
+    );
+
+    // 移除正好是队长的成员：队长一并清空
+    team.remove_squad_member(squad.id, agent_member).unwrap();
+    let after = team.squad(squad.id).unwrap();
+    assert!(
+        after.leader_id.is_none(),
+        "移除队长后 leader_id 应清空"
+    );
+    assert!(team.squad_members(squad.id).unwrap().is_empty());
+
+    let ghost = MemberId::new();
+    assert!(team.add_squad_member(squad.id, ghost).is_err());
+    assert!(team.add_squad_member(SquadId::new(), me).is_err());
+}
+
+#[test]
+fn 改挂小队会记活动流() {
+    let team = fixture("squad-activity");
+    let me = team.me().id;
+    let mut squad = Squad::new(team.workspace().id, "后端组");
+    squad.leader_id = Some(me);
+    let squad = team.create_squad(squad).unwrap();
+    let issue = team.create_issue(NewIssue::new("改挂")).unwrap();
+
+    team.assign_squad(issue.id, Some(squad.id)).unwrap();
+    team.assign_squad(issue.id, None).unwrap();
+
+    let acts = team.store().list_activities(issue.id, 20).unwrap();
+    let mut attached = false;
+    let mut detached = false;
+    for a in &acts {
+        match &a.kind {
+            teamai_core::issue::ActivityKind::SquadChanged { squad: Some(s) }
+                if *s == squad.id =>
+            {
+                attached = true;
+            }
+            teamai_core::issue::ActivityKind::SquadChanged { squad: None } => detached = true,
+            _ => {}
+        }
+    }
+    assert!(attached, "应有挂到小队的记录：{:?}", acts.iter().map(|a| &a.kind).collect::<Vec<_>>());
+    assert!(detached, "应有移出小队的记录");
 }
