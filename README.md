@@ -16,7 +16,7 @@
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
 | Agent 上下文注入 | 派发时提示词自动拼接：最近交接评论、启用技能、项目说明/仓库地址/文档，以及父任务详情、父任务下其他子任务、当前子任务列表与关联任务（阻塞/被阻塞/相关/重复） |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
-| 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测（HTTP `/api/runtimes`、`/api/runtimes/detect`，CLI `runtime ls` / `runtime detect`，MCP `teamai_runtime_list` / `teamai_runtime_detect`，桌面端设置页） |
+| 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测（HTTP `/api/runtimes`、`/api/runtimes/detect`，CLI `runtime ls` / `runtime detect`，MCP `teamai_runtime_list` / `teamai_runtime_detect`，桌面端设置页「重新探测本机 CLI」） |
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
 | 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
 | Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |

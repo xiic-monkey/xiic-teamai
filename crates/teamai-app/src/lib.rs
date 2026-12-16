@@ -1227,6 +1227,18 @@ impl Workbench {
         self.reload();
     }
 
+    /// 重新探测本机 provider CLI，并刷新运行时列表。
+    pub(crate) fn detect_runtimes(&mut self, cx: &mut Context<Self>) {
+        match self.team.detect_local_runtime_apps() {
+            Ok(apps) => {
+                self.reload();
+                self.say(format!("已探测到 {} 个本机 provider CLI", apps.len()));
+            }
+            Err(e) => self.say(format!("探测运行时失败：{e}")),
+        }
+        cx.notify();
+    }
+
     /// 负责人是智能体时立刻派活，不等后台调度器。
     fn claim_now(&self, issue_id: IssueId) -> bool {
         let _guard = self.rt.enter();

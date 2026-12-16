@@ -1671,6 +1671,28 @@ fn 工作区能在设置里新建(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页能重新探测运行时(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let runtime = team.runtimes().unwrap().into_iter().next().unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.detect_runtimes(cx);
+        });
+    });
+    重画(&mut vcx);
+    let apps = team.runtime_apps(runtime.id).unwrap();
+    let last = team.detect_local_runtime_apps().unwrap();
+    assert_eq!(apps.len(), last.len());
+    assert!(vcx.update(|_, cx| {
+        wb.read(cx)
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.starts_with("已探测到"))
+    }));
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();

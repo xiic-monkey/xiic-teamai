@@ -4189,6 +4189,20 @@ impl Workbench {
                     rows.push(("（没有运行时）".into(), "先在本机启动一次 daemon".into()));
                 }
                 blocks.push(push_block("运行时", rows, p));
+                blocks.push(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            Button::new(ElementId::from("detect-runtimes"))
+                                .compact()
+                                .label("重新探测本机 CLI")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.detect_runtimes(cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
             }
             SettingsTab::Integrations => {
                 blocks.push(self.manage_list(
