@@ -50,6 +50,7 @@ mod project_access;
 mod pr_webhook;
 mod relation;
 mod remote;
+mod reminder;
 mod search;
 mod slack;
 mod skill_sync;

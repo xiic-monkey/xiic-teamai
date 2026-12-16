@@ -195,6 +195,32 @@ impl Store {
         Ok(next)
     }
 
+    /// 这个任务在当前截止日期下是否已经发过逾期提醒。
+    pub fn due_reminder_sent(&self, issue_id: IssueId, due_at: i64) -> StoreResult<bool> {
+        let conn = self.db();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM issue_due_reminders WHERE issue_id=?1 AND due_at=?2",
+            params![issue_id.to_string(), due_at],
+            |r| r.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    pub fn mark_due_reminder(
+        &self,
+        issue_id: IssueId,
+        due_at: i64,
+        reminded_at: i64,
+    ) -> StoreResult<()> {
+        self.db().execute(
+            "INSERT INTO issue_due_reminders (issue_id, due_at, reminded_at)
+             VALUES (?1,?2,?3)
+             ON CONFLICT(issue_id) DO UPDATE SET due_at=excluded.due_at, reminded_at=excluded.reminded_at",
+            params![issue_id.to_string(), due_at, reminded_at],
+        )?;
+        Ok(())
+    }
+
     pub fn get_issue(&self, id: IssueId) -> StoreResult<Option<Issue>> {
         let conn = self.db();
         let mut issue = opt_one(

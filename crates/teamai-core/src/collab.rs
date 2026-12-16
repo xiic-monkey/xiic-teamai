@@ -19,6 +19,8 @@ pub enum InboxKind {
     PermissionNeeded,
     /// Autopilot 新建了任务
     AutopilotFired,
+    /// 任务已过截止日期
+    Overdue,
 }
 
 impl InboxKind {
@@ -30,6 +32,7 @@ impl InboxKind {
             Self::RunFinished => "执行有结果了",
             Self::PermissionNeeded => "需要你确认权限",
             Self::AutopilotFired => "自动驾驶创建了任务",
+            Self::Overdue => "任务已逾期",
         }
     }
 
@@ -41,6 +44,7 @@ impl InboxKind {
             Self::RunFinished => "🏁",
             Self::PermissionNeeded => "⚠",
             Self::AutopilotFired => "🤖",
+            Self::Overdue => "⏰",
         }
     }
 }

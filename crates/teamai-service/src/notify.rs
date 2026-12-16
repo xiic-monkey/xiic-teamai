@@ -22,11 +22,20 @@ impl Team {
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut rx = self.store().subscribe();
         async move {
+            let mut reminder_tick = tokio::time::interval(Duration::from_secs(30));
+            reminder_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                match rx.recv().await {
-                    Ok(event) => self.dispatch_channel_event(event).await,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
+                tokio::select! {
+                    event = rx.recv() => match event {
+                        Ok(event) => self.dispatch_channel_event(event).await,
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    },
+                    _ = reminder_tick.tick() => {
+                        if let Err(error) = self.remind_due_issues() {
+                            tracing::warn!("逾期提醒扫描失败：{error}");
+                        }
+                    }
                 }
             }
         }

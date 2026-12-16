@@ -435,3 +435,12 @@ CREATE INDEX idx_agent_access_agent ON agent_access(agent_id);
 pub const V7: &str = r#"
 ALTER TABLE project_docs ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
 "#;
+
+/// v8：已发送的逾期提醒（每任务一条，截止日期变化后可再次提醒）。
+pub const V8: &str = r#"
+CREATE TABLE issue_due_reminders (
+    issue_id    TEXT PRIMARY KEY REFERENCES issues(id) ON DELETE CASCADE,
+    due_at      INTEGER NOT NULL,
+    reminded_at INTEGER NOT NULL
+);
+"#;
