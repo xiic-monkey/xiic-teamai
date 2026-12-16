@@ -401,7 +401,7 @@ impl Team {
 
     /// 按 `TEAM-12` 或纯数字找任务。
     pub fn issue_by_key(&self, key: &str) -> ServiceResult<Option<Issue>> {
-        let key = key.trim();
+        let key = key.trim().trim_start_matches('#');
         let (prefix, number) = key.rsplit_once('-').unwrap_or(("", key));
         let number: i64 = number
             .parse()

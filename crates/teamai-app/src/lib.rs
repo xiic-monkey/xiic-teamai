@@ -152,6 +152,7 @@ impl SettingsTab {
 pub enum ManageKind {
     Issue,
     Comment,
+    Relation,
     Agent,
     Member,
     Invite,
@@ -174,6 +175,7 @@ impl ManageKind {
         match self {
             Self::Issue => "任务编辑",
             Self::Comment => "评论",
+            Self::Relation => "任务关联",
             Self::Agent => "智能体",
             Self::Member => "成员",
             Self::Invite => "邀请",
@@ -197,6 +199,7 @@ impl ManageKind {
         match self {
             Self::Issue => "编辑任务",
             Self::Comment => "编辑评论",
+            Self::Relation => "添加关联",
             Self::Agent => "新建智能体",
             Self::Member => "添加成员",
             Self::Invite => "发邀请",
@@ -780,6 +783,13 @@ impl Workbench {
                 "预估点数（可选）",
             ),
             ManageKind::Comment => ("评论正文", "", "", "", ""),
+            ManageKind::Relation => (
+                "目标任务 KEY",
+                "关系类型（blocks/blocked_by/relates/duplicates）",
+                "",
+                "",
+                "",
+            ),
             ManageKind::Agent => (
                 "智能体名字",
                 "provider（mcode/codex/claude/gemini/copilot/kimi/opencode/cursor）",
@@ -1978,6 +1988,7 @@ impl Workbench {
         let result: Result<String, String> = match form.kind {
             ManageKind::Issue => self.save_issue(&form, &name, &text, &extra_a, &extra_b),
             ManageKind::Comment => self.save_comment(&form, &name),
+            ManageKind::Relation => self.save_relation(&form, &name, &sub),
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
@@ -2073,6 +2084,49 @@ impl Workbench {
             .update_comment(issue_id, comment_id, body)
             .map_err(|e| format!("保存失败：{e}"))?;
         Ok("评论已更新".into())
+    }
+
+    fn save_relation(
+        &self,
+        form: &ManageForm,
+        target_key: &str,
+        kind_raw: &str,
+    ) -> Result<String, String> {
+        let current_id = form
+            .target
+            .as_deref()
+            .ok_or("缺少当前任务")?
+            .parse::<IssueId>()
+            .map_err(|_| "当前任务编号无效".to_string())?;
+        let current = self
+            .team
+            .issue(current_id)
+            .map_err(|e| e.to_string())?;
+        let target = self
+            .team
+            .issue_by_key(target_key.trim())
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("找不到任务：{target_key}"))?;
+        let kind = match kind_raw.trim().to_ascii_lowercase().as_str() {
+            "" | "relates" | "related" | "相关" => teamai_core::issue::RelationKind::Relates,
+            "blocks" | "阻塞" => teamai_core::issue::RelationKind::Blocks,
+            "blocked_by" | "blocked-by" | "被阻塞" => {
+                teamai_core::issue::RelationKind::BlockedBy
+            }
+            "duplicates" | "duplicate" | "重复" => {
+                teamai_core::issue::RelationKind::Duplicates
+            }
+            other => {
+                return Err(format!(
+                    "未知关系类型：{other}（blocks/blocked_by/relates/duplicates）"
+                ));
+            }
+        };
+        self.team
+            .add_issue_relation(current.id, target.id, kind)
+            .map_err(|e| e.to_string())?;
+        let key = self.issue_key(&target);
+        Ok(format!("已关联 {}（{}）", key, kind.label()))
     }
 
     fn save_agent(
@@ -2768,6 +2822,7 @@ impl Workbench {
         let result: Result<(), String> = match kind {
             ManageKind::Issue => Err("任务不能在这里删除".into()),
             ManageKind::Comment => Err("评论请在评论页删除".into()),
+            ManageKind::Relation => Err("任务关联请在详情页解除".into()),
             ManageKind::Agent => match id.parse::<teamai_core::ids::AgentId>() {
                 Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),

@@ -2615,6 +2615,44 @@ fn 任务详情能复制任务并选中副本(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情能添加阻塞关联(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let target = team.create_issue(NewIssue::new("关联目标")).unwrap();
+    let issue = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.open_manage(ManageKind::Relation, Some(issue.id.to_string()), cx);
+            let key = this.issue_key(&target);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = key;
+            form.prefill.sub = "blocks".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    let relations = team.issue_relations(issue.id).unwrap();
+    assert!(relations.iter().any(|rel| {
+        rel.from == issue.id
+            && rel.to == target.id
+            && rel.kind == teamai_core::issue::RelationKind::Blocks
+    }));
+    let blockers = team.open_blockers(target.id).unwrap();
+    assert!(blockers.contains(&issue.id));
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();

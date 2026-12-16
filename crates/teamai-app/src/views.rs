@@ -120,6 +120,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
     match kind {
         ManageKind::Issue => "issue",
         ManageKind::Comment => "comment",
+        ManageKind::Relation => "relation",
         ManageKind::Agent => "agent",
         ManageKind::Member => "member",
         ManageKind::Invite => "invite",
@@ -2055,6 +2056,18 @@ impl Workbench {
                                     })),
                             )
                             .child(
+                                Button::new(ElementId::from(format!("relate-issue-{}", issue_id)))
+                                    .compact()
+                                    .label("添加关联")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.open_manage(
+                                            ManageKind::Relation,
+                                            Some(issue_id.to_string()),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
                                 Button::new(ElementId::from(format!(
                                     "delete-issue-{}",
                                     issue_id
@@ -3634,7 +3647,7 @@ impl Workbench {
             return div().into_any_element();
         };
         let kind = form.kind;
-        let editing = form.target.is_some();
+        let editing = form.target.is_some() && kind != ManageKind::Relation;
         let title = if editing {
             format!("编辑{}", kind.label())
         } else {
@@ -3657,6 +3670,7 @@ impl Workbench {
             let name_label = match kind {
                 ManageKind::Issue => "标题",
                 ManageKind::Comment => "评论正文",
+                ManageKind::Relation => "目标任务 KEY",
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
@@ -3687,6 +3701,7 @@ impl Workbench {
             ManageKind::Project => ("短码", ""),
             ManageKind::Doc => ("项目短码", ""),
             ManageKind::Label => ("颜色", ""),
+            ManageKind::Relation => ("关系类型", ""),
             ManageKind::Agent => ("provider", ""),
             ManageKind::Squad => ("描述", ""),
             ManageKind::AgentAccess => ("智能体", ""),
