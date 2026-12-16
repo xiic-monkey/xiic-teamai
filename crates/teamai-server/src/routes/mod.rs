@@ -253,6 +253,10 @@ pub fn app(state: AppState) -> Router {
             post(webhook::ingest_feishu),
         )
         .route(
+            "/webhooks/channels/{id}/dingtalk",
+            post(webhook::ingest_dingtalk),
+        )
+        .route(
             "/webhooks/pull-requests/{key}/{number}",
             post(webhook::sync_pull_request),
         )

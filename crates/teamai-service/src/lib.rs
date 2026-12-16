@@ -35,6 +35,7 @@ mod audit;
 mod autopilot;
 mod chat;
 mod detect;
+mod dingtalk;
 mod dispatch;
 mod doc_sync;
 mod feishu;
@@ -55,6 +56,7 @@ mod token;
 mod usage;
 mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
+pub use dingtalk::dingtalk_signature;
 pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 

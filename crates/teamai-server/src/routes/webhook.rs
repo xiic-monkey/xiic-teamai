@@ -19,6 +19,8 @@ use crate::state::AppState;
 #[derive(Debug, Default, Deserialize)]
 pub struct WebhookQuery {
     pub secret: Option<String>,
+    pub timestamp: Option<String>,
+    pub sign: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -127,6 +129,37 @@ pub async fn ingest_feishu(
     let raw = std::str::from_utf8(&body)
         .map_err(|_| ApiError::bad_request("飞书请求体不是合法 UTF-8"))?;
     Ok(Json(st.team.ingest_feishu_event(id, raw)?))
+}
+
+/// POST /webhooks/channels/{id}/dingtalk
+///
+/// 钉钉 Outgoing 机器人：校验 `timestamp` / `sign`（Query 或 Header 都可用），
+/// 支持文本消息转任务。
+pub async fn ingest_dingtalk(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<WebhookQuery>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    let raw = std::str::from_utf8(&body)
+        .map_err(|_| ApiError::bad_request("钉钉请求体不是合法 UTF-8"))?;
+    let timestamp = headers
+        .get("timestamp")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| q.timestamp.clone())
+        .unwrap_or_default();
+    let sign = headers
+        .get("sign")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| q.sign.clone())
+        .unwrap_or_default();
+    Ok(Json(st.team.ingest_dingtalk_event(
+        id, &timestamp, &sign, raw,
+    )?))
 }
 
 /// POST /webhooks/pull-requests/{key}/{number}

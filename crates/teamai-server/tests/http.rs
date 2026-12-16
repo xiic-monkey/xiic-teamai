@@ -2948,6 +2948,119 @@ async fn feishu入站校验与转任务() {
 }
 
 #[tokio::test]
+async fn dingtalk入站验签与转任务() {
+    use teamai_core::integration::ChannelKind;
+
+    let s = start("dingtalk-inbound").await;
+    let mut channel = create_channel(
+        &s,
+        ChannelKind::DingTalk,
+        "钉钉入站",
+        None,
+        json!({"signing_secret": "ding-secret"}),
+    )
+    .await;
+    channel.enabled = true;
+    let channel = s.team.update_channel(channel).unwrap();
+    let url = format!("{}/webhooks/channels/{}/dingtalk", s.base, channel.id);
+    let ts = teamai_core::time::now_ms().to_string();
+    let body = json!({
+        "msgtype": "text",
+        "text": {"content": "钉钉来的任务"},
+        "senderNick": "张三"
+    })
+    .to_string();
+    let sig = teamai_service::dingtalk_signature("ding-secret", &ts);
+    let res = s
+        .client
+        .post(&url)
+        .header("timestamp", &ts)
+        .header("sign", &sig)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], false);
+    assert_eq!(payload["title"], "钉钉来的任务");
+    assert!(s
+        .team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .iter()
+        .any(|i| i.title == "钉钉来的任务"));
+
+    let encoded = sig.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    let body = json!({
+        "msgtype": "text",
+        "text": {"content": "钉钉编码签名"}
+    })
+    .to_string();
+    let res = s
+        .client
+        .post(&url)
+        .header("timestamp", &ts)
+        .header("sign", &encoded)
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], false);
+    assert_eq!(payload["title"], "钉钉编码签名");
+
+    let res = s
+        .client
+        .post(&url)
+        .header("timestamp", &ts)
+        .header("sign", "bad")
+        .body(json!({"msgtype": "text", "text": {"content": "x"}}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let old_ts = (teamai_core::time::now_ms() - 1_000_000).to_string();
+    let old_sig = teamai_service::dingtalk_signature("ding-secret", &old_ts);
+    let res = s
+        .client
+        .post(&url)
+        .header("timestamp", &old_ts)
+        .header("sign", &old_sig)
+        .body(json!({"msgtype": "text", "text": {"content": "x"}}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let count = s
+        .team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .len();
+    let res = s
+        .client
+        .post(&url)
+        .header("timestamp", &ts)
+        .header("sign", &sig)
+        .body(json!({"msgtype": "image", "text": {"content": "忽略"}}).to_string())
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(
+        s.team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .len(),
+        count
+    );
+}
+
+#[tokio::test]
 async fn 多平台渠道出站格式() {
     use teamai_core::integration::ChannelKind as K;
 
