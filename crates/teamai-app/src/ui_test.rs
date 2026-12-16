@@ -307,6 +307,47 @@ fn 新建任务能带上截止日期与预估点数(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 详情新建子任务会预填父任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let parent = team.create_issue(NewIssue::new("父任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(parent.id);
+            this.open_subtask_compose(parent.id, cx);
+        });
+    });
+    重画(&mut vcx);
+    let parent_key = format!("#{}", parent.number);
+    let filled = vcx
+        .update(|_, cx| {
+            wb.read(cx)
+                .new_parent
+                .as_ref()
+                .map(|s| s.read(cx).value().to_string())
+        });
+    assert_eq!(filled.as_deref(), Some(parent_key.as_str()));
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let input = this.new_title.clone().expect("新建标题输入框");
+            input.update(cx, |state, cx| {
+                state.set_value("子任务", window, cx);
+            });
+            this.submit_new(cx);
+        });
+    });
+    重画(&mut vcx);
+    let child = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "子任务")
+        .expect("应建出子任务");
+    assert_eq!(child.parent, Some(parent.id));
+}
+
+#[gpui_kit::test]
 fn 智能体可以被停用再启用(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);

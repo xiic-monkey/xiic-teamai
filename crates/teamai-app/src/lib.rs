@@ -397,6 +397,8 @@ pub struct Workbench {
     pub(crate) new_estimate: Option<Entity<InputState>>,
     /// 新建任务时填的父任务 KEY（可选）。
     pub(crate) new_parent: Option<Entity<InputState>>,
+    /// 从「新建子任务」打开表单时待预填的父任务 KEY。
+    pub(crate) pending_parent_key: Option<String>,
     pub(crate) new_priority: IssuePriority,
     /// 新建任务时选的项目。
     pub(crate) new_project: Option<ProjectId>,
@@ -475,6 +477,7 @@ impl Workbench {
             new_due: None,
             new_estimate: None,
             new_parent: None,
+            pending_parent_key: None,
             new_priority: IssuePriority::None,
             new_project: None,
             new_assignee: None,
@@ -998,12 +1001,28 @@ impl Workbench {
     fn open_compose(&mut self, cx: &mut Context<Self>) {
         self.view = View::Board;
         self.composing = true;
+        self.pending_parent_key = None;
         self.notice = None;
+        cx.notify();
+    }
+
+    /// 打开新建表单，并预填父任务 KEY。
+    pub(crate) fn open_subtask_compose(&mut self, parent_id: IssueId, cx: &mut Context<Self>) {
+        let Some(key) = self.issue(parent_id).map(|i| self.issue_key(i)) else {
+            self.say("找不到父任务");
+            cx.notify();
+            return;
+        };
+        self.view = View::Board;
+        self.composing = true;
+        self.notice = None;
+        self.pending_parent_key = Some(key);
         cx.notify();
     }
 
     fn close_compose(&mut self, cx: &mut Context<Self>) {
         self.composing = false;
+        self.pending_parent_key = None;
         cx.notify();
     }
 
@@ -1123,6 +1142,7 @@ impl Workbench {
         self.new_due = None;
         self.new_estimate = None;
         self.new_parent = None;
+        self.pending_parent_key = None;
         self.new_priority = IssuePriority::None;
         self.new_project = None;
         self.new_assignee = None;
@@ -3202,6 +3222,14 @@ impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_inputs(window, cx);
         self.ensure_manage_inputs(window, cx);
+        if let Some(key) = self.pending_parent_key.take()
+            && let Some(input) = self.new_parent.clone()
+        {
+            let mut window = window;
+            input.update(cx, |state, cx| {
+                state.set_value(&key, &mut window, cx);
+            });
+        }
         self.render_shell(cx)
     }
 }

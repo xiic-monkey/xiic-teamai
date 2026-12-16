@@ -2538,6 +2538,24 @@ impl Workbench {
                         );
                     }
                 }
+                let subtask_parent = issue.id;
+                col = col.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .child(
+                            Button::new(ElementId::from(format!(
+                                "new-subtask-{}",
+                                subtask_parent
+                            )))
+                            .compact()
+                            .label("新建子任务")
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.open_subtask_compose(subtask_parent, cx);
+                            })),
+                        ),
+                );
                 if !self.pull_requests.is_empty() {
                     col = col.child(section_label("关联 PR", p));
                     for pr in &self.pull_requests {
