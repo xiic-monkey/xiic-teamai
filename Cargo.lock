@@ -7570,9 +7570,13 @@ dependencies = [
 name = "teamai-service"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "base64 0.22.1",
+ "cbc",
  "reqwest",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "teamai-acp",
  "teamai-core",

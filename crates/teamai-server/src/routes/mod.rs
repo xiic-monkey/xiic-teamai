@@ -263,6 +263,10 @@ pub fn app(state: AppState) -> Router {
             post(webhook::ingest_telegram),
         )
         .route(
+            "/webhooks/channels/{id}/wecom",
+            get(webhook::verify_wecom).post(webhook::ingest_wecom),
+        )
+        .route(
             "/webhooks/pull-requests/{key}/{number}",
             post(webhook::sync_pull_request),
         )

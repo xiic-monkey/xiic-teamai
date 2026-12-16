@@ -24,6 +24,14 @@ pub struct WebhookQuery {
 }
 
 #[derive(Debug, Default, Deserialize)]
+pub struct WeComQuery {
+    pub msg_signature: Option<String>,
+    pub timestamp: Option<String>,
+    pub nonce: Option<String>,
+    pub echostr: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub struct ChannelWebhookBody {
     pub text: Option<String>,
     pub message: Option<String>,
@@ -180,6 +188,46 @@ pub async fn ingest_telegram(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     Ok(Json(st.team.ingest_telegram_update(id, secret, raw)?))
+}
+
+/// GET /webhooks/channels/{id}/wecom
+///
+/// 企业微信回调 URL 校验：验签并解密 `echostr`，返回明文。
+pub async fn verify_wecom(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<WeComQuery>,
+) -> Result<String, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    Ok(st.team.verify_wecom_url(
+        id,
+        q.msg_signature.as_deref().unwrap_or(""),
+        q.timestamp.as_deref().unwrap_or(""),
+        q.nonce.as_deref().unwrap_or(""),
+        q.echostr.as_deref().unwrap_or(""),
+    )?)
+}
+
+/// POST /webhooks/channels/{id}/wecom
+///
+/// 企业微信加密回调：验签、解密 XML 消息，文本消息转任务；返回 `success`。
+pub async fn ingest_wecom(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<WeComQuery>,
+    body: Bytes,
+) -> Result<&'static str, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    let raw = std::str::from_utf8(&body)
+        .map_err(|_| ApiError::bad_request("企业微信请求体不是合法 UTF-8"))?;
+    let _ = st.team.ingest_wecom_event(
+        id,
+        q.msg_signature.as_deref().unwrap_or(""),
+        q.timestamp.as_deref().unwrap_or(""),
+        q.nonce.as_deref().unwrap_or(""),
+        raw,
+    )?;
+    Ok("success")
 }
 
 /// POST /webhooks/pull-requests/{key}/{number}

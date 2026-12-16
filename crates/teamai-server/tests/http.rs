@@ -3191,6 +3191,85 @@ async fn telegram入站校验与转任务() {
 }
 
 #[tokio::test]
+async fn wecom入站校验与转任务() {
+    use teamai_core::integration::ChannelKind;
+
+    let s = start("wecom-inbound").await;
+    let key = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+    let mut channel = create_channel(
+        &s,
+        ChannelKind::WeCom,
+        "企微入站",
+        None,
+        json!({
+            "token": "wecom-token",
+            "encoding_aes_key": key,
+            "corpid": "corp1"
+        }),
+    )
+    .await;
+    channel.enabled = true;
+    let channel = s.team.update_channel(channel).unwrap();
+    let url = format!("{}/webhooks/channels/{}/wecom", s.base, channel.id);
+
+    let timestamp = "1700000000";
+    let nonce = "nonce1";
+    let echostr = teamai_service::wecom_encrypt_payload(key, "corp1", "hello-echo").unwrap();
+    let sig = teamai_service::wecom_signature("wecom-token", timestamp, nonce, &echostr);
+    let res = s
+        .client
+        .get(&url)
+        .query(&[
+            ("msg_signature", sig.as_str()),
+            ("timestamp", timestamp),
+            ("nonce", nonce),
+            ("echostr", echostr.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.text().await.unwrap(), "hello-echo");
+
+    let inner = "<xml><ToUserName><![CDATA[corp1]]></ToUserName><FromUserName><![CDATA[zhangsan]]></FromUserName><MsgType><![CDATA[text]]></MsgType><Content><![CDATA[企微来的任务]]></Content><MsgId>1</MsgId></xml>";
+    let encrypted = teamai_service::wecom_encrypt_payload(key, "corp1", inner).unwrap();
+    let outer = format!(
+        "<xml><ToUserName><![CDATA[corp1]]></ToUserName><Encrypt><![CDATA[{encrypted}]]></Encrypt><AgentID><![CDATA[1]]></AgentID></xml>"
+    );
+    let sig = teamai_service::wecom_signature("wecom-token", timestamp, nonce, &encrypted);
+    let res = s
+        .client
+        .post(&url)
+        .query(&[
+            ("msg_signature", sig.as_str()),
+            ("timestamp", timestamp),
+            ("nonce", nonce),
+        ])
+        .body(outer.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.text().await.unwrap(), "success");
+    let issues = s.team.issues(&teamai_store::IssueFilter::default()).unwrap();
+    assert!(issues.iter().any(|i| i.title == "企微来的任务"));
+
+    let res = s
+        .client
+        .post(&url)
+        .query(&[
+            ("msg_signature", "bad"),
+            ("timestamp", timestamp),
+            ("nonce", nonce),
+        ])
+        .body(outer)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s
