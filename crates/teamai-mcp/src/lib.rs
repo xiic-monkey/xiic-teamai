@@ -107,6 +107,7 @@ impl McpServer {
             "teamai_issue_create" => self.issue_create(args),
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
+            "teamai_comment_delete" => self.comment_delete(args),
             "teamai_issue_update" => self.issue_update(args),
             "teamai_issue_delete" => self.issue_delete(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
@@ -306,6 +307,7 @@ impl McpServer {
             .into_iter()
             .map(|c| {
                 json!({
+                    "id": c.id.to_string(),
                     "author": c.author.and_then(|a| members.iter().find(|m| m.id == a))
                         .map(|m| m.name.clone()),
                     "body": c.body,
@@ -2417,14 +2419,36 @@ impl McpServer {
         let comment = self.team
             .comment(issue.id, body)
             .map_err(|e| e.to_string())?;
+        let comment_id = comment.id.to_string();
         let team = Arc::clone(&self.team);
         let relayed = self
             .rt
             .block_on(async move { team.relay_mentions(issue.id, &comment) })
             .map_err(|e| e.to_string())?;
         Ok(json!({
+            "comment_id": comment_id,
             "commented": self.key_of(issue.project_id, issue.number),
             "relayed_to": relayed,
+        }))
+    }
+
+    fn comment_delete(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let raw = args
+            .get("comment_id")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 comment_id（评论编号）")?;
+        let id: teamai_core::ids::CommentId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的评论编号：{raw}"))?;
+        self.team
+            .delete_comment(issue.id, id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "comment_id": id.to_string(),
+            "deleted": true,
         }))
     }
 
@@ -3040,6 +3064,18 @@ fn tool_list() -> Value {
                     "body": {"type": "string"}
                 },
                 "required": ["key", "body"]
+            }
+        },
+        {
+            "name": "teamai_comment_delete",
+            "description": "删除一条评论（作者本人或管理员）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "comment_id": {"type": "string", "description": "评论编号（teamai_issue_get 的 comments[].id）"}
+                },
+                "required": ["key", "comment_id"]
             }
         },
         {

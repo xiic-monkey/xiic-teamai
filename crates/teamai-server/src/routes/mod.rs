@@ -161,6 +161,10 @@ pub fn app(state: AppState) -> Router {
             "/issues/{id}/comments",
             get(issues::comments).post(issues::add_comment),
         )
+        .route(
+            "/issues/{id}/comments/{comment}",
+            delete(issues::delete_comment),
+        )
         .route("/issues/{id}/runs", get(issues::runs))
         .route("/issues/{id}/activities", get(issues::activities))
         .route("/issues/{id}/subtasks", get(issues::subtasks))

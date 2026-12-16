@@ -424,6 +424,33 @@ impl Team {
             .collect())
     }
 
+    /// 删除一条评论：作者本人或管理员可删；删除后不保留占位。
+    pub fn delete_comment(&self, issue_id: IssueId, comment_id: CommentId) -> ServiceResult<()> {
+        let _ = self.issue(issue_id)?;
+        let comment = self
+            .store()
+            .list_comments(issue_id, 100_000)?
+            .into_iter()
+            .find(|c| c.id == comment_id)
+            .ok_or_else(|| ServiceError::not_found("评论", comment_id))?;
+        let allowed =
+            comment.author == Some(self.me().id) || self.me().role.can_manage_workspace();
+        if !allowed {
+            return Err(ServiceError::Forbidden("只能删除自己的评论".into()));
+        }
+        if !self.store().delete_comment(comment_id)? {
+            return Err(ServiceError::not_found("评论", comment_id));
+        }
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::IssueUpdated { issue: issue_id },
+            )
+            .with_issue(issue_id),
+        )?;
+        Ok(())
+    }
+
     fn mentioned_members(&self, comment: &Comment) -> ServiceResult<Vec<MemberId>> {
         Ok(comment.mentions(&self.members()?))
     }

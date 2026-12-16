@@ -1170,6 +1170,20 @@ impl Workbench {
         }
     }
 
+    /// 删除当前选中任务的一条评论并刷新详情。
+    pub(crate) fn delete_comment(&mut self, comment_id: teamai_core::ids::CommentId) {
+        let Some(issue_id) = self.selected else {
+            return;
+        };
+        match self.team.delete_comment(issue_id, comment_id) {
+            Ok(()) => {
+                self.reload();
+                self.say("评论已删除");
+            }
+            Err(e) => self.say(format!("删除评论失败：{e}")),
+        }
+    }
+
     // ------------------------------------------------------------ 管理对象
 
     /// 打开管理模态。`target` 为空表示新建。

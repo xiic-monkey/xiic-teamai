@@ -178,6 +178,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_inbox_read_all",
         "teamai_issue_pr_remove",
         "teamai_run_cancel",
+        "teamai_comment_delete",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1524,4 +1525,43 @@ fn pr解绑与取消运行工具() {
 
     let cancel = call(&server, "teamai_run_cancel", json!({"key": "MAIN-1"}));
     assert_eq!(cancel["isError"], true);
+}
+
+#[test]
+fn 评论删除工具() {
+    let (_team, server) = fixture("comment-delete");
+    let created = call(&server, "teamai_issue_create", json!({"title": "评论任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let commented = call(
+        &server,
+        "teamai_issue_comment",
+        json!({"key": "MAIN-1", "body": "这条评论会被删除"}),
+    );
+    assert_eq!(commented["isError"], false, "{}", text_of(&commented));
+    let commented: Value = serde_json::from_str(&text_of(&commented)).unwrap();
+    let comment_id = commented["comment_id"].as_str().unwrap().to_string();
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["comments"].as_array().unwrap().len(), 1);
+    assert_eq!(fetched["comments"][0]["id"], comment_id);
+
+    let deleted = call(
+        &server,
+        "teamai_comment_delete",
+        json!({"key": "MAIN-1", "comment_id": comment_id}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let deleted: Value = serde_json::from_str(&text_of(&deleted)).unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["comments"].as_array().unwrap().len(), 0);
+
+    let again = call(
+        &server,
+        "teamai_comment_delete",
+        json!({"key": "MAIN-1", "comment_id": comment_id}),
+    );
+    assert_eq!(again["isError"], true);
 }

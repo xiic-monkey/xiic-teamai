@@ -1781,3 +1781,27 @@ fn 收件箱单条已读只影响被点条目(cx: &mut TestAppContext) {
     assert!(!first_now.is_unread(), "被点的条目应当已读");
     assert!(second_now.is_unread(), "其他条目应当保持未读");
 }
+
+#[gpui_kit::test]
+fn 评论能在详情里删除(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("评论任务")).unwrap();
+    let comment = team.comment(issue.id, "待删除评论").unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(issue.id);
+            this.detail_tab = crate::DetailTab::Comment;
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_comment(comment.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.comments(issue.id, 10).unwrap().is_empty());
+}

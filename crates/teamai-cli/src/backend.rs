@@ -17,8 +17,8 @@ use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, ChannelId, ChatThreadId, InboxItemId, IntegrationId, IssueId, MemberId, ProjectId,
-    PullRequestId, RunId, RuntimeId, SquadId, StateId,
+    AgentId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId, MemberId,
+    ProjectId, PullRequestId, RunId, RuntimeId, SquadId, StateId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
@@ -360,6 +360,16 @@ impl Ctx {
                 Ok(())
             }
             Self::Remote(r) => r.delete_issue(id),
+        }
+    }
+
+    pub fn delete_comment(&self, issue_id: IssueId, comment_id: CommentId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_comment(issue_id, comment_id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_comment(issue_id, comment_id),
         }
     }
 

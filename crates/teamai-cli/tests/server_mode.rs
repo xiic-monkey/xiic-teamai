@@ -155,6 +155,15 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "ls"], &mut runs, &mut ids);
     take(backend, &["issue", "comment", "1", "评论乙"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "comment", "1", "临时评论"], &mut runs, &mut ids);
+    let tmp_comment = ids.last().cloned().unwrap_or_default();
+    take(
+        backend,
+        &["issue", "comment-rm", "1", tmp_comment.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["chat", "new", "会话丙"], &mut runs, &mut ids);
 
     // 聊天要用上一条命令给的会话 id

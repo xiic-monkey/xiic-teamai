@@ -17,7 +17,8 @@ use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, ChannelId, ChatThreadId, InboxItemId, IntegrationId, IssueId, MemberId, ProjectId,
+    AgentId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId, MemberId,
+    ProjectId,
     PullRequestId, RunId, RuntimeId, SquadId,
 };
 use teamai_core::integration::{
@@ -362,6 +363,20 @@ impl Remote {
         let fut = async {
             let res = self
                 .auth(self.client.delete(self.url(&format!("/api/issues/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn delete_comment(&self, issue_id: IssueId, comment_id: CommentId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/issues/{issue_id}/comments/{comment_id}"
+                ))))
                 .send()
                 .await?;
             let _ = Self::text_of(res).await?;

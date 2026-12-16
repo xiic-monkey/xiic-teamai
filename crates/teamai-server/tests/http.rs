@@ -2117,6 +2117,47 @@ async fn 任务字段编辑接口() {
 }
 
 #[tokio::test]
+async fn 评论删除接口() {
+    let s = start("comment-delete").await;
+    let issue = s.team.create_issue(NewIssue::new("评论任务")).unwrap();
+    let res = s
+        .post(&format!("/api/issues/{}/comments", issue.id))
+        .json(&json!({ "body": "待删除评论" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload: Value = res.json().await.unwrap();
+    let comment_id = payload["comment"]["id"].as_str().unwrap().to_string();
+    assert_eq!(s.team.comments(issue.id, 10).unwrap().len(), 1);
+
+    let res = s
+        .client
+        .delete(format!(
+            "{}/api/issues/{}/comments/{}",
+            s.base, issue.id, comment_id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    assert!(s.team.comments(issue.id, 10).unwrap().is_empty());
+
+    let res = s
+        .client
+        .delete(format!(
+            "{}/api/issues/{}/comments/{}",
+            s.base, issue.id, comment_id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

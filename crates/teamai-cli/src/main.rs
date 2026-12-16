@@ -423,7 +423,7 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             if !comments.is_empty() {
                 println!("\n评论：");
                 for c in &comments {
-                    println!("  {} · {}", lookup.member(c.author), c.body);
+                    println!("  {} · {}  [{}]", lookup.member(c.author), c.body, c.id);
                 }
             }
 
@@ -515,12 +515,29 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 &args.pos(0).ok_or("用法：teamai issue comment <KEY> <正文>")?,
             )?;
             let body = args.pos(1).ok_or("缺少评论内容")?;
-            let (_comment, relayed) = ctx.comment(issue.id, &body, rt)?;
+            let (comment, relayed) = ctx.comment(issue.id, &body, rt)?;
             if relayed.is_empty() {
-                println!("已评论");
+                println!("已评论 · 评论 {}", comment.id);
             } else {
-                println!("已评论；@ 接力给 {}", relayed.join("、"));
+                println!("已评论 · 评论 {} · @ 接力给 {}", comment.id, relayed.join("、"));
             }
+            Ok(())
+        }
+        "comment-rm" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue comment-rm <KEY> <评论id>")?,
+            )?;
+            let raw = args
+                .pos(1)
+                .ok_or("用法：teamai issue comment-rm <KEY> <评论id>")?;
+            let comment_id: teamai_core::ids::CommentId = raw
+                .parse()
+                .map_err(|_| format!("无法解析的评论编号：{raw}"))?;
+            ctx.delete_comment(issue.id, comment_id)?;
+            println!("已删除评论");
             Ok(())
         }
         "review" => {
@@ -2530,6 +2547,7 @@ fn print_help() {
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>
+  issue comment-rm <KEY> <评论id>
   issue review <KEY> approve|changes|comment [--body 正文]
   issue dispatch <KEY> [--agent 名字]
   issue cancel <KEY>

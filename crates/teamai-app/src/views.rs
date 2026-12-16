@@ -2069,8 +2069,9 @@ impl Workbench {
             }
             DetailTab::Comment => {
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
-                for c in &self.comments {
-                    rows.push(self.render_comment(p, c));
+                let comments = self.comments.clone();
+                for c in &comments {
+                    rows.push(self.render_comment(p, c, cx));
                 }
                 if rows.is_empty() {
                     rows.push(
@@ -2130,11 +2131,49 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn render_comment(&self, p: &Palette, c: &Comment) -> gpui_kit::AnyElement {
+    fn render_comment(
+        &mut self,
+        p: &Palette,
+        c: &Comment,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
         let author = c
             .author
             .and_then(|m| self.member_name(m))
             .unwrap_or_else(|| "系统".into());
+        let comment_id = c.id;
+        let mine = c.author == Some(self.team.me().id);
+        let mut header = div()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(author.clone()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(teamai_core::time::humanize(
+                        c.created_at,
+                        teamai_core::time::now_ms(),
+                    )),
+            );
+        if mine {
+            header = header.child(
+                Button::new(ElementId::from(format!("comment-delete-{}", comment_id)))
+                    .compact()
+                    .label("删除")
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.delete_comment(comment_id);
+                        cx.notify();
+                    })),
+            );
+        }
         div()
             .id(ElementId::from(format!("comment-{}", c.id)))
             .flex()
@@ -2150,28 +2189,7 @@ impl Workbench {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(ui::SP_2))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child(author),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.text_3)
-                                    .child(teamai_core::time::humanize(
-                                        c.created_at,
-                                        teamai_core::time::now_ms(),
-                                    )),
-                            ),
-                    )
+                    .child(header)
                     .child(div().text_sm().line_height(px(19.)).text_color(p.text_2).child(c.body.clone())),
             )
             .into_any_element()

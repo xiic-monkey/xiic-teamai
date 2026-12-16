@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use teamai_core::exec::{Review, ReviewVerdict, Run};
-use teamai_core::ids::{IssueId, LabelId, MemberId, ProjectId, SquadId, StateId};
+use teamai_core::ids::{CommentId, IssueId, LabelId, MemberId, ProjectId, SquadId, StateId};
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority};
 use teamai_core::workflow::StateCategory;
 use teamai_service::NewIssue;
@@ -330,6 +330,16 @@ pub async fn add_comment(
         StatusCode::CREATED,
         Json(json!({ "comment": comment, "relayed_to": relayed })),
     ))
+}
+
+pub async fn delete_comment(
+    State(st): State<AppState>,
+    Path((id, comment)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let comment: CommentId = parse_id(&comment, "评论")?;
+    st.team.delete_comment(id, comment)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------- 运行与评审
