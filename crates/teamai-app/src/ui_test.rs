@@ -1082,6 +1082,26 @@ fn 看板侧栏点全部任务可清空筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按顶层任务筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let parent = team.create_issue(NewIssue::new("父任务")).unwrap();
+    let mut child_new = NewIssue::new("子任务");
+    child_new.parent = Some(parent.id);
+    let child = team.create_issue(child_new).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("unparented".into());
+            assert!(this.is_visible(&parent, cx));
+            assert!(!this.is_visible(&child, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情加载评审记录(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();

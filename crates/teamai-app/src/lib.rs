@@ -3347,6 +3347,10 @@ impl Workbench {
                 if !issue.labels.is_empty() {
                     return false;
                 }
+            } else if f == "unparented" {
+                if issue.parent.is_some() {
+                    return false;
+                }
             }
         }
         true

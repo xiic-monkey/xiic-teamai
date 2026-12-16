@@ -30,7 +30,7 @@ pub struct IssueQuery {
     pub assignee: Option<String>,
     /// 创建人编号、名字或「我」
     pub creator: Option<String>,
-    /// 父任务编号或 KEY
+    /// 父任务编号或 KEY；none 表示只看顶层任务
     pub parent: Option<String>,
     pub priority: Option<String>,
     /// 标签名字或编号
@@ -93,10 +93,15 @@ impl IssueQuery {
             });
         }
         if let Some(p) = non_empty(&self.parent) {
-            filter.parent = Some(match team {
-                Some(team) => resolve_issue(team, p)?,
-                None => parse_id::<IssueId>(p, "父任务")?,
-            });
+            let lower = p.to_ascii_lowercase();
+            if lower == "none" || lower == "-" || lower == "0" || lower == "null" {
+                filter.unparented = true;
+            } else {
+                filter.parent = Some(match team {
+                    Some(team) => resolve_issue(team, p)?,
+                    None => parse_id::<IssueId>(p, "父任务")?,
+                });
+            }
         }
         if let Some(p) = non_empty(&self.priority) {
             filter.priority = Some(

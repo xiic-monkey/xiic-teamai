@@ -69,6 +69,8 @@ pub struct IssueFilter {
     pub creator: Option<MemberId>,
     /// 只看某个父任务下的子任务
     pub parent: Option<IssueId>,
+    /// 只看没有父任务的顶层任务。
+    pub unparented: bool,
     /// 只看没有负责人的任务（与 `assignee` 互斥，优先于 assignee）。
     pub unassigned: bool,
     /// 只看没有任何标签的任务。
@@ -598,6 +600,9 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     }
     if filter.parent.is_some() {
         sql.push_str(" AND i.parent = ?");
+    }
+    if filter.unparented {
+        sql.push_str(" AND i.parent IS NULL");
     }
     if filter.priority.is_some() {
         sql.push_str(" AND i.priority = ?");

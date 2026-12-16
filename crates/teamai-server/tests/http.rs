@@ -3992,6 +3992,20 @@ async fn 任务列表支持按父任务筛选() {
         .client
         .get(format!("{}/api/issues", s.base))
         .bearer_auth(TOKEN)
+        .query(&[("parent", "none")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let roots = body.as_array().unwrap();
+    assert_eq!(roots.len(), 2, "{body}");
+    assert!(roots.iter().all(|i| i["title"] != "子任务"));
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
         .query(&[("parent", "不存在")])
         .send()
         .await

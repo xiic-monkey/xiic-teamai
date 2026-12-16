@@ -940,6 +940,9 @@ impl Remote {
         if let Some(p) = filter.parent {
             pairs.push(("parent".into(), p.to_string()));
         }
+        if filter.unparented {
+            pairs.push(("parent".into(), "none".into()));
+        }
         if let Some(p) = filter.priority {
             pairs.push(("priority".into(), p.as_str().into()));
         }

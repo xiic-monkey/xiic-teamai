@@ -278,7 +278,12 @@ impl McpServer {
             }
         }
         if let Some(raw) = args.get("parent").and_then(Value::as_str) {
-            filter.parent = Some(self.find_issue(&json!({"key": raw}))?.id);
+            let raw = raw.trim();
+            if matches!(raw.to_ascii_lowercase().as_str(), "none" | "-" | "0" | "null") {
+                filter.unparented = true;
+            } else {
+                filter.parent = Some(self.find_issue(&json!({"key": raw}))?.id);
+            }
         }
         if let Some(priority) = args.get("priority").and_then(Value::as_str) {
             filter.priority = Some(priority.parse::<IssuePriority>()?);
@@ -3742,7 +3747,7 @@ fn tool_list() -> Value {
                     "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）；可逗号分隔多列"},
                     "assignee": {"type": "string", "description": "按负责人过滤；none 表示只看未指派"},
                     "creator": {"type": "string", "description": "按创建人过滤：成员名字/编号，或「我」"},
-                    "parent": {"type": "string", "description": "只看某个父任务下的子任务（父任务 KEY）"},
+                    "parent": {"type": "string", "description": "只看某个父任务下的子任务（父任务 KEY）；none 只看顶层任务"},
                     "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
                     "label": {"type": "string", "description": "标签名字或编号；逗号分隔多个时需全部命中"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
