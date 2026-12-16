@@ -2719,6 +2719,19 @@ impl Workbench {
         self.reload();
     }
 
+    /// 轮换 webhook 触发的 Autopilot 密钥。
+    pub(crate) fn rotate_autopilot_secret(&mut self, id: teamai_core::ids::AutopilotId) {
+        match self.team.rotate_autopilot_secret(id) {
+            Ok(auto) => self.say(format!(
+                "{} 的 webhook 密钥已轮换：{}",
+                auto.name,
+                auto.webhook_secret.unwrap_or_default()
+            )),
+            Err(e) => self.say(format!("轮换密钥失败：{e}")),
+        }
+        self.reload();
+    }
+
     /// 删掉一个配置对象。
     fn delete_manage(&mut self, kind: ManageKind, id: &str) {
         let result: Result<(), String> = match kind {

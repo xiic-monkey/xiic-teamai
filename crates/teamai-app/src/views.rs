@@ -5220,6 +5220,18 @@ impl Workbench {
                                 }))
                                 .into_any_element(),
                         );
+                        if detail.starts_with("Webhook") {
+                            extra.push(
+                                Button::new(ElementId::from(format!("rotate-secret-{}", id)))
+                                    .compact()
+                                    .label("轮换密钥")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.rotate_autopilot_secret(auto_id);
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                            );
+                        }
                     }
                 }
                 _ => {}

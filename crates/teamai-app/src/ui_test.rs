@@ -2461,6 +2461,42 @@ fn 设置页审计事件能按类型过滤(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页能轮换webhook密钥(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let mut auto = teamai_core::automation::Autopilot::new(
+        team.workspace().id,
+        "轮换密钥",
+        "检查构建",
+    );
+    auto.trigger = teamai_core::automation::TriggerKind::Webhook;
+    let auto = team.create_autopilot(auto).unwrap();
+    let old = auto.webhook_secret.clone().unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.view = View::Settings;
+            this.settings_tab = SettingsTab::Autopilots;
+            this.rotate_autopilot_secret(auto.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let saved = team
+        .autopilots()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == auto.id)
+        .unwrap();
+    let new = saved.webhook_secret.unwrap();
+    assert_ne!(new, old);
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("轮换"), "{notice}");
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();
