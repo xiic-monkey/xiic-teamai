@@ -248,6 +248,34 @@ impl Workbench {
         if let Some(state) = self.new_body.clone() {
             body = body.child(Textarea::new(&state));
         }
+        if let Some(state) = self.new_due.clone() {
+            body = body.child(field_label("截止日期（可选，YYYY-MM-DD）", p)).child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&state).w_full()),
+            );
+        }
+        if let Some(state) = self.new_estimate.clone() {
+            body = body.child(field_label("预估点数（可选）", p)).child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&state).w_full()),
+            );
+        }
 
         let mut prio_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
         for prio in [

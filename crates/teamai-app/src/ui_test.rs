@@ -258,7 +258,7 @@ fn 新建任务能带上项目与负责人(cx: &mut TestAppContext) {
 
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
-            this.create_issue("带上项目".into(), String::new());
+            this.create_issue("带上项目".into(), String::new(), None, None);
             cx.notify();
         })
     });
@@ -272,6 +272,29 @@ fn 新建任务能带上项目与负责人(cx: &mut TestAppContext) {
         .expect("应建出这条任务");
     assert_eq!(最新的.project_id, Some(project.id), "任务应落在选中的项目");
     assert_eq!(最新的.assignee, Some(me), "任务应指派给选中的人");
+}
+
+#[gpui_kit::test]
+fn 新建任务能带上截止日期与预估点数(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let due = teamai_core::time::parse_date_ms("2026-12-31");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_compose(cx);
+            this.create_issue("带截止日期".into(), String::new(), due, Some(4));
+            cx.notify();
+        })
+    });
+    重画(&mut vcx);
+    let created = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "带截止日期")
+        .expect("应建出这条任务");
+    assert_eq!(created.due_at, due);
+    assert_eq!(created.estimate, Some(4));
 }
 
 #[gpui_kit::test]

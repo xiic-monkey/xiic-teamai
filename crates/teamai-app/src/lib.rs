@@ -364,6 +364,8 @@ pub struct Workbench {
     pub(crate) composing: bool,
     pub(crate) new_title: Option<Entity<InputState>>,
     pub(crate) new_body: Option<Entity<TextareaState>>,
+    pub(crate) new_due: Option<Entity<InputState>>,
+    pub(crate) new_estimate: Option<Entity<InputState>>,
     pub(crate) new_priority: IssuePriority,
     /// 新建任务时选的项目。
     pub(crate) new_project: Option<ProjectId>,
@@ -420,6 +422,8 @@ impl Workbench {
             composing: false,
             new_title: None,
             new_body: None,
+            new_due: None,
+            new_estimate: None,
             new_priority: IssuePriority::None,
             new_project: None,
             new_assignee: None,
@@ -655,6 +659,16 @@ impl Workbench {
                 state
             }));
         }
+        if self.new_due.is_none() {
+            self.new_due = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("截止日期 YYYY-MM-DD（可选）")
+            }));
+        }
+        if self.new_estimate.is_none() {
+            self.new_estimate = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("预估点数（整数，可选）")
+            }));
+        }
         if self.chat_input.is_none() {
             self.chat_input = Some(cx.new(|cx| {
                 let mut state =
@@ -845,7 +859,35 @@ impl Workbench {
             return;
         }
         let body = Self::read_input(&self.new_body, cx, |s| s.value().to_string());
-        self.create_issue(title, body.trim().to_string());
+        let due_raw = Self::read_input(&self.new_due, cx, |s| s.value().to_string());
+        let due_raw = due_raw.trim();
+        let due_at = if due_raw.is_empty() {
+            None
+        } else {
+            match teamai_core::time::parse_date_ms(due_raw) {
+                Some(ms) => Some(ms),
+                None => {
+                    self.say("截止日期格式应为 YYYY-MM-DD");
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        let estimate_raw = Self::read_input(&self.new_estimate, cx, |s| s.value().to_string());
+        let estimate_raw = estimate_raw.trim();
+        let estimate = if estimate_raw.is_empty() {
+            None
+        } else {
+            match estimate_raw.parse::<i32>() {
+                Ok(n) => Some(n),
+                Err(_) => {
+                    self.say("预估点数必须是整数");
+                    cx.notify();
+                    return;
+                }
+            }
+        };
+        self.create_issue(title, body.trim().to_string(), due_at, estimate);
         cx.notify();
     }
 
@@ -853,9 +895,17 @@ impl Workbench {
     ///
     /// 项目、负责人、智能体、小队、标签都取表单上的选择，
     /// 一个都不落到「第一个」这种默认值上去。
-    fn create_issue(&mut self, title: String, body: String) {
+    fn create_issue(
+        &mut self,
+        title: String,
+        body: String,
+        due_at: Option<i64>,
+        estimate: Option<i32>,
+    ) {
         let mut new = NewIssue::new(title).body(body);
         new.priority = self.new_priority;
+        new.due_at = due_at;
+        new.estimate = estimate;
         new.project_id = self.new_project;
         new.squad_id = self.new_squad;
         new.labels = self.new_labels.iter().copied().collect();
@@ -891,6 +941,8 @@ impl Workbench {
         // 输入框整个丢掉，下次渲染重建一个空的
         self.new_title = None;
         self.new_body = None;
+        self.new_due = None;
+        self.new_estimate = None;
         self.new_priority = IssuePriority::None;
         self.new_project = None;
         self.new_assignee = None;

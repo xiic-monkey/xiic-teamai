@@ -2373,6 +2373,62 @@ impl McpServer {
                 .ok_or_else(|| format!("找不到成员 {name}"))?;
             new.assignee = Some(member.id);
         }
+        if let Some(parent) = args
+            .get("parent")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            new.parent = Some(self.find_issue(&json!({ "key": parent }))?.id);
+        }
+        if let Some(value) = args.get("due_at") {
+            new.due_at = match value {
+                Value::Null => None,
+                Value::Number(n) => Some(n.as_i64().ok_or("due_at 数字必须是整数毫秒")?),
+                Value::String(s) => {
+                    let s = s.trim();
+                    if s.is_empty() || s == "none" || s == "-" {
+                        None
+                    } else {
+                        Some(
+                            teamai_core::time::parse_date_ms(s)
+                                .ok_or_else(|| format!("due_at 日期格式应为 YYYY-MM-DD：{s}"))?,
+                        )
+                    }
+                }
+                _ => return Err("due_at 必须是毫秒时间戳、YYYY-MM-DD 或 null".into()),
+            };
+        }
+        if let Some(value) = args.get("estimate") {
+            new.estimate = match value {
+                Value::Null => None,
+                Value::Number(n) => Some(n.as_i64().ok_or("estimate 必须是整数")? as i32),
+                Value::String(s) => {
+                    let s = s.trim();
+                    if s.is_empty() || s == "none" || s == "-" {
+                        None
+                    } else {
+                        Some(s.parse::<i32>().map_err(|_| format!("estimate 必须是整数：{s}"))?)
+                    }
+                }
+                _ => return Err("estimate 必须是整数或 null".into()),
+            };
+        }
+        if let Some(labels) = args.get("labels").and_then(Value::as_array) {
+            for label in labels.iter().filter_map(Value::as_str) {
+                let label = label.trim();
+                if !label.is_empty() {
+                    new.labels.push(self.find_label(label)?.id);
+                }
+            }
+        } else if let Some(label) = args
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            new.labels.push(self.find_label(label)?.id);
+        }
         if let Some(name) = args.get("squad").and_then(Value::as_str) {
             new.squad_id = Some(self.find_squad(name)?.id);
         }
@@ -2409,6 +2465,10 @@ impl McpServer {
             "title": issue.title,
             "assignee": assignee,
             "squad": squad,
+            "due_date": issue.due_at.map(teamai_core::time::format_date),
+            "estimate": issue.estimate,
+            "parent": issue.parent.map(|p| p.to_string()),
+            "label_count": issue.labels.len(),
         }))
     }
 
@@ -3087,7 +3147,12 @@ fn tool_list() -> Value {
                     "priority": {"type": "string", "description": "urgent/high/medium/low/none"},
                     "project": {"type": "string", "description": "项目短码，不填就用默认项目"},
                     "squad": {"type": "string", "description": "小队名，不填就不挂小队"},
-                    "assignee": {"type": "string", "description": "负责人名字（成员或智能体），不填就按小队队长规则"}
+                    "assignee": {"type": "string", "description": "负责人名字（成员或智能体），不填就按小队队长规则"},
+                    "parent": {"type": "string", "description": "父任务 KEY，可选"},
+                    "due_at": {"type": ["string", "integer", "null"], "description": "截止日期 YYYY-MM-DD、毫秒时间戳或 null"},
+                    "estimate": {"type": ["integer", "string", "null"], "description": "预估点数"},
+                    "labels": {"type": "array", "items": {"type": "string"}, "description": "标签名字或编号列表"},
+                    "label": {"type": "string", "description": "单个标签名字或编号（也可用 labels）"}
                 },
                 "required": ["title"]
             }

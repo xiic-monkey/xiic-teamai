@@ -565,6 +565,22 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["issue", "rels", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "issue",
+            "new",
+            "带上字段",
+            "--parent",
+            "1",
+            "--due",
+            "2026-12-31",
+            "--estimate",
+            "2",
+        ],
+        &mut runs,
+        &mut ids,
+    );
 
     (runs, ids)
 }
@@ -684,6 +700,20 @@ async fn 本地与远程后端给出同样的结果() {
         .find(|i| i.title == "任务甲改")
         .expect("服务端应有「任务甲改」");
     assert_eq!(local_first.body, remote_first.body);
+    let local_extra = local_issues
+        .iter()
+        .find(|i| i.title == "带上字段")
+        .expect("本机应有带字段创建的任务");
+    let remote_extra = remote_issues
+        .iter()
+        .find(|i| i.title == "带上字段")
+        .expect("服务端应有带字段创建的任务");
+    assert_eq!(local_extra.parent, Some(local_first.id));
+    assert_eq!(remote_extra.parent, Some(remote_first.id));
+    assert_eq!(local_extra.due_at, teamai_core::time::parse_date_ms("2026-12-31"));
+    assert_eq!(local_extra.due_at, remote_extra.due_at);
+    assert_eq!(local_extra.estimate, Some(2));
+    assert_eq!(local_extra.estimate, remote_extra.estimate);
 
     let local_comments = local_team.comments(local_first.id, 20).unwrap();
     let remote_comments = team.comments(remote_first.id, 20).unwrap();

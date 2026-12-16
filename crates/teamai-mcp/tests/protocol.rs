@@ -1638,3 +1638,43 @@ fn 任务筛选工具() {
     assert_eq!(by_label["count"], 1);
     assert_eq!(by_label["issues"][0]["title"], "高优任务");
 }
+
+#[test]
+fn 任务创建支持完整字段() {
+    let (_team, server) = fixture("issue-create-fields");
+    let label = call(
+        &server,
+        "teamai_label_create",
+        json!({"name": "紧急", "color": "#ff0000"}),
+    );
+    assert_eq!(label["isError"], false, "{}", text_of(&label));
+    let parent = call(&server, "teamai_issue_create", json!({"title": "父任务"}));
+    assert_eq!(parent["isError"], false, "{}", text_of(&parent));
+    let created = call(
+        &server,
+        "teamai_issue_create",
+        json!({
+            "title": "完整字段子任务",
+            "priority": "high",
+            "parent": "MAIN-1",
+            "due_at": "2026-12-31",
+            "estimate": 3,
+            "labels": ["紧急"]
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["created"], "MAIN-2");
+    assert_eq!(created["due_date"], "2026-12-31");
+    assert_eq!(created["estimate"], 3);
+    assert_eq!(created["label_count"], 1);
+    assert!(created["parent"].is_string());
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-2"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["due_date"], "2026-12-31");
+    assert_eq!(fetched["estimate"], 3);
+    assert_eq!(fetched["parent"]["key"], "MAIN-1");
+    assert_eq!(fetched["labels"], json!(["紧急"]));
+    assert_eq!(fetched["priority"], "高");
+}

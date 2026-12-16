@@ -257,7 +257,7 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
     match sub {
         "new" => {
             let title = args.pos(0).ok_or(
-                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]",
+                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]",
             )?;
             let mut new = NewIssue::new(title);
             if let Some(body) = args.opt("--body") {
@@ -277,6 +277,31 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             if let Some(parent) = args.opt("--parent") {
                 new.parent = Some(backend::find_issue(ctx, &parent)?.id);
+            }
+            if let Some(raw) = args.opt("--due")
+                && !raw.is_empty()
+                && raw != "none"
+                && raw != "-"
+            {
+                new.due_at = Some(
+                    teamai_core::time::parse_date_ms(&raw)
+                        .ok_or_else(|| format!("截止日期格式应为 YYYY-MM-DD：{raw}"))?,
+                );
+            }
+            if let Some(raw) = args.opt("--estimate")
+                && !raw.is_empty()
+                && raw != "none"
+                && raw != "-"
+            {
+                new.estimate = Some(
+                    raw.parse::<i32>()
+                        .map_err(|_| format!("预估点数必须是整数：{raw}"))?,
+                );
+            }
+            if let Some(raw) = args.opt("--label") {
+                for name in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    new.labels.push(backend::find_label(ctx, name)?.id);
+                }
             }
             let issue = ctx.create_issue(new)?;
             let lookup = ctx.lookup()?;
@@ -2577,7 +2602,7 @@ fn print_help() {
   ws new <名字> [--slug 短名]     新建独立工作区（用 --workspace 选择）
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
-  issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]
+  issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
   issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--priority P] [--label 标签]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
