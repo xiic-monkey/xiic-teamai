@@ -20,6 +20,15 @@ pub enum IntegrationKind {
 }
 
 impl IntegrationKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Gitea => "gitea",
+            Self::Forgejo => "forgejo",
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::GitHub => "GitHub",
@@ -150,6 +159,17 @@ impl ChannelKind {
             Self::WeCom => "企业微信",
             Self::Telegram => "Telegram",
             Self::WeChat => "微信",
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Slack => "slack",
+            Self::Feishu => "feishu",
+            Self::DingTalk => "dingtalk",
+            Self::WeCom => "wecom",
+            Self::Telegram => "telegram",
+            Self::WeChat => "wechat",
         }
     }
 }

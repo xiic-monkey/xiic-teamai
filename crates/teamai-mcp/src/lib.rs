@@ -13,9 +13,11 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::automation::{Autopilot, TriggerKind};
-use teamai_core::integration::{PullRequest, PullRequestStatus};
-use teamai_core::issue::{IssuePriority, RelationKind};
-use teamai_core::org::Role;
+use teamai_core::integration::{
+    Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
+};
+use teamai_core::issue::{IssuePriority, Label, RelationKind};
+use teamai_core::org::{Role, Skill};
 use teamai_core::project::Project;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team};
@@ -159,7 +161,21 @@ impl McpServer {
             "teamai_workspace_switch" => self.workspace_switch(args),
             "teamai_events" => self.events(args),
             "teamai_integration_list" => self.integration_list(),
+            "teamai_integration_create" => self.integration_create(args),
+            "teamai_integration_update" => self.integration_update(args),
+            "teamai_integration_delete" => self.integration_delete(args),
             "teamai_channel_list" => self.channel_list(),
+            "teamai_channel_create" => self.channel_create(args),
+            "teamai_channel_update" => self.channel_update(args),
+            "teamai_channel_delete" => self.channel_delete(args),
+            "teamai_label_list" => self.label_list(),
+            "teamai_label_create" => self.label_create(args),
+            "teamai_label_update" => self.label_update(args),
+            "teamai_label_delete" => self.label_delete(args),
+            "teamai_skill_list" => self.skill_list(),
+            "teamai_skill_create" => self.skill_create(args),
+            "teamai_skill_update" => self.skill_update(args),
+            "teamai_skill_delete" => self.skill_delete(args),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
             "teamai_issue_pr_add" => self.issue_pr_add(args),
             "teamai_issue_pr_status" => self.issue_pr_status(args),
@@ -956,6 +972,379 @@ impl McpServer {
             })
             .collect();
         Ok(json!({ "count": rows.len(), "channels": rows }))
+    }
+
+    fn parse_integration_kind(raw: &str) -> Result<IntegrationKind, String> {
+        Ok(match raw.trim().to_ascii_lowercase().as_str() {
+            "github" | "git_hub" => IntegrationKind::GitHub,
+            "gitlab" | "git_lab" => IntegrationKind::GitLab,
+            "gitea" => IntegrationKind::Gitea,
+            "forgejo" => IntegrationKind::Forgejo,
+            other => return Err(format!("未知集成类型：{other}（github/gitlab/gitea/forgejo）")),
+        })
+    }
+
+    fn parse_channel_kind(raw: &str) -> Result<ChannelKind, String> {
+        Ok(match raw.trim().to_ascii_lowercase().as_str() {
+            "slack" => ChannelKind::Slack,
+            "feishu" | "lark" => ChannelKind::Feishu,
+            "dingtalk" | "ding_talk" => ChannelKind::DingTalk,
+            "wecom" | "we_com" => ChannelKind::WeCom,
+            "telegram" => ChannelKind::Telegram,
+            "wechat" | "we_chat" => ChannelKind::WeChat,
+            other => {
+                return Err(format!(
+                    "未知渠道类型：{other}（slack/feishu/dingtalk/wecom/telegram/wechat）"
+                ))
+            }
+        })
+    }
+
+    fn integration_json(&self, i: &Integration) -> Value {
+        json!({
+            "id": i.id.to_string(),
+            "name": i.name,
+            "kind": i.kind.label(),
+            "kind_key": i.kind.as_str(),
+            "base_url": i.base_url,
+            "config": i.config,
+            "enabled": i.enabled,
+        })
+    }
+
+    fn channel_json(&self, c: &Channel) -> Value {
+        json!({
+            "id": c.id.to_string(),
+            "name": c.name,
+            "kind": c.kind.label(),
+            "kind_key": c.kind.as_str(),
+            "room": c.room,
+            "config": c.config,
+            "enabled": c.enabled,
+        })
+    }
+
+    fn integration_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let kind = Self::parse_integration_kind(
+            args.get("kind").and_then(Value::as_str).unwrap_or("github"),
+        )?;
+        let mut integration = Integration::new(self.team.workspace().id, kind, name);
+        if let Some(url) = args.get("base_url").and_then(Value::as_str) {
+            integration.base_url = Some(url.to_string());
+        }
+        if let Some(config) = args.get("config") {
+            integration.config = config.clone();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            integration.enabled = enabled;
+        }
+        let integration = self
+            .team
+            .create_integration(integration)
+            .map_err(|e| e.to_string())?;
+        Ok(self.integration_json(&integration))
+    }
+
+    fn integration_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("integration")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 integration（编号或名字）")?;
+        let mut integration = self.find_integration(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            integration.name = name.to_string();
+        }
+        if let Some(kind) = args.get("kind").and_then(Value::as_str) {
+            integration.kind = Self::parse_integration_kind(kind)?;
+        }
+        if let Some(value) = args.get("base_url") {
+            integration.base_url = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.to_string()),
+                _ => return Err("base_url 必须是字符串或 null".into()),
+            };
+        }
+        if let Some(config) = args.get("config") {
+            integration.config = config.clone();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            integration.enabled = enabled;
+        }
+        let integration = self
+            .team
+            .update_integration(integration)
+            .map_err(|e| e.to_string())?;
+        Ok(self.integration_json(&integration))
+    }
+
+    fn integration_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("integration")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 integration（编号或名字）")?;
+        let integration = self.find_integration(raw)?;
+        self.team
+            .delete_integration(integration.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": integration.id.to_string(),
+            "name": integration.name,
+            "deleted": true,
+        }))
+    }
+
+    fn channel_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let kind = Self::parse_channel_kind(
+            args.get("kind").and_then(Value::as_str).unwrap_or("slack"),
+        )?;
+        let mut channel = Channel::new(self.team.workspace().id, kind, name);
+        if let Some(room) = args.get("room").and_then(Value::as_str) {
+            channel.room = Some(room.to_string());
+        }
+        if let Some(config) = args.get("config") {
+            channel.config = config.clone();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            channel.enabled = enabled;
+        }
+        let channel = self
+            .team
+            .create_channel(channel)
+            .map_err(|e| e.to_string())?;
+        Ok(self.channel_json(&channel))
+    }
+
+    fn channel_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("channel")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 channel（编号或名字）")?;
+        let mut channel = self.find_channel(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            channel.name = name.to_string();
+        }
+        if let Some(kind) = args.get("kind").and_then(Value::as_str) {
+            channel.kind = Self::parse_channel_kind(kind)?;
+        }
+        if let Some(value) = args.get("room") {
+            channel.room = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.to_string()),
+                _ => return Err("room 必须是字符串或 null".into()),
+            };
+        }
+        if let Some(config) = args.get("config") {
+            channel.config = config.clone();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            channel.enabled = enabled;
+        }
+        let channel = self
+            .team
+            .update_channel(channel)
+            .map_err(|e| e.to_string())?;
+        Ok(self.channel_json(&channel))
+    }
+
+    fn channel_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("channel")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 channel（编号或名字）")?;
+        let channel = self.find_channel(raw)?;
+        self.team
+            .delete_channel(channel.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": channel.id.to_string(),
+            "name": channel.name,
+            "deleted": true,
+        }))
+    }
+
+    fn label_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .labels()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|l| json!({ "id": l.id.to_string(), "name": l.name, "color": l.color }))
+            .collect();
+        Ok(json!({ "count": rows.len(), "labels": rows }))
+    }
+
+    fn label_json(&self, l: &Label) -> Value {
+        json!({ "id": l.id.to_string(), "name": l.name, "color": l.color })
+    }
+
+    fn label_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let color = args
+            .get("color")
+            .and_then(Value::as_str)
+            .unwrap_or("#8b8f96");
+        let label = self
+            .team
+            .create_label(name, color)
+            .map_err(|e| e.to_string())?;
+        Ok(self.label_json(&label))
+    }
+
+    fn label_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("label")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 label（编号或名字）")?;
+        let mut label = self.find_label(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            label.name = name.to_string();
+        }
+        if let Some(color) = args.get("color").and_then(Value::as_str) {
+            label.color = color.to_string();
+        }
+        let label = self
+            .team
+            .update_label(label)
+            .map_err(|e| e.to_string())?;
+        Ok(self.label_json(&label))
+    }
+
+    fn label_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("label")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 label（编号或名字）")?;
+        let label = self.find_label(raw)?;
+        self.team
+            .delete_label(label.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": label.id.to_string(),
+            "name": label.name,
+            "deleted": true,
+        }))
+    }
+
+    fn skill_json(&self, s: &Skill) -> Value {
+        json!({
+            "id": s.id.to_string(),
+            "name": s.name,
+            "description": s.description,
+            "body": s.body,
+            "tags": s.tags,
+            "enabled": s.enabled,
+            "version": s.version,
+        })
+    }
+
+    fn skill_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .skills()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(|s| self.skill_json(s))
+            .collect();
+        Ok(json!({ "count": rows.len(), "skills": rows }))
+    }
+
+    fn skill_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let body = args
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or("必须给 body")?;
+        let mut skill = Skill::new(self.team.workspace().id, name, body);
+        if let Some(desc) = args.get("description").and_then(Value::as_str) {
+            skill.description = desc.to_string();
+        }
+        if let Some(tags) = args.get("tags").and_then(Value::as_array) {
+            skill.tags = tags
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            skill.enabled = enabled;
+        }
+        let skill = self
+            .team
+            .create_skill(skill)
+            .map_err(|e| e.to_string())?;
+        Ok(self.skill_json(&skill))
+    }
+
+    fn skill_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("skill")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 skill（编号或名字）")?;
+        let mut skill = self.find_skill(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            skill.name = name.to_string();
+        }
+        if let Some(body) = args.get("body").and_then(Value::as_str) {
+            skill.body = body.to_string();
+        }
+        if let Some(desc) = args.get("description").and_then(Value::as_str) {
+            skill.description = desc.to_string();
+        }
+        if let Some(tags) = args.get("tags").and_then(Value::as_array) {
+            skill.tags = tags
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            skill.enabled = enabled;
+        }
+        let skill = self
+            .team
+            .update_skill(skill)
+            .map_err(|e| e.to_string())?;
+        Ok(self.skill_json(&skill))
+    }
+
+    fn skill_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("skill")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 skill（编号或名字）")?;
+        let skill = self.find_skill(raw)?;
+        self.team
+            .delete_skill(skill.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": skill.id.to_string(),
+            "name": skill.name,
+            "deleted": true,
+        }))
     }
 
     fn issue_pr_list(&self, args: &Value) -> Result<Value, String> {
@@ -2251,6 +2640,34 @@ impl McpServer {
             .ok_or_else(|| format!("找不到集成「{text}」，现有：{}", names.join(" / ")))
     }
 
+    fn find_channel(&self, text: &str) -> Result<Channel, String> {
+        let channels = self.team.channels().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::ChannelId>()
+            && let Some(c) = channels.iter().find(|c| c.id == id)
+        {
+            return Ok(c.clone());
+        }
+        let names: Vec<String> = channels.iter().map(|c| c.name.clone()).collect();
+        channels
+            .into_iter()
+            .find(|c| c.name == text || c.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到渠道「{text}」，现有：{}", names.join(" / ")))
+    }
+
+    fn find_skill(&self, text: &str) -> Result<Skill, String> {
+        let skills = self.team.skills().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::SkillId>()
+            && let Some(s) = skills.iter().find(|s| s.id == id)
+        {
+            return Ok(s.clone());
+        }
+        let names: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
+        skills
+            .into_iter()
+            .find(|s| s.name == text || s.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到技能「{text}」，现有：{}", names.join(" / ")))
+    }
+
     fn find_issue(&self, args: &Value) -> Result<teamai_core::issue::Issue, String> {
         let key = args
             .get("key")
@@ -3005,9 +3422,89 @@ fn tool_list() -> Value {
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
+            "name": "teamai_integration_create",
+            "description": "新建代码托管集成；config 只放非敏感参数（JSON 对象）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "kind": {"type": "string", "description": "github/gitlab/gitea/forgejo"},
+                    "base_url": {"type": "string"},
+                    "config": {"type": "object"},
+                    "enabled": {"type": "boolean"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_integration_update",
+            "description": "修改集成名字/类型/地址/config/启用状态；base_url 传 null 清空。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "integration": {"type": "string", "description": "编号或名字"},
+                    "name": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "base_url": {"type": ["string", "null"]},
+                    "config": {"type": "object"},
+                    "enabled": {"type": "boolean"}
+                },
+                "required": ["integration"]
+            }
+        },
+        {
+            "name": "teamai_integration_delete",
+            "description": "删除一个代码托管集成。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"integration": {"type": "string"}},
+                "required": ["integration"]
+            }
+        },
+        {
             "name": "teamai_channel_list",
             "description": "列出已配置的聊天渠道。",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_channel_create",
+            "description": "新建聊天渠道（room 为群/频道标识，config 为 JSON 对象）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "kind": {"type": "string", "description": "slack/feishu/dingtalk/wecom/telegram/wechat"},
+                    "room": {"type": "string"},
+                    "config": {"type": "object"},
+                    "enabled": {"type": "boolean"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_channel_update",
+            "description": "修改渠道名字/类型/room/config/启用状态；room 传 null 清空。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": {"type": "string", "description": "编号或名字"},
+                    "name": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "room": {"type": ["string", "null"]},
+                    "config": {"type": "object"},
+                    "enabled": {"type": "boolean"}
+                },
+                "required": ["channel"]
+            }
+        },
+        {
+            "name": "teamai_channel_delete",
+            "description": "删除一个聊天渠道。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"channel": {"type": "string"}},
+                "required": ["channel"]
+            }
         },
         {
             "name": "teamai_issue_pr_list",
@@ -3115,6 +3612,90 @@ fn tool_list() -> Value {
                     "label": {"type": "string", "description": "标签名字或编号"}
                 },
                 "required": ["key", "label"]
+            }
+        },
+        {
+            "name": "teamai_label_list",
+            "description": "列出工作区全部标签。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_label_create",
+            "description": "新建标签（名字 + 颜色，默认 #8b8f96）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "color": {"type": "string"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_label_update",
+            "description": "修改标签名字或颜色。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string", "description": "标签编号或名字"},
+                    "name": {"type": "string"},
+                    "color": {"type": "string"}
+                },
+                "required": ["label"]
+            }
+        },
+        {
+            "name": "teamai_label_delete",
+            "description": "删除一个标签。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"label": {"type": "string"}},
+                "required": ["label"]
+            }
+        },
+        {
+            "name": "teamai_skill_list",
+            "description": "列出工作区技能（正文、标签、启用状态、版本）。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_skill_create",
+            "description": "新建技能；正文会拼进启用状态的 Agent 提示词。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "body": {"type": "string"},
+                    "description": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "enabled": {"type": "boolean"}
+                },
+                "required": ["name", "body"]
+            }
+        },
+        {
+            "name": "teamai_skill_update",
+            "description": "修改技能名字/正文/说明/标签/启用状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "skill": {"type": "string", "description": "技能编号或名字"},
+                    "name": {"type": "string"},
+                    "body": {"type": "string"},
+                    "description": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "enabled": {"type": "boolean"}
+                },
+                "required": ["skill"]
+            }
+        },
+        {
+            "name": "teamai_skill_delete",
+            "description": "删除一个技能。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"skill": {"type": "string"}},
+                "required": ["skill"]
             }
         },
         {

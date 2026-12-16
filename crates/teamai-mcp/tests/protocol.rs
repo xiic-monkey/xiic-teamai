@@ -157,6 +157,20 @@ fn 工具清单覆盖读写与排障() {
         "teamai_invitation_create",
         "teamai_invitation_accept",
         "teamai_invitation_revoke",
+        "teamai_integration_create",
+        "teamai_integration_update",
+        "teamai_integration_delete",
+        "teamai_channel_create",
+        "teamai_channel_update",
+        "teamai_channel_delete",
+        "teamai_label_list",
+        "teamai_label_create",
+        "teamai_label_update",
+        "teamai_label_delete",
+        "teamai_skill_list",
+        "teamai_skill_create",
+        "teamai_skill_update",
+        "teamai_skill_delete",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1191,4 +1205,165 @@ fn 成员与邀请管理工具() {
     assert_eq!(revoked["isError"], false, "{}", text_of(&revoked));
     let revoked: Value = serde_json::from_str(&text_of(&revoked)).unwrap();
     assert_eq!(revoked["status"], "已撤销");
+}
+
+#[test]
+fn 集成与渠道管理工具() {
+    let (_team, server) = fixture("integration-channel-manage");
+    let created = call(
+        &server,
+        "teamai_integration_create",
+        json!({
+            "name": "GitHub",
+            "kind": "github",
+            "base_url": "https://api.github.com",
+            "config": {"team": "acme"},
+            "enabled": true
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["kind_key"], "github");
+    assert_eq!(created["config"]["team"], "acme");
+
+    let listed = call(&server, "teamai_integration_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+
+    let updated = call(
+        &server,
+        "teamai_integration_update",
+        json!({
+            "integration": "GitHub",
+            "name": "GitLab 自建",
+            "kind": "gitlab",
+            "base_url": null,
+            "enabled": false
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "GitLab 自建");
+    assert_eq!(updated["kind_key"], "gitlab");
+    assert!(updated["base_url"].is_null());
+    assert_eq!(updated["enabled"], false);
+
+    let deleted = call(
+        &server,
+        "teamai_integration_delete",
+        json!({"integration": "GitLab 自建"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_integration_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+
+    let created = call(
+        &server,
+        "teamai_channel_create",
+        json!({
+            "name": "研发群",
+            "kind": "slack",
+            "room": "#dev",
+            "config": {"notify": true},
+            "enabled": true
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["kind_key"], "slack");
+    assert_eq!(created["room"], "#dev");
+
+    let updated = call(
+        &server,
+        "teamai_channel_update",
+        json!({
+            "channel": "研发群",
+            "name": "飞书群",
+            "kind": "feishu",
+            "room": null,
+            "enabled": false
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["kind_key"], "feishu");
+    assert!(updated["room"].is_null());
+    assert_eq!(updated["enabled"], false);
+
+    let deleted = call(
+        &server,
+        "teamai_channel_delete",
+        json!({"channel": "飞书群"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_channel_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 标签与技能管理工具() {
+    let (_team, server) = fixture("label-skill-manage");
+    let created = call(
+        &server,
+        "teamai_label_create",
+        json!({"name": "紧急", "color": "#ff0000"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["name"], "紧急");
+
+    let updated = call(
+        &server,
+        "teamai_label_update",
+        json!({"label": "紧急", "name": "很急", "color": "#00ff00"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "很急");
+    assert_eq!(updated["color"], "#00ff00");
+    let listed = call(&server, "teamai_label_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+
+    let deleted = call(&server, "teamai_label_delete", json!({"label": "很急"}));
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_label_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+
+    let created = call(
+        &server,
+        "teamai_skill_create",
+        json!({
+            "name": "写码",
+            "body": "只用 Rust",
+            "description": "Rust 约定",
+            "tags": ["rust", "backend"],
+            "enabled": true
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["tags"], json!(["rust", "backend"]));
+
+    let updated = call(
+        &server,
+        "teamai_skill_update",
+        json!({"skill": "写码", "body": "只用 Rust 和 axum", "enabled": false}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["body"], "只用 Rust 和 axum");
+    assert_eq!(updated["enabled"], false);
+    let listed = call(&server, "teamai_skill_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+
+    let deleted = call(&server, "teamai_skill_delete", json!({"skill": "写码"}));
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_skill_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
 }
