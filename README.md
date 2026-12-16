@@ -21,7 +21,7 @@
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；PR 状态可在任务详情查看 |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
-| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务、小队、项目（含创建/修改/删除与文档/访问白名单）、成员/令牌/智能体访问范围、集成、PR、标签、关系、Autopilot（CRUD/触发/历史）与用量 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、集成、PR、标签、关系、Autopilot（CRUD/触发/历史）、工作区与审计事件、用量 |
 | 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗） |
 | 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 

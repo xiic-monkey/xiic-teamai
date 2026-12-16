@@ -11,6 +11,7 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::automation::{Autopilot, TriggerKind};
 use teamai_core::integration::{PullRequest, PullRequestStatus};
 use teamai_core::issue::{IssuePriority, RelationKind};
@@ -107,6 +108,9 @@ impl McpServer {
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
+            "teamai_agent_create" => self.agent_create(args),
+            "teamai_agent_update" => self.agent_update(args),
+            "teamai_agent_delete" => self.agent_delete(args),
             "teamai_project_list" => self.project_list(),
             "teamai_project_doc_list" => self.project_doc_list(args),
             "teamai_project_doc_create" => self.project_doc_create(args),
@@ -128,6 +132,12 @@ impl McpServer {
             "teamai_usage_by_issue" => self.usage_by_issue(args),
             "teamai_member_list" => self.member_list(),
             "teamai_member_create" => self.member_create(args),
+            "teamai_member_update" => self.member_update(args),
+            "teamai_member_delete" => self.member_delete(args),
+            "teamai_invitation_list" => self.invitation_list(),
+            "teamai_invitation_create" => self.invitation_create(args),
+            "teamai_invitation_accept" => self.invitation_accept(args),
+            "teamai_invitation_revoke" => self.invitation_revoke(args),
             "teamai_member_agent_access_list" => self.member_agent_access_list(args),
             "teamai_member_agent_access_set" => self.member_agent_access_set(args),
             "teamai_member_agent_access_remove" => self.member_agent_access_remove(args),
@@ -361,16 +371,137 @@ impl McpServer {
         let agents = self.team.agents().map_err(|e| e.to_string())?;
         let rows: Vec<Value> = agents
             .iter()
-            .map(|a| {
-                json!({
-                    "name": a.name,
-                    "provider": a.provider,
-                    "status": a.status.label(),
-                    "max_concurrency": a.max_concurrency,
-                })
-            })
+            .map(|a| self.agent_json(a))
             .collect();
         Ok(json!({ "count": rows.len(), "agents": rows }))
+    }
+
+    fn agent_json(&self, a: &Agent) -> Value {
+        json!({
+            "id": a.id.to_string(),
+            "name": a.name,
+            "provider": a.provider,
+            "model": a.model,
+            "system_prompt": a.system_prompt,
+            "status": a.status.label(),
+            "disabled": a.status == AgentStatus::Disabled,
+            "max_concurrency": a.max_concurrency,
+            "runtime_id": a.runtime_id.map(|r| r.to_string()),
+        })
+    }
+
+    fn parse_agent_runtime(&self, value: &Value) -> Result<Option<teamai_core::ids::RuntimeId>, String> {
+        match value {
+            Value::Null => Ok(None),
+            Value::String(raw) => {
+                let raw = raw.trim();
+                if raw.is_empty() || raw == "local" || raw == "本机" || raw == "none" {
+                    return Ok(None);
+                }
+                raw.parse::<teamai_core::ids::RuntimeId>()
+                    .map(Some)
+                    .map_err(|_| format!("无法解析的运行时编号：{raw}"))
+            }
+            _ => Err("runtime 必须是运行时编号、local 或 null".into()),
+        }
+    }
+
+    fn agent_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let provider = args
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("mcode");
+        let mut agent = Agent::new(self.team.workspace().id, name, provider);
+        if let Some(model) = args.get("model").and_then(Value::as_str) {
+            agent.model = if model.trim().is_empty() {
+                None
+            } else {
+                Some(model.trim().to_string())
+            };
+        }
+        if let Some(prompt) = args.get("system_prompt").and_then(Value::as_str) {
+            agent.system_prompt = prompt.to_string();
+        }
+        if let Some(n) = args.get("max_concurrency").and_then(Value::as_u64) {
+            agent.max_concurrency = n.max(1) as u32;
+        }
+        if let Some(runtime) = args.get("runtime") {
+            agent.runtime_id = self.parse_agent_runtime(runtime)?;
+        }
+        let agent = self
+            .team
+            .create_agent(agent)
+            .map_err(|e| e.to_string())?;
+        Ok(self.agent_json(&agent))
+    }
+
+    fn agent_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("agent")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 agent（名字或编号）")?;
+        let mut agent = self.find_agent(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            agent.name = name.to_string();
+        }
+        if let Some(provider) = args.get("provider").and_then(Value::as_str) {
+            agent.provider = provider.to_string();
+        }
+        if let Some(value) = args.get("model") {
+            agent.model = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.trim().to_string()),
+                _ => return Err("model 必须是字符串或 null".into()),
+            };
+        }
+        if let Some(prompt) = args.get("system_prompt").and_then(Value::as_str) {
+            agent.system_prompt = prompt.to_string();
+        }
+        if let Some(n) = args.get("max_concurrency").and_then(Value::as_u64) {
+            agent.max_concurrency = n.max(1) as u32;
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            agent.status = if enabled {
+                if agent.status == AgentStatus::Disabled {
+                    AgentStatus::Idle
+                } else {
+                    agent.status
+                }
+            } else {
+                AgentStatus::Disabled
+            };
+        }
+        if let Some(runtime) = args.get("runtime") {
+            agent.runtime_id = self.parse_agent_runtime(runtime)?;
+        }
+        let agent = self
+            .team
+            .update_agent(agent)
+            .map_err(|e| e.to_string())?;
+        Ok(self.agent_json(&agent))
+    }
+
+    fn agent_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("agent")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 agent（名字或编号）")?;
+        let agent = self.find_agent(raw)?;
+        self.team
+            .delete_agent(agent.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": agent.id.to_string(),
+            "name": agent.name,
+            "deleted": true,
+        }))
     }
 
     fn project_list(&self) -> Result<Value, String> {
@@ -877,6 +1008,140 @@ impl McpServer {
             "name": member.name,
             "role": member.role.label(),
             "email": member.email,
+        }))
+    }
+
+    fn member_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("member")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 member（成员名字或编号）")?;
+        let mut member = self.find_member(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            member.name = name.to_string();
+        }
+        if let Some(value) = args.get("email") {
+            member.email = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.trim().to_string()),
+                _ => return Err("email 必须是字符串或 null".into()),
+            };
+        }
+        if let Some(role) = args.get("role").and_then(Value::as_str) {
+            member.role = parse_role(role)?;
+        }
+        let member = self
+            .team
+            .update_member(member)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": member.id.to_string(),
+            "name": member.name,
+            "role": member.role.label(),
+            "email": member.email,
+            "updated": true,
+        }))
+    }
+
+    fn member_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("member")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 member（成员名字或编号）")?;
+        let member = self.find_member(raw)?;
+        self.team
+            .delete_member(member.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": member.id.to_string(),
+            "name": member.name,
+            "deleted": true,
+        }))
+    }
+
+    fn invitation_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .invitations()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|i| {
+                json!({
+                    "id": i.id.to_string(),
+                    "email": i.email,
+                    "role": i.role.label(),
+                    "status": i.status.label(),
+                    "created_at": i.created_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "invitations": rows }))
+    }
+
+    fn invitation_create(&self, args: &Value) -> Result<Value, String> {
+        let email = args
+            .get("email")
+            .and_then(Value::as_str)
+            .ok_or("必须给 email")?;
+        let role = match args.get("role").and_then(Value::as_str) {
+            Some(raw) => parse_role(raw)?,
+            None => Role::Member,
+        };
+        let invitation = self
+            .team
+            .invite(email, role)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": invitation.id.to_string(),
+            "email": invitation.email,
+            "role": invitation.role.label(),
+            "status": invitation.status.label(),
+        }))
+    }
+
+    fn invitation_accept(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（邀请编号）")?;
+        let id: teamai_core::ids::InvitationId = id
+            .parse()
+            .map_err(|_| format!("无法解析的邀请编号：{id}"))?;
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name（新成员名字）")?;
+        let member = self
+            .team
+            .accept_invitation(id, name)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "member_id": member.id.to_string(),
+            "name": member.name,
+            "role": member.role.label(),
+            "email": member.email,
+        }))
+    }
+
+    fn invitation_revoke(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（邀请编号）")?;
+        let id: teamai_core::ids::InvitationId = id
+            .parse()
+            .map_err(|_| format!("无法解析的邀请编号：{id}"))?;
+        let invitation = self
+            .team
+            .revoke_invitation(id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": invitation.id.to_string(),
+            "email": invitation.email,
+            "status": invitation.status.label(),
         }))
     }
 
@@ -2209,6 +2474,49 @@ fn tool_list() -> Value {
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
+            "name": "teamai_agent_create",
+            "description": "新建智能体；可指定 provider/model/system_prompt/并发/绑定 runtime。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "provider": {"type": "string", "description": "默认 mcode"},
+                    "model": {"type": "string"},
+                    "system_prompt": {"type": "string"},
+                    "max_concurrency": {"type": "integer"},
+                    "runtime": {"type": "string", "description": "运行时编号或 local"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_agent_update",
+            "description": "修改智能体：名字/provider/模型/提示词/并发/启停/绑定 runtime。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": {"type": "string", "description": "智能体名字或编号"},
+                    "name": {"type": "string"},
+                    "provider": {"type": "string"},
+                    "model": {"type": ["string", "null"]},
+                    "system_prompt": {"type": "string"},
+                    "max_concurrency": {"type": "integer"},
+                    "enabled": {"type": "boolean"},
+                    "runtime": {"type": ["string", "null"]}
+                },
+                "required": ["agent"]
+            }
+        },
+        {
+            "name": "teamai_agent_delete",
+            "description": "删除智能体及其对应的成员记录。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"agent": {"type": "string"}},
+                "required": ["agent"]
+            }
+        },
+        {
             "name": "teamai_project_list",
             "description": "列出项目及其短码。建任务时如果不知道短码，先看这里。",
             "inputSchema": {"type": "object", "properties": {}}
@@ -2452,6 +2760,67 @@ fn tool_list() -> Value {
                     "role": {"type": "string", "description": "owner/admin/member/viewer，默认 member"}
                 },
                 "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_member_update",
+            "description": "修改人类成员名字/邮箱/角色；email 传 null 或空串可清空。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "member": {"type": "string", "description": "成员名字或编号"},
+                    "name": {"type": "string"},
+                    "email": {"type": ["string", "null"]},
+                    "role": {"type": "string", "description": "owner/admin/member/viewer"}
+                },
+                "required": ["member"]
+            }
+        },
+        {
+            "name": "teamai_member_delete",
+            "description": "移除人类成员（不能删除自己或最后一个 owner）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"member": {"type": "string"}},
+                "required": ["member"]
+            }
+        },
+        {
+            "name": "teamai_invitation_list",
+            "description": "列出成员邀请（邮箱、角色、状态）。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_invitation_create",
+            "description": "发一条成员邀请。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "email": {"type": "string"},
+                    "role": {"type": "string", "description": "owner/admin/member/viewer，默认 member"}
+                },
+                "required": ["email"]
+            }
+        },
+        {
+            "name": "teamai_invitation_accept",
+            "description": "接受待处理邀请并创建成员。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "邀请编号"},
+                    "name": {"type": "string", "description": "新成员名字"}
+                },
+                "required": ["id", "name"]
+            }
+        },
+        {
+            "name": "teamai_invitation_revoke",
+            "description": "撤销一条待接受的邀请。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "邀请编号"}},
+                "required": ["id"]
             }
         },
         {

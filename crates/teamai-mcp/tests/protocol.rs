@@ -148,6 +148,15 @@ fn 工具清单覆盖读写与排障() {
         "teamai_project_create",
         "teamai_project_update",
         "teamai_project_delete",
+        "teamai_agent_create",
+        "teamai_agent_update",
+        "teamai_agent_delete",
+        "teamai_member_update",
+        "teamai_member_delete",
+        "teamai_invitation_list",
+        "teamai_invitation_create",
+        "teamai_invitation_accept",
+        "teamai_invitation_revoke",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1054,4 +1063,132 @@ fn 项目管理工具() {
         .unwrap()
         .iter()
         .all(|p| p["key"] != "API"));
+}
+
+#[test]
+fn 智能体管理工具() {
+    let (_team, server) = fixture("agent-manage");
+    let created = call(
+        &server,
+        "teamai_agent_create",
+        json!({
+            "name": "小码",
+            "provider": "mcode",
+            "model": "gpt-test",
+            "system_prompt": "认真检查",
+            "max_concurrency": 3
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["max_concurrency"], 3);
+    assert_eq!(created["model"], "gpt-test");
+    assert_eq!(created["runtime_id"], Value::Null);
+
+    let listed = call(&server, "teamai_agent_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["agents"][0]["id"], id);
+
+    let updated = call(
+        &server,
+        "teamai_agent_update",
+        json!({
+            "agent": "小码",
+            "name": "小码改",
+            "model": null,
+            "max_concurrency": 5,
+            "enabled": false
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "小码改");
+    assert_eq!(updated["model"], Value::Null);
+    assert_eq!(updated["max_concurrency"], 5);
+    assert_eq!(updated["disabled"], true);
+
+    let deleted = call(
+        &server,
+        "teamai_agent_delete",
+        json!({"agent": "小码改"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_agent_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 成员与邀请管理工具() {
+    let (_team, server) = fixture("member-invite-manage");
+    let invited = call(
+        &server,
+        "teamai_invitation_create",
+        json!({"email": "invitee@example.com", "role": "admin"}),
+    );
+    assert_eq!(invited["isError"], false, "{}", text_of(&invited));
+    let invited: Value = serde_json::from_str(&text_of(&invited)).unwrap();
+    let invite_id = invited["id"].as_str().unwrap().to_string();
+
+    let listed = call(&server, "teamai_invitation_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["invitations"][0]["status"], "待接受");
+
+    let accepted = call(
+        &server,
+        "teamai_invitation_accept",
+        json!({"id": invite_id, "name": "受邀者"}),
+    );
+    assert_eq!(accepted["isError"], false, "{}", text_of(&accepted));
+    let accepted: Value = serde_json::from_str(&text_of(&accepted)).unwrap();
+    assert_eq!(accepted["role"], "管理员");
+
+    let updated = call(
+        &server,
+        "teamai_member_update",
+        json!({
+            "member": "受邀者",
+            "name": "受邀者改",
+            "email": "new@example.com",
+            "role": "member"
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "受邀者改");
+    assert_eq!(updated["role"], "成员");
+    assert_eq!(updated["email"], "new@example.com");
+
+    let deleted = call(
+        &server,
+        "teamai_member_delete",
+        json!({"member": "受邀者改"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_member_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert!(listed["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["name"] != "受邀者改"));
+
+    let invited = call(
+        &server,
+        "teamai_invitation_create",
+        json!({"email": "second@example.com"}),
+    );
+    let invited: Value = serde_json::from_str(&text_of(&invited)).unwrap();
+    let invite_id = invited["id"].as_str().unwrap().to_string();
+    let revoked = call(
+        &server,
+        "teamai_invitation_revoke",
+        json!({"id": invite_id}),
+    );
+    assert_eq!(revoked["isError"], false, "{}", text_of(&revoked));
+    let revoked: Value = serde_json::from_str(&text_of(&revoked)).unwrap();
+    assert_eq!(revoked["status"], "已撤销");
 }
