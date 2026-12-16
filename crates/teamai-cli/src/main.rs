@@ -621,6 +621,22 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                     println!("  {}", a.kind.summary(|id| lookup.state(id)));
                 }
             }
+            let reviews = ctx.reviews(issue.id).unwrap_or_default();
+            if !reviews.is_empty() {
+                println!("\n评审记录：");
+                for r in &reviews {
+                    println!(
+                        "  {}  {}  {}",
+                        teamai_core::time::format_datetime(r.created_at),
+                        lookup.member(r.reviewer),
+                        r.verdict.label()
+                    );
+                    let body = r.body.trim();
+                    if !body.is_empty() {
+                        println!("    {body}");
+                    }
+                }
+            }
             Ok(())
         }
         "move" => {

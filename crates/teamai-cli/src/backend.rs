@@ -15,7 +15,7 @@ use teamai_core::agent::AgentStatus;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
-use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
+use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
     AgentId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId, MemberId,
     ProjectId, PullRequestId, RunId, RuntimeId, SquadId, StateId,
@@ -1257,6 +1257,13 @@ impl Ctx {
                 Ok(())
             }
             Self::Remote(r) => r.submit_review(id, verdict, body),
+        }
+    }
+
+    pub fn reviews(&self, id: IssueId) -> CliResult<Vec<Review>> {
+        match self {
+            Self::Local(t) => Ok(t.reviews(id)?),
+            Self::Remote(r) => r.reviews(id),
         }
     }
 

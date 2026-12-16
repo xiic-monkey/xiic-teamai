@@ -477,6 +477,23 @@ impl McpServer {
                 })
             })
             .collect();
+        let reviews: Vec<Value> = self
+            .team
+            .reviews(issue.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.id.to_string(),
+                    "reviewer": r.reviewer.and_then(|m| members.iter().find(|x| x.id == m))
+                        .map(|m| m.name.clone()),
+                    "verdict": r.verdict.label(),
+                    "body": r.body,
+                    "run": r.run_id.map(|id| id.to_string()),
+                    "at": r.created_at,
+                })
+            })
+            .collect();
 
         Ok(json!({
             "key": key,
@@ -513,6 +530,7 @@ impl McpServer {
             "relations": relations,
             "pull_requests": pull_requests,
             "activities": activities,
+            "reviews": reviews,
             "comments": comments,
             "runs": runs,
         }))

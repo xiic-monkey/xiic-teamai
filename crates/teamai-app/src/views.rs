@@ -2658,6 +2658,56 @@ impl Workbench {
                             .child(keys.join("、")),
                     );
                 }
+                if !self.reviews.is_empty() {
+                    col = col.child(section_label("评审记录", p));
+                    for r in &self.reviews {
+                        let reviewer = r
+                            .reviewer
+                            .and_then(|m| self.member_name(m))
+                            .unwrap_or_else(|| "系统".into());
+                        let mut row = div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .py(px(3.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(ui::SP_2))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.accent)
+                                            .child(r.verdict.label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.text_2)
+                                            .child(reviewer),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.text_3)
+                                            .child(teamai_core::time::format_datetime(
+                                                r.created_at,
+                                            )),
+                                    ),
+                            );
+                        let body = r.body.trim();
+                        if !body.is_empty() {
+                            row = row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_2)
+                                    .child(body.to_string()),
+                            );
+                        }
+                        col = col.child(row);
+                    }
+                }
                 col = col.child(section_label("最近运行", p)).child(self.run_summary());
                 col.into_any_element()
             }

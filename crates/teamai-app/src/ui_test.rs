@@ -1057,6 +1057,35 @@ fn 看板侧栏可按状态列筛选任务(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情加载评审记录(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();
+    team.submit_review(
+        issue.id,
+        teamai_core::exec::ReviewVerdict::Commented,
+        "记录意见",
+    )
+    .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.detail_tab = crate::DetailTab::Detail;
+            this.reload_detail();
+            assert_eq!(this.reviews.len(), 1);
+            assert_eq!(this.reviews[0].body, "记录意见");
+            assert_eq!(
+                this.reviews[0].verdict,
+                teamai_core::exec::ReviewVerdict::Commented
+            );
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);

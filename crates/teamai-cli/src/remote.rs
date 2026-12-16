@@ -15,7 +15,7 @@ use teamai_core::agent::Agent;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
-use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
+use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
     AgentId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId, MemberId,
     ProjectId,
@@ -1094,6 +1094,10 @@ impl Remote {
 
     pub fn runs(&self, id: IssueId, limit: usize) -> CliResult<Vec<Run>> {
         self.block(self.get(&format!("/api/issues/{id}/runs?limit={limit}")))
+    }
+
+    pub fn reviews(&self, id: IssueId) -> CliResult<Vec<Review>> {
+        self.block(self.get(&format!("/api/issues/{id}/reviews")))
     }
 
     pub fn run_logs(&self, run: RunId, after_seq: i64, limit: usize) -> CliResult<Vec<RunLogEntry>> {

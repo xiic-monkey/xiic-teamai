@@ -22,7 +22,7 @@ use teamai_core::automation::{Autopilot, AutopilotFire, ChatMessage, ChatThread,
 use teamai_core::ids::{AgentId, ChatThreadId, LabelId, MemberId, ProjectId, SquadId};
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
-use teamai_core::exec::{Run, RunLogEntry};
+use teamai_core::exec::{Review, Run, RunLogEntry};
 use teamai_core::ids::IssueId;
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
@@ -411,6 +411,8 @@ pub struct Workbench {
     /// 当前选中任务的关系与未完成阻塞。
     pub(crate) relations: Vec<IssueRelation>,
     pub(crate) blockers: Vec<IssueId>,
+    /// 当前选中任务的评审记录。
+    pub(crate) reviews: Vec<Review>,
     /// 当前选中任务的直接子任务。
     pub(crate) subtasks: Vec<Issue>,
     /// 顶栏搜索框。
@@ -474,6 +476,7 @@ impl Workbench {
             pull_requests: Vec::new(),
             relations: Vec::new(),
             blockers: Vec::new(),
+            reviews: Vec::new(),
             subtasks: Vec::new(),
             threads: Vec::new(),
             active_thread: None,
@@ -637,6 +640,7 @@ impl Workbench {
             self.pull_requests.clear();
             self.relations.clear();
             self.blockers.clear();
+            self.reviews.clear();
             self.subtasks.clear();
             return;
         };
@@ -645,6 +649,7 @@ impl Workbench {
         self.pull_requests = self.team.pull_requests(id).unwrap_or_default();
         self.relations = self.team.issue_relations(id).unwrap_or_default();
         self.blockers = self.team.open_blockers(id).unwrap_or_default();
+        self.reviews = self.team.reviews(id).unwrap_or_default();
         self.subtasks = self.team.issue_children(id).unwrap_or_default();
         let (logs, grew) = match &self.latest_run {
             Some(run) => {

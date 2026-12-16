@@ -2216,6 +2216,26 @@ fn 全局搜索工具() {
 }
 
 #[test]
+fn 任务详情返回评审记录() {
+    let (_team, server) = fixture("issue-reviews");
+    let issue = call(&server, "teamai_issue_create", json!({"title": "评审任务"}));
+    assert_eq!(issue["isError"], false, "{}", text_of(&issue));
+    let reviewed = call(
+        &server,
+        "teamai_issue_review",
+        json!({"key": "MAIN-1", "verdict": "comment", "body": "记录评审意见"}),
+    );
+    assert_eq!(reviewed["isError"], false, "{}", text_of(&reviewed));
+    let detail = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    assert_eq!(detail["isError"], false, "{}", text_of(&detail));
+    let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert_eq!(detail["reviews"].as_array().unwrap().len(), 1, "{detail}");
+    assert_eq!(detail["reviews"][0]["verdict"], "仅意见");
+    assert_eq!(detail["reviews"][0]["body"], "记录评审意见");
+    assert!(detail["reviews"][0]["reviewer"].is_string(), "{detail}");
+}
+
+#[test]
 fn 任务列表支持逾期筛选工具() {
     let (team, server) = fixture("overdue-filter");
     let overdue = call(
