@@ -35,7 +35,7 @@ pub struct IssueQuery {
     pub priority: Option<String>,
     /// 标签名字或编号
     pub label: Option<String>,
-    /// 小队名字或编号
+    /// 小队名字或编号；none 表示只看未挂小队
     pub squad: Option<String>,
     /// 标题或正文包含该子串
     pub search: Option<String>,
@@ -118,10 +118,15 @@ impl IssueQuery {
             }
         }
         if let Some(s) = non_empty(&self.squad) {
-            filter.squad_id = Some(match team {
-                Some(team) => resolve_squad(team, s)?,
-                None => parse_id::<SquadId>(s, "小队")?,
-            });
+            let lower = s.to_ascii_lowercase();
+            if lower == "none" || lower == "-" || lower == "0" || lower == "null" {
+                filter.unsquaded = true;
+            } else {
+                filter.squad_id = Some(match team {
+                    Some(team) => resolve_squad(team, s)?,
+                    None => parse_id::<SquadId>(s, "小队")?,
+                });
+            }
         }
         filter.search = non_empty(&self.search).map(|s| s.to_string());
         filter.open_only = flag(self.open_only.as_deref());

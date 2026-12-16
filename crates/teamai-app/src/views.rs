@@ -795,6 +795,19 @@ impl Workbench {
                     top_level,
                     cx,
                 ));
+                let unsquaded = self
+                    .issues
+                    .iter()
+                    .filter(|i| i.squad_id.is_none())
+                    .count() as i64;
+                view_rows.push(self.side_filter_row(
+                    p,
+                    "未挂小队",
+                    false,
+                    "unsquaded",
+                    unsquaded,
+                    cx,
+                ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
                 let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();

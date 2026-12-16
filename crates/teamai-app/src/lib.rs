@@ -3477,6 +3477,10 @@ impl Workbench {
                 if issue.parent.is_some() {
                     return false;
                 }
+            } else if f == "unsquaded" {
+                if issue.squad_id.is_some() {
+                    return false;
+                }
             }
         }
         true

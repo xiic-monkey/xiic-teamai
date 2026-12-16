@@ -969,6 +969,9 @@ impl Remote {
         if let Some(s) = filter.squad_id {
             pairs.push(("squad".into(), s.to_string()));
         }
+        if filter.unsquaded {
+            pairs.push(("squad".into(), "none".into()));
+        }
         if let Some(l) = filter.limit {
             pairs.push(("limit".into(), l.to_string()));
         }

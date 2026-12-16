@@ -1143,6 +1143,37 @@ fn 看板侧栏可按顶层任务筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按未挂小队筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let squad = team
+        .create_squad(teamai_core::org::Squad::new(team.workspace().id, "前端"))
+        .unwrap();
+    let with_squad = team
+        .create_issue(NewIssue::new("挂小队任务"))
+        .unwrap();
+    let with_squad = team
+        .assign_squad(with_squad.id, Some(squad.id))
+        .unwrap();
+    let plain = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("unsquaded".into());
+            assert!(!this.is_visible(&with_squad, cx));
+            assert!(this.is_visible(&plain, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情加载评审记录(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();

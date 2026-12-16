@@ -258,7 +258,15 @@ impl McpServer {
             }
         }
         if let Some(squad) = args.get("squad").and_then(Value::as_str) {
-            filter.squad_id = Some(self.find_squad(squad)?.id);
+            let squad = squad.trim();
+            if matches!(
+                squad.to_ascii_lowercase().as_str(),
+                "none" | "-" | "0" | "null"
+            ) {
+                filter.unsquaded = true;
+            } else {
+                filter.squad_id = Some(self.find_squad(squad)?.id);
+            }
         }
         if let Some(project) = args.get("project").and_then(Value::as_str) {
             filter.project_id = Some(self.find_project(project)?.id);
@@ -3884,7 +3892,7 @@ fn tool_list() -> Value {
                     "unlabeled": {"type": "boolean", "description": "只看没有任何标签的任务"},
                     "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
                     "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
-                    "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）"},
+                    "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）；none 只看未挂小队"},
                     "limit": {"type": "integer", "description": "最多返回多少条，默认 50"}
                 }
             }

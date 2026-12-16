@@ -2059,6 +2059,45 @@ async fn 项目仓库配置与推断接口() {
 }
 
 #[tokio::test]
+async fn 任务列表支持筛选未挂小队() {
+    let s = start("issue-squad-filter").await;
+    let squad = s
+        .team
+        .create_squad(teamai_core::org::Squad::new(s.team.workspace().id, "前端"))
+        .unwrap();
+    let with_squad = s.team.create_issue(NewIssue::new("挂小队任务")).unwrap();
+    s.team.assign_squad(with_squad.id, Some(squad.id)).unwrap();
+    s.team.create_issue(NewIssue::new("未挂小队任务")).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("squad", "none")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "未挂小队任务");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("squad", "前端")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "挂小队任务");
+}
+
+#[tokio::test]
 async fn 状态列可修改名称与颜色() {
     let s = start("state-edit").await;
     let states = s.team.states().unwrap();

@@ -79,6 +79,8 @@ pub struct IssueFilter {
     /// 按标签过滤；多个标签需全部命中
     pub label_ids: Vec<LabelId>,
     pub squad_id: Option<SquadId>,
+    /// 只看没有挂小队的任务。
+    pub unsquaded: bool,
     /// 标题或正文包含该子串（大小写不敏感）
     pub search: Option<String>,
     /// 只看未关闭的（Done / Cancelled 之外）
@@ -619,6 +621,9 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     }
     if filter.squad_id.is_some() {
         sql.push_str(" AND i.squad_id = ?");
+    }
+    if filter.unsquaded {
+        sql.push_str(" AND i.squad_id IS NULL");
     }
     if filter.search.is_some() {
         sql.push_str(

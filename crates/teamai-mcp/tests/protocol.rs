@@ -2338,6 +2338,30 @@ fn 状态列可修改名称颜色工具() {
 }
 
 #[test]
+fn 任务列表支持筛选未挂小队工具() {
+    let (team, server) = fixture("issue-squad-filter");
+    let squad = team
+        .create_squad(teamai_core::org::Squad::new(team.workspace().id, "前端"))
+        .unwrap();
+    let with_squad = team
+        .create_issue(teamai_service::NewIssue::new("挂小队任务"))
+        .unwrap();
+    team.assign_squad(with_squad.id, Some(squad.id)).unwrap();
+    team.create_issue(teamai_service::NewIssue::new("未挂小队任务"))
+        .unwrap();
+    let listed = call(&server, "teamai_issue_list", json!({"squad": "none"}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["issues"][0]["title"], "未挂小队任务");
+    let by_name = call(&server, "teamai_issue_list", json!({"squad": "前端"}));
+    let by_name: Value = serde_json::from_str(&text_of(&by_name)).unwrap();
+    assert_eq!(by_name["count"], 1);
+    assert_eq!(by_name["issues"][0]["title"], "挂小队任务");
+}
+
+#[test]
 fn 任务列表支持按多个标签筛选工具() {
     let (team, server) = fixture("issue-label-filter");
     let urgent = team.create_label("紧急", "#ff0000").unwrap();
