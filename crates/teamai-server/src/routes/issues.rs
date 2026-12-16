@@ -116,6 +116,17 @@ fn resolve_project(team: &teamai_service::Team, raw: &str) -> Result<ProjectId, 
         .ok_or_else(|| ApiError::bad_request(format!("找不到项目：{raw}")))
 }
 
+fn resolve_issue(team: &teamai_service::Team, raw: &str) -> Result<IssueId, ApiError> {
+    if let Ok(id) = raw.parse::<IssueId>()
+        && team.issue(id).is_ok()
+    {
+        return Ok(id);
+    }
+    team.issue_by_key(raw)?
+        .map(|i| i.id)
+        .ok_or_else(|| ApiError::bad_request(format!("找不到任务：{raw}")))
+}
+
 fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<StateId, ApiError> {
     let states = team.states()?;
     if let Ok(id) = raw.parse::<StateId>()
@@ -253,7 +264,7 @@ pub async fn create(
     let mut new = NewIssue::new(req.title).body(req.body);
     new.priority = req.priority;
     if let Some(p) = non_empty(&req.project_id) {
-        new.project_id = Some(parse_id::<ProjectId>(p, "项目")?);
+        new.project_id = Some(resolve_project(&st.team, p)?);
     }
     if let Some(pid) = new.project_id
         && !st
@@ -266,20 +277,24 @@ pub async fn create(
         ));
     }
     if let Some(s) = non_empty(&req.state_id) {
-        new.state_id = Some(parse_id::<StateId>(s, "状态列")?);
+        new.state_id = Some(resolve_state(&st.team, s)?);
     }
     if let Some(a) = non_empty(&req.assignee) {
-        new.assignee = Some(parse_id::<MemberId>(a, "成员")?);
+        new.assignee = if a == "none" || a == "-" || a == "unassigned" {
+            None
+        } else {
+            Some(resolve_member(&st.team, a)?)
+        };
     }
     if let Some(p) = non_empty(&req.parent) {
-        new.parent = Some(parse_id::<IssueId>(p, "父任务")?);
+        new.parent = Some(resolve_issue(&st.team, p)?);
     }
     if let Some(s) = non_empty(&req.squad_id) {
-        new.squad_id = Some(parse_id::<SquadId>(s, "小队")?);
+        new.squad_id = Some(resolve_squad(&st.team, s)?);
     }
     for raw in &req.labels {
         if let Some(l) = non_empty_str(raw) {
-            new.labels.push(parse_id::<LabelId>(l, "标签")?);
+            new.labels.push(resolve_label(&st.team, l)?);
         }
     }
     new.due_at = req.due_at;
@@ -353,14 +368,16 @@ pub async fn patch(
     }
     if let Some(assignee) = req.assignee {
         let assignee = match assignee.as_deref().and_then(non_empty_str) {
-            Some(raw) => Some(parse_id::<MemberId>(raw, "成员")?),
+            Some(raw) if raw == "none" || raw == "-" || raw == "unassigned" => None,
+            Some(raw) => Some(resolve_member(team, raw)?),
             None => None,
         };
         team.assign(id, assignee)?;
     }
     if let Some(squad) = req.squad_id {
         let squad = match squad.as_deref().and_then(non_empty_str) {
-            Some(raw) => Some(parse_id::<SquadId>(raw, "小队")?),
+            Some(raw) if raw == "none" || raw == "-" => None,
+            Some(raw) => Some(resolve_squad(team, raw)?),
             None => None,
         };
         team.assign_squad(id, squad)?;
@@ -373,7 +390,8 @@ pub async fn patch(
     }
     if let Some(parent) = req.parent {
         let parent = match parent.as_deref().and_then(non_empty_str) {
-            Some(raw) => Some(parse_id::<IssueId>(raw, "父任务")?),
+            Some(raw) if raw == "none" || raw == "-" || raw == "0" => None,
+            Some(raw) => Some(resolve_issue(team, raw)?),
             None => None,
         };
         team.set_parent(id, parent)?;
@@ -411,7 +429,7 @@ pub async fn move_to(
 ) -> Result<Json<Issue>, ApiError> {
     let id: IssueId = parse_id(&id, "任务")?;
     if let Some(raw) = non_empty(&req.state_id) {
-        let target: StateId = parse_id(raw, "状态列")?;
+        let target: StateId = resolve_state(&st.team, raw)?;
         return Ok(Json(st.team.move_issue(id, target)?));
     }
     if let Some(category) = req.category {

@@ -186,6 +186,7 @@ teamai --server http://127.0.0.1:8787 issue ls
 - 其余 `/api/*` 需要 `Authorization: Bearer <TOKEN>`（或 `X-Teamai-Token`）；`<TOKEN>` 可以是主令牌（等同 owner），也可以是人类成员的个人令牌（按成员角色鉴权）
 - `/ws?token=<TOKEN>` 实时领域事件；`/runtime/ws` 给 daemon 用
 - 任务筛选：`GET /api/issues` 支持 `project`（短码/名字/编号）、`state`（类别/列名/编号，逗号分隔）、`assignee`（我/名字/编号/none）、`priority`、`label`（名字/编号）、`squad`（名字/编号）、`search`、`open_only`、`limit`
+- 任务写入：`POST /api/issues` 与 `PATCH /api/issues/{id}` 的 `project_id`/`state_id`/`assignee`/`squad_id`/`parent`/`labels` 同样接受短码、名字、任务 KEY、`我` 与 `none`；`POST /api/issues/{id}/move` 的 `state_id` 也接受类别或列名
 - `POST /webhooks/autopilots/{id}` 用每台 Autopilot 自己的 `X-Teamai-Secret`（或 `?secret=`）触发
 - `POST /webhooks/pull-requests/{任务KEY}/{PR编号}` 用 PR 关联集成配置的 `config.webhook_secret`（或 `config.secret`）同步 PR 状态；body 可传 `status`，也兼容 GitHub 的 `pull_request.state` / `pull_request.merged`
 - 用量分析：`GET /api/usage/agents`、`GET /api/usage/issues?limit=N`、`GET /api/usage/issues/{id}`

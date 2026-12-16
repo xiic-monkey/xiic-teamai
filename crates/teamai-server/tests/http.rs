@@ -42,6 +42,12 @@ impl Served {
             .bearer_auth(TOKEN)
     }
 
+    fn patch(&self, path: &str) -> reqwest::RequestBuilder {
+        self.client
+            .patch(format!("{}{path}", self.base))
+            .bearer_auth(TOKEN)
+    }
+
     async fn json_get<T: serde::de::DeserializeOwned>(&self, path: &str) -> T {
         let res = self.get(path).send().await.unwrap();
         assert!(
@@ -2355,6 +2361,105 @@ async fn 任务列表筛选支持短码名字与我() {
         .json_get("/api/issues?project=FLT&assignee=我&label=紧急&state=todo")
         .await;
     assert_eq!(ids(rows), vec![a.id.to_string()]);
+}
+
+#[tokio::test]
+async fn 任务创建与更新支持易读值() {
+    let s = start("issue-write-names").await;
+    let project = s
+        .team
+        .create_project(teamai_core::project::Project::new(
+            s.team.workspace().id,
+            "易读项目",
+            "FLT",
+        ))
+        .unwrap();
+    let squad = s
+        .team
+        .create_squad(teamai_core::org::Squad::new(s.team.workspace().id, "前端组"))
+        .unwrap();
+    let label = s.team.create_label("紧急", "#ff0000").unwrap();
+
+    let res = s
+        .post("/api/issues")
+        .json(&json!({
+            "title": "通过短码创建",
+            "project_id": "FLT",
+            "state_id": "todo",
+            "assignee": "我",
+            "squad_id": "前端组",
+            "labels": ["紧急"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let first: Value = res.json().await.unwrap();
+    assert_eq!(first["project_id"], project.id.to_string());
+    assert_eq!(first["assignee"], s.team.me().id.to_string());
+    assert_eq!(first["squad_id"], squad.id.to_string());
+    assert_eq!(first["labels"][0], label.id.to_string());
+    let first_id = first["id"].as_str().unwrap().to_string();
+
+    let res = s
+        .post("/api/issues")
+        .json(&json!({
+            "title": "子任务",
+            "project_id": "FLT",
+            "parent": "FLT-1",
+            "assignee": "我",
+            "labels": ["紧急"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let child: Value = res.json().await.unwrap();
+    assert_eq!(child["parent"], first_id);
+    assert_eq!(child["labels"][0], label.id.to_string());
+    let child_id = child["id"].as_str().unwrap();
+
+    let res = s
+        .post(&format!("/api/issues/{child_id}/move"))
+        .json(&json!({"state_id": "in_progress"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let moved: Value = res.json().await.unwrap();
+    let moved_state: teamai_core::ids::StateId =
+        moved["state_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        s.team.states().unwrap().into_iter().find(|st| st.id == moved_state).unwrap().category,
+        teamai_core::workflow::StateCategory::InProgress
+    );
+
+    let res = s
+        .patch(&format!("/api/issues/{child_id}"))
+        .json(&json!({
+            "assignee": "none",
+            "squad_id": "前端组",
+            "parent": "none"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let patched: Value = res.json().await.unwrap();
+    assert!(patched["assignee"].is_null());
+    assert_eq!(patched["squad_id"], squad.id.to_string());
+    assert!(patched["parent"].is_null());
+
+    let res = s
+        .patch(&format!("/api/issues/{child_id}"))
+        .json(&json!({"squad_id": "none"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let cleared: Value = res.json().await.unwrap();
+    assert!(cleared["squad_id"].is_null());
+    let _ = label;
 }
 
 #[tokio::test]
