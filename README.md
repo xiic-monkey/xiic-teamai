@@ -6,7 +6,7 @@
 
 | 能力 | 状态 |
 |---|---|
-| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
+| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建与通过 `--workspace <slug\|编号>` 在 CLI、serve 与桌面端启动时选择（任务/智能体/项目/设置完全隔离）；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
@@ -66,6 +66,9 @@ cargo build --release
 ```bash
 # 工作区与任务
 teamai workspace
+teamai workspace ls
+teamai workspace new "二队" --slug team-b
+teamai --workspace team-b issue ls
 teamai issue new "修登录超时" --body "复现步骤..." --priority high
 teamai issue ls [--open] [--search 登录] [--project MAIN] [--squad 后端组]
 teamai issue show 1
@@ -175,7 +178,7 @@ export TEAMAI_PROVIDER_MYAGENT="my-agent --acp"
 - 集成 / 渠道目前是配置对象、PR 手动回链与 CRUD，不包含真实 OAuth 授权、拉取 PR 或向外部群推送消息。
 - ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
 - 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务，项目列表、任务列表、按短号查询与在项目下新建任务都会按白名单过滤/拒绝；成员可配置可运行智能体白名单，配置后智能体列表与派发都只允许名单内智能体（未配置时按角色兜底）。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
-- 多工作区表结构已具备，但 CLI/服务端/桌面端当前固定使用默认工作区。
+- 多工作区可在启动时通过 `--workspace <slug|编号>` 选择（CLI、`teamai serve`、`teamai mcp`、桌面端均支持）；当前进程内不支持运行时热切换，桌面端设置页暂无工作区切换器，HTTP 服务端一次服务一个选中的工作区。
 
 ## License
 

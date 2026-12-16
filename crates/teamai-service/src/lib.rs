@@ -45,6 +45,7 @@ mod relation;
 mod remote;
 mod token;
 mod usage;
+mod workspace;
 
 pub use issue::NewIssue;
 pub use permission::{PermissionBroker, PendingPermission};
@@ -85,6 +86,8 @@ pub type ServiceResult<T> = Result<T, ServiceError>;
 pub struct TeamConfig {
     /// 新建工作区时用的名字
     pub workspace_name: String,
+    /// 选择已有工作区（slug 或 ID）；为空则用默认/新建。
+    pub workspace_selector: Option<String>,
     /// 当前用户的显示名
     pub user_name: String,
     /// 代码仓库根目录（建 worktree 用）
@@ -106,6 +109,7 @@ impl Default for TeamConfig {
     fn default() -> Self {
         Self {
             workspace_name: "我的团队".into(),
+            workspace_selector: None,
             user_name: "我".into(),
             repo: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             worktree_root: std::env::temp_dir().join("teamai-worktrees"),
@@ -143,9 +147,18 @@ impl Team {
         let store: SharedStore = Arc::new(Store::open(db)?);
         store.fail_orphan_runs("进程重启，上一次运行已中断")?;
 
-        let workspace = match store.default_workspace()? {
-            Some(w) => w,
-            None => Self::create_workspace(&store, &config)?,
+        let workspace = match &config.workspace_selector {
+            Some(sel) => Self::select_workspace(&store, sel)?,
+            None => match store.default_workspace()? {
+                Some(w) => w,
+                None => Self::create_workspace_record(
+                    &store,
+                    &config.workspace_name,
+                    None,
+                    &config.user_name,
+                    None,
+                )?,
+            },
         };
 
         // 状态列缺失时补齐（老库升级或手工删库后恢复）
@@ -190,28 +203,6 @@ impl Team {
         // 启动时探测一次本机 provider CLI；探测失败不影响工作台启动。
         let _ = team.detect_local_runtime_apps();
         Ok(team)
-    }
-
-    fn create_workspace(store: &SharedStore, config: &TeamConfig) -> ServiceResult<Workspace> {
-        let ws = Workspace::new(config.workspace_name.clone());
-        store.insert_workspace(&ws)?;
-        for s in default_states(ws.id) {
-            store.insert_state(&s)?;
-        }
-        let owner = Member::human(ws.id, config.user_name.clone(), None, Role::Owner);
-        store.insert_member(&owner)?;
-        // 一个默认项目，省得第一次打开全是空的
-        let project = Project::new(ws.id, "默认项目", "MAIN");
-        store.insert_project(&project)?;
-        let runtime = teamai_core::agent::Runtime::local(ws.id);
-        store.insert_runtime(&runtime)?;
-        store.publish(DomainEvent::new(
-            ws.id,
-            teamai_core::event::EventKind::WorkspaceCreated {
-                name: ws.name.clone(),
-            },
-        ))?;
-        Ok(ws)
     }
 
     // ------------------------------------------------------------ 基础访问

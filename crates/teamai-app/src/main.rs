@@ -22,10 +22,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_target(false)
         .init();
 
-    let args: Vec<String> = std::env::args().collect();
-    let db = args.get(1).map(PathBuf::from).unwrap_or_else(default_db_path);
-    let repo = args
-        .get(2)
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let mut workspace_selector = None;
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == "--workspace" {
+            i += 1;
+            let value = raw
+                .get(i)
+                .ok_or("--workspace 需要一个工作区 slug 或编号")?;
+            workspace_selector = Some(value.clone());
+        } else {
+            positional.push(raw[i].clone());
+        }
+        i += 1;
+    }
+    let db = positional
+        .first()
+        .map(PathBuf::from)
+        .unwrap_or_else(default_db_path);
+    let repo = positional
+        .get(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
@@ -36,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = TeamConfig {
         repo: repo.clone(),
         worktree_root: repo.join(".teamai").join("worktrees"),
+        workspace_selector,
         ..Default::default()
     };
 

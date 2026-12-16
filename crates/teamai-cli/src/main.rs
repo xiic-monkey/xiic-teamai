@@ -70,6 +70,14 @@ fn main() -> CliResult {
         db = PathBuf::from(argv.remove(pos + 1));
         argv.remove(pos);
     }
+    let mut workspace_selector: Option<String> = None;
+    if let Some(pos) = argv.iter().position(|a| a == "--workspace") {
+        if pos + 1 >= argv.len() {
+            return Err("--workspace 需要一个工作区 slug 或编号".into());
+        }
+        workspace_selector = Some(argv.remove(pos + 1));
+        argv.remove(pos);
+    }
 
     if argv.is_empty() || argv[0] == "-h" || argv[0] == "--help" {
         print_help();
@@ -78,7 +86,15 @@ fn main() -> CliResult {
 
     let rt = tokio::runtime::Runtime::new()?;
     let ctx = match server {
-        Some(url) => Ctx::remote(&url, token.as_deref().unwrap_or_default())?,
+        Some(url) => {
+            if workspace_selector.is_some() {
+                return Err(
+                    "--workspace 用于本地模式或 serve 启动选工作区；远程客户端请直接连接对应服务"
+                        .into(),
+                );
+            }
+            Ctx::remote(&url, token.as_deref().unwrap_or_default())?
+        }
         None => {
             if let Some(parent) = db.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -87,6 +103,7 @@ fn main() -> CliResult {
             let config = TeamConfig {
                 worktree_root: repo.join(".teamai").join("worktrees"),
                 repo,
+                workspace_selector,
                 ..Default::default()
             };
             Ctx::local(Team::bootstrap(&db, config)?)
@@ -99,7 +116,7 @@ fn main() -> CliResult {
         "issue" => cmd_issue(&ctx, &rt, args),
         "chat" => cmd_chat(&ctx, &rt, args),
         "inbox" => cmd_inbox(&ctx, args),
-        "ws" | "workspace" => cmd_workspace(ctx.team("workspace")?),
+        "ws" | "workspace" => cmd_workspace(&ctx, args),
         "agent" => cmd_agent(&ctx, args),
         "project" => cmd_project(&ctx, args),
         "member" => cmd_member(&ctx, args),
@@ -164,32 +181,57 @@ impl<'a> Args<'a> {
 
 // ---------------------------------------------------------------- 工作区
 
-fn cmd_workspace(team: &Arc<Team>) -> CliResult {
-    let ws = team.workspace();
-    let usage = team.usage_total()?;
-    println!("工作区  {}（{}）", ws.name, ws.slug);
-    println!("我      {}", team.me().name);
-    println!("仓库    {}", team.repo().display());
-    println!(
-        "任务    {} 个（未关闭 {}）",
-        team.issues(&IssueFilter::default())?.len(),
-        team.open_issues()?.len()
-    );
-    println!("智能体  {} 个", team.agents()?.len());
-    println!(
-        "累计    {} tok · ${:.4}",
-        usage.total_tokens(),
-        usage.cost_usd()
-    );
-    println!(
-        "状态列  {}",
-        team.states()?
-            .iter()
-            .map(|s| s.name.clone())
-            .collect::<Vec<_>>()
-            .join(" / ")
-    );
-    Ok(())
+fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("info");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    let team = ctx.team("多工作区")?;
+    match sub {
+        "info" | "show" => {
+            let ws = team.workspace();
+            let usage = team.usage_total()?;
+            println!("工作区  {}（{}）", ws.name, ws.slug);
+            println!("ID      {}", ws.id);
+            println!("我      {}", team.me().name);
+            println!("仓库    {}", team.repo().display());
+            println!(
+                "任务    {} 个（未关闭 {}）",
+                team.issues(&IssueFilter::default())?.len(),
+                team.open_issues()?.len()
+            );
+            println!("智能体  {} 个", team.agents()?.len());
+            println!(
+                "累计    {} tok · ${:.4}",
+                usage.total_tokens(),
+                usage.cost_usd()
+            );
+            println!(
+                "状态列  {}",
+                team.states()?
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            );
+            Ok(())
+        }
+        "ls" | "list" => {
+            for w in team.workspaces()? {
+                let current = if w.id == team.workspace().id { "  *" } else { "" };
+                println!("{}  {}  {}{}", w.id, w.slug, w.name, current);
+            }
+            Ok(())
+        }
+        "new" | "create" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai workspace new <名字> [--slug 短名]")?;
+            let ws = team.create_workspace(&name, args.opt("--slug").as_deref())?;
+            println!("{}  {}  {}", ws.id, ws.slug, ws.name);
+            println!("用 --workspace {} 选择该工作区", ws.slug);
+            Ok(())
+        }
+        other => Err(format!("未知子命令：workspace {other}（info/ls/new）").into()),
+    }
 }
 
 // ---------------------------------------------------------------- 任务
@@ -2053,9 +2095,11 @@ fn print_help() {
     println!(
         r#"teamai —— 研发团队的 Agent 工作台
 
-用法：teamai [--db <路径>] <命令> [参数]
+用法：teamai [--db <路径>] [--workspace <slug|编号>] <命令> [参数]
 
-  ws                              工作区总览
+  ws [info]                       当前工作区总览
+  ws ls                           列出所有工作区
+  ws new <名字> [--slug 短名]     新建独立工作区（用 --workspace 选择）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]
   issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队]
   issue show <KEY>
