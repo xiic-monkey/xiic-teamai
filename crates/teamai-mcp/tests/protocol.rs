@@ -182,6 +182,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_comment_update",
         "teamai_runtime_list",
         "teamai_runtime_detect",
+        "teamai_issue_assign",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1698,4 +1699,38 @@ fn 运行时查看与探测工具() {
     assert_eq!(detected["isError"], false, "{}", text_of(&detected));
     let detected: Value = serde_json::from_str(&text_of(&detected)).unwrap();
     assert!(detected["apps"].is_array());
+}
+
+#[test]
+fn 任务负责人指派工具() {
+    let (_team, server) = fixture("issue-assign");
+    let created = call(&server, "teamai_issue_create", json!({"title": "待指派任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let member = call(
+        &server,
+        "teamai_member_create",
+        json!({"name": "小王", "role": "member"}),
+    );
+    assert_eq!(member["isError"], false, "{}", text_of(&member));
+
+    let assigned = call(
+        &server,
+        "teamai_issue_assign",
+        json!({"key": "MAIN-1", "assignee": "小王"}),
+    );
+    assert_eq!(assigned["isError"], false, "{}", text_of(&assigned));
+    let assigned: Value = serde_json::from_str(&text_of(&assigned)).unwrap();
+    assert_eq!(assigned["assignee"], "小王");
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["assignee"], "小王");
+
+    let cleared = call(
+        &server,
+        "teamai_issue_assign",
+        json!({"key": "MAIN-1", "assignee": "none"}),
+    );
+    assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
+    let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
+    assert!(cleared["assignee"].is_null());
 }

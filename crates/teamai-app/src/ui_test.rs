@@ -1857,3 +1857,45 @@ fn 评论能通过编辑模态修改正文(cx: &mut TestAppContext) {
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].body, "新评论");
 }
+
+#[gpui_kit::test]
+fn 侧栏能筛选逾期与未指派任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let overdue = team
+        .create_issue(NewIssue {
+            due_at: Some(teamai_core::time::parse_date_ms("2020-01-01").unwrap()),
+            ..NewIssue::new("逾期任务")
+        })
+        .unwrap();
+    team.assign(overdue.id, Some(team.me().id)).unwrap();
+    let unassigned = team.create_issue(NewIssue::new("未指派任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("overdue".into());
+            let issues = this.issues.clone();
+            let visible: Vec<String> = issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .map(|i| i.title.clone())
+                .collect();
+            assert_eq!(visible, vec!["逾期任务".to_string()]);
+
+            this.filters.clear();
+            this.filters.insert("unassigned".into());
+            let issues = this.issues.clone();
+            let visible: Vec<String> = issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .map(|i| i.title.clone())
+                .collect();
+            assert!(visible.iter().any(|t| t == "未指派任务"));
+            assert!(visible.iter().all(|t| t != "逾期任务"));
+            let _ = unassigned;
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}

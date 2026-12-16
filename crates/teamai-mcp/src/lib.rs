@@ -105,6 +105,7 @@ impl McpServer {
             "teamai_issue_list" => self.issue_list(args),
             "teamai_issue_get" => self.issue_get(args),
             "teamai_issue_create" => self.issue_create(args),
+            "teamai_issue_assign" => self.issue_assign(args),
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
             "teamai_comment_delete" => self.comment_delete(args),
@@ -2530,6 +2531,30 @@ impl McpServer {
         }))
     }
 
+    fn issue_assign(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let who = args
+            .get("assignee")
+            .and_then(Value::as_str)
+            .ok_or("必须给 assignee（成员名字或 none）")?;
+        let who = who.trim();
+        let assignee = if who.is_empty() || who == "none" || who == "-" || who == "unassigned" {
+            None
+        } else {
+            Some(self.find_member(who)?.id)
+        };
+        self.team
+            .assign(issue.id, assignee)
+            .map_err(|e| e.to_string())?;
+        let name = assignee
+            .and_then(|id| self.team.member(id).ok())
+            .map(|m| m.name);
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "assignee": name,
+        }))
+    }
+
     fn issue_comment(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let body = args
@@ -3208,6 +3233,18 @@ fn tool_list() -> Value {
                     "to": {"type": "string", "description": "目标列：类别名或列名"}
                 },
                 "required": ["key", "to"]
+            }
+        },
+        {
+            "name": "teamai_issue_assign",
+            "description": "指派或清空任务负责人（传成员名字或 none）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "assignee": {"type": "string", "description": "成员名字；none 表示清空负责人"}
+                },
+                "required": ["key", "assignee"]
             }
         },
         {

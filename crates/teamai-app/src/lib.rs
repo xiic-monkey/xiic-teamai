@@ -2615,9 +2615,36 @@ impl Workbench {
                     Some(s) if s.to_string() == sq => {}
                     _ => return false,
                 }
+            } else if f == "overdue" {
+                if !self.is_overdue(issue) {
+                    return false;
+                }
+            } else if f == "unassigned" {
+                if issue.assignee.is_some() {
+                    return false;
+                }
             }
         }
         true
+    }
+
+    /// 有截止日期且已过期，并且任务还没关闭（Done / Cancelled）。
+    pub(crate) fn is_overdue(&self, issue: &Issue) -> bool {
+        let Some(due) = issue.due_at else {
+            return false;
+        };
+        let closed = self
+            .states
+            .iter()
+            .find(|s| s.id == issue.state_id)
+            .is_some_and(|s| {
+                matches!(
+                    s.category,
+                    teamai_core::workflow::StateCategory::Done
+                        | teamai_core::workflow::StateCategory::Cancelled
+                )
+            });
+        !closed && due < teamai_core::time::now_ms()
     }
 
     /// 卡片右下角的相对时间。

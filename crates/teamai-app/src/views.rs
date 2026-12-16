@@ -709,6 +709,25 @@ impl Workbench {
                 view_rows.push(self.side_filter_row(p, "全部任务", false, "all", self.issues.len() as i64, cx));
                 view_rows.push(self.side_filter_row(p, "待我确认", false, "pending", self.pending.len() as i64, cx));
                 view_rows.push(self.side_filter_row(p, "指派给我", false, "mine", self.mine_count(), cx));
+                let overdue = self
+                    .issues
+                    .iter()
+                    .filter(|i| self.is_overdue(i))
+                    .count() as i64;
+                view_rows.push(self.side_filter_row(p, "逾期", false, "overdue", overdue, cx));
+                let unassigned = self
+                    .issues
+                    .iter()
+                    .filter(|i| i.assignee.is_none())
+                    .count() as i64;
+                view_rows.push(self.side_filter_row(
+                    p,
+                    "未指派",
+                    false,
+                    "unassigned",
+                    unassigned,
+                    cx,
+                ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
                 if !self.squads.is_empty() {
