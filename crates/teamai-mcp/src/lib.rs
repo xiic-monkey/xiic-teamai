@@ -166,6 +166,7 @@ impl McpServer {
             "teamai_project_delete" => self.project_delete(args),
             "teamai_workspace_info" => self.workspace_info(),
             "teamai_workspace_update" => self.workspace_update(args),
+            "teamai_workspace_create" => self.workspace_create(args),
             "teamai_workspace_list" => self.workspace_list(),
             "teamai_workspace_switch" => self.workspace_switch(args),
             "teamai_events" => self.events(args),
@@ -639,6 +640,43 @@ impl McpServer {
             "name": ws.name,
             "slug": ws.slug,
             "updated": true,
+        }))
+    }
+
+    fn workspace_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name（工作区名字）")?;
+        let slug = args
+            .get("slug")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let switch = args.get("switch").and_then(Value::as_bool) == Some(true);
+        let ws = self
+            .team
+            .create_workspace(name, slug)
+            .map_err(|e| e.to_string())?;
+        if switch {
+            let switched = self
+                .team
+                .switch_workspace(&ws.id.to_string())
+                .map_err(|e| e.to_string())?;
+            return Ok(json!({
+                "id": switched.id.to_string(),
+                "name": switched.name,
+                "slug": switched.slug,
+                "switched": true,
+                "current": true,
+            }));
+        }
+        Ok(json!({
+            "id": ws.id.to_string(),
+            "name": ws.name,
+            "slug": ws.slug,
+            "switched": false,
+            "current": false,
         }))
     }
 
@@ -3877,6 +3915,19 @@ fn tool_list() -> Value {
             "name": "teamai_workspace_list",
             "description": "列出数据库内的全部工作区并标记当前工作区。",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_workspace_create",
+            "description": "新建一个独立工作区；switch=true 时立即切换过去。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "slug": {"type": "string", "description": "短名，可选"},
+                    "switch": {"type": "boolean", "description": "创建后是否切换（默认 false）"}
+                },
+                "required": ["name"]
+            }
         },
         {
             "name": "teamai_workspace_switch",

@@ -139,6 +139,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_workspace_update",
         "teamai_workspace_list",
         "teamai_workspace_switch",
+        "teamai_workspace_create",
         "teamai_events",
         "teamai_autopilot_list",
         "teamai_autopilot_create",
@@ -1733,4 +1734,36 @@ fn 任务负责人指派工具() {
     assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
     let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
     assert!(cleared["assignee"].is_null());
+}
+
+#[test]
+fn 工作区新建与可选切换工具() {
+    let (_team, server) = fixture("workspace-create");
+    let created = call(
+        &server,
+        "teamai_workspace_create",
+        json!({"name": "二队", "slug": "team-b"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["slug"], "team-b");
+    assert_eq!(created["switched"], false);
+    let info = call(&server, "teamai_workspace_info", json!({}));
+    let info: Value = serde_json::from_str(&text_of(&info)).unwrap();
+    assert_ne!(info["slug"], "team-b", "默认不应自动切换当前工作区");
+    let listed = call(&server, "teamai_workspace_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 2);
+
+    let created = call(
+        &server,
+        "teamai_workspace_create",
+        json!({"name": "三队", "slug": "team-c", "switch": true}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["switched"], true);
+    let info = call(&server, "teamai_workspace_info", json!({}));
+    let info: Value = serde_json::from_str(&text_of(&info)).unwrap();
+    assert_eq!(info["slug"], "team-c");
 }
