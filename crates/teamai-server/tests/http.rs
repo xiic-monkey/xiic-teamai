@@ -2064,6 +2064,13 @@ async fn 审计事件接口() {
     assert!(issue_events
         .iter()
         .all(|e| e["issue_id"] == issue.id.to_string()));
+    let issue_events_by_key: Vec<Value> = s
+        .json_get(&format!("/api/events?issue=%23{}", issue.number))
+        .await;
+    assert!(!issue_events_by_key.is_empty());
+    assert!(issue_events_by_key
+        .iter()
+        .all(|e| e["issue_id"] == issue.id.to_string()));
 
     let created_events: Vec<Value> = s
         .json_get("/api/events?limit=50&kind=issue_created")

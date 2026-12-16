@@ -6,7 +6,7 @@ use serde::Deserialize;
 use teamai_core::event::DomainEvent;
 use teamai_core::ids::IssueId;
 
-use crate::error::{ApiError, parse_id};
+use crate::error::ApiError;
 use crate::routes::non_empty;
 use crate::state::AppState;
 
@@ -26,7 +26,21 @@ pub async fn list(
     let limit = q.limit.unwrap_or(50);
     let kind = non_empty(&q.kind);
     if let Some(raw) = non_empty(&q.issue) {
-        let id: IssueId = parse_id(raw, "任务")?;
+        let id: IssueId = if let Ok(id) = raw.parse::<IssueId>() {
+            if st.team.issue(id).is_ok() {
+                id
+            } else {
+                st.team
+                    .issue_by_key(raw)?
+                    .map(|i| i.id)
+                    .ok_or_else(|| ApiError::bad_request(format!("找不到任务：{raw}")))?
+            }
+        } else {
+            st.team
+                .issue_by_key(raw)?
+                .map(|i| i.id)
+                .ok_or_else(|| ApiError::bad_request(format!("找不到任务：{raw}")))?
+        };
         return Ok(Json(st.team.issue_events_kind(id, limit, kind)?));
     }
     Ok(Json(st.team.recent_events_kind(limit, kind)?))
