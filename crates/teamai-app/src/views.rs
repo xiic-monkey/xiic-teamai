@@ -1774,23 +1774,44 @@ impl Workbench {
                     })
                     .unwrap_or_else(|| "-".into());
                 let issue_id = issue.id;
+                let confirming_delete = self.confirm_delete == Some(issue_id);
                 let mut col = div()
                     .flex()
                     .flex_col()
                     .child(
-                        div().flex().justify_end().child(
-                            Button::new(ElementId::from(format!("edit-issue-{}", issue_id)))
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(ui::SP_2))
+                            .child(
+                                Button::new(ElementId::from(format!(
+                                    "delete-issue-{}",
+                                    issue_id
+                                )))
                                 .compact()
-                                .label("编辑任务")
+                                .danger()
+                                .label(if confirming_delete {
+                                    "确认删除任务"
+                                } else {
+                                    "删除任务"
+                                })
                                 .on_click(cx.listener(move |this, _e, _w, cx| {
-                                    this.open_manage(
-                                        ManageKind::Issue,
-                                        Some(issue_id.to_string()),
-                                        cx,
-                                    );
-                                }))
-                                .into_any_element(),
-                        ),
+                                    this.delete_issue_ui(issue_id, cx);
+                                })),
+                            )
+                            .child(
+                                Button::new(ElementId::from(format!("edit-issue-{}", issue_id)))
+                                    .compact()
+                                    .label("编辑任务")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.open_manage(
+                                            ManageKind::Issue,
+                                            Some(issue_id.to_string()),
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     )
                     .child(section_label("描述", p))
                     .child(

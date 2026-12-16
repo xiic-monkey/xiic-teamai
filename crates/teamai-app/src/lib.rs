@@ -314,6 +314,8 @@ pub struct Workbench {
     pub(crate) unread: i64,
     pub(crate) pending: Vec<PendingPermission>,
     pub(crate) selected: Option<IssueId>,
+    /// 任务详情删除按钮的二次确认目标。
+    pub(crate) confirm_delete: Option<IssueId>,
     pub(crate) latest_run: Option<Run>,
     pub(crate) logs: Vec<RunLogEntry>,
     pub(crate) last_log_seq: i64,
@@ -413,6 +415,7 @@ impl Workbench {
             unread: 0,
             pending: Vec::new(),
             selected: None,
+            confirm_delete: None,
             latest_run: None,
             logs: Vec::new(),
             last_log_seq: 0,
@@ -631,6 +634,7 @@ impl Workbench {
             return;
         }
         self.selected = Some(id);
+        self.confirm_delete = None;
         self.logs.clear();
         self.last_log_seq = 0;
         self.follow_tail = true;
@@ -1208,6 +1212,32 @@ impl Workbench {
             Err(e) => self.say(format!("标签操作失败：{e}")),
         }
         self.reload();
+    }
+
+    /// 删除任务：详情按钮第一次点击只进入确认态，第二次才真正删除。
+    pub(crate) fn delete_issue_ui(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
+        if self.confirm_delete != Some(issue_id) {
+            self.confirm_delete = Some(issue_id);
+            self.say("再点一次「确认删除任务」才会删除任务");
+            cx.notify();
+            return;
+        }
+        match self.team.delete_issue(issue_id) {
+            Ok(()) => {
+                if self.selected == Some(issue_id) {
+                    self.selected = None;
+                }
+                self.confirm_delete = None;
+                self.say("任务已删除");
+                self.reload();
+            }
+            Err(e) => {
+                self.confirm_delete = None;
+                self.say(format!("删除任务失败：{e}"));
+                self.reload();
+            }
+        }
+        cx.notify();
     }
 
     /// 进程内切换工作区：清空当前选中与详情缓存，再整体刷新。

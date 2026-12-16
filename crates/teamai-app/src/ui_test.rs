@@ -1693,6 +1693,39 @@ fn 设置页能重新探测运行时(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情删除需要二次确认(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("待删除任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(issue.id);
+            this.reload_detail();
+            this.delete_issue_ui(issue.id, cx);
+        });
+    });
+    assert!(team.issue(issue.id).is_ok(), "第一次点击不应直接删除");
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).confirm_delete),
+        Some(issue.id),
+        "第一次点击应进入确认态"
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_issue_ui(issue.id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.issue(issue.id).is_err(), "第二次点击应真正删除");
+    assert!(vcx.update(|_, cx| wb.read(cx).confirm_delete.is_none()));
+    assert!(vcx.update(|_, cx| wb
+        .read(cx)
+        .issues
+        .iter()
+        .all(|i| i.id != issue.id)));
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();
