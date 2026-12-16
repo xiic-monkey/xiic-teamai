@@ -24,7 +24,7 @@
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；渠道出站支持通用 Webhook、Slack、飞书、钉钉、企业微信（`room` 存 `http(s)://` Webhook 地址；Webhook 的 `config.secret` 作为 `X-Teamai-Secret` 头，飞书/钉钉的 `config.secret` 自动加签）与 Telegram（`room` 存 chat_id，`config.token` 存 Bot Token，`config.api_base` 可覆盖 API 地址），并按各平台消息结构发送；常驻进程（服务端 / 桌面端 / `teamai mcp`）订阅事件总线，对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；微信个人号无官方群机器人出站接口，PR 状态可在任务详情查看 |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
 | MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/评论/派活/评审）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + Webhook 推送）、PR、标签（CRUD/挂载）、技能（CRUD/启停）、关系、Autopilot（CRUD/触发/历史）、工作区与审计事件、用量 |
-| 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗） |
+| 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；渠道可编辑配置 JSON 并用已保存配置发送测试消息） |
 | 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 
 ## 架构

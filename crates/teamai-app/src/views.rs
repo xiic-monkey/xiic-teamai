@@ -2775,6 +2775,7 @@ impl Workbench {
 
         // 正文：技能正文 / Autopilot 提示词 / 智能体系统提示词
         let (text_label, _) = match kind {
+            ManageKind::Channel => ("配置 JSON（可选）", ""),
             ManageKind::Issue => ("任务描述", ""),
             ManageKind::Skill => ("技能正文", ""),
             ManageKind::Doc => ("文档正文", ""),
@@ -3133,6 +3134,23 @@ impl Workbench {
                         cx.notify();
                     }))
                     .child(if on { "已启用" } else { "已停用（点击启用）" }),
+            );
+        }
+
+        if kind == ManageKind::Channel
+            && let Some(id) = form
+                .target
+                .as_ref()
+                .and_then(|s| s.parse::<teamai_core::ids::ChannelId>().ok())
+        {
+            body = body.child(
+                Button::new("manage-channel-test")
+                    .compact()
+                    .label("发送测试消息（使用已保存配置）")
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.test_channel(id);
+                        cx.notify();
+                    })),
             );
         }
 

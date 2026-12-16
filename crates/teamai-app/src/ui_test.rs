@@ -1057,6 +1057,7 @@ fn 集成与渠道能在设置里管理(cx: &mut TestAppContext) {
             let form = this.manage.as_mut().unwrap();
             form.prefill.name = "研发群".into();
             form.prefill.sub = "#dev".into();
+            form.prefill.text = "{\"secret\":\"hook-secret\"}".into();
             form.channel_kind = Some(teamai_core::integration::ChannelKind::Feishu);
             form.enabled = false;
             form.filled = false;
@@ -1073,6 +1074,7 @@ fn 集成与渠道能在设置里管理(cx: &mut TestAppContext) {
         .expect("应新建出渠道");
     assert_eq!(ch.kind, teamai_core::integration::ChannelKind::Feishu);
     assert_eq!(ch.room.as_deref(), Some("#dev"));
+    assert_eq!(ch.config["secret"], "hook-secret");
     assert!(!ch.enabled);
 
     // 删除

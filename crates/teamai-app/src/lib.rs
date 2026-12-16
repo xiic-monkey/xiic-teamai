@@ -737,8 +737,8 @@ impl Workbench {
             ),
             ManageKind::Channel => (
                 "渠道名字",
-                "群/频道标识（可选）",
-                "",
+                "群/频道标识或 Webhook 地址（可选）",
+                "配置 JSON（可选），如 {\"secret\":\"...\"} 或 Telegram token/api_base",
                 "",
                 "",
             ),
@@ -1266,6 +1266,11 @@ impl Workbench {
                     Some(c) => ManagePrefill {
                         name: c.name,
                         sub: c.room.unwrap_or_default(),
+                        text: if c.config.as_object().is_some_and(|o| !o.is_empty()) {
+                            serde_json::to_string_pretty(&c.config).unwrap_or_default()
+                        } else {
+                            String::new()
+                        },
                         ..Default::default()
                     },
                     None => ManagePrefill::default(),
@@ -1542,7 +1547,7 @@ impl Workbench {
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
             ManageKind::Integration => self.save_integration(&form, &name, &sub),
-            ManageKind::Channel => self.save_channel(&form, &name, &sub),
+            ManageKind::Channel => self.save_channel(&form, &name, &sub, &text),
             ManageKind::Project => {
                 self.save_project(&form, &name, &sub, &text, &extra_a, &extra_b)
             }
@@ -1903,6 +1908,7 @@ impl Workbench {
         form: &ManageForm,
         name: &str,
         room: &str,
+        config_text: &str,
     ) -> Result<String, String> {
         let kind = form.channel_kind.unwrap_or(ChannelKind::Slack);
         let room = if room.trim().is_empty() {
@@ -1910,6 +1916,15 @@ impl Workbench {
         } else {
             Some(room.trim().to_string())
         };
+        let config: serde_json::Value = if config_text.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(config_text)
+                .map_err(|e| format!("配置 JSON 解析失败：{e}"))?
+        };
+        if !config.is_object() {
+            return Err("渠道配置必须是 JSON 对象".into());
+        }
         let channel = match &form.target {
             Some(id) => {
                 let id: teamai_core::ids::ChannelId =
@@ -1918,6 +1933,7 @@ impl Workbench {
                 c.name = name.to_string();
                 c.kind = kind;
                 c.room = room;
+                c.config = config;
                 c.enabled = form.enabled;
                 self.team
                     .update_channel(c)
@@ -1926,6 +1942,7 @@ impl Workbench {
             None => {
                 let mut c = Channel::new(self.team.workspace().id, kind, name);
                 c.room = room;
+                c.config = config;
                 c.enabled = form.enabled;
                 self.team
                     .create_channel(c)
@@ -1937,6 +1954,18 @@ impl Workbench {
             channel.name,
             if form.target.is_none() { "新建" } else { "更新" }
         ))
+    }
+
+    /// 用已验证保存的渠道配置发一条测试消息。
+    fn test_channel(&mut self, id: teamai_core::ids::ChannelId) {
+        let team = Arc::clone(&self.team);
+        let result = self.rt.block_on(async move {
+            team.notify_channel(id, "teamai 渠道测试消息").await
+        });
+        match result {
+            Ok(()) => self.say("测试消息已发送"),
+            Err(e) => self.say(format!("发送失败：{e}")),
+        }
     }
 
     fn save_project(
