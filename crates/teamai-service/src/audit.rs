@@ -20,4 +20,50 @@ impl Team {
             .store()
             .events_for_issue(issue_id, limit.clamp(1, 1000))?)
     }
+
+    /// 工作区最近事件，可按事件类型名过滤（如 `issue_created`）。
+    pub fn recent_events_kind(
+        &self,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> ServiceResult<Vec<DomainEvent>> {
+        let limit = limit.clamp(1, 500);
+        let Some(kind) = kind.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.recent_events(limit);
+        };
+        let events = self.recent_events(limit.max(500))?;
+        Ok(filter_events(events, Some(kind), limit))
+    }
+
+    /// 单任务事件流，可按事件类型名过滤。
+    pub fn issue_events_kind(
+        &self,
+        issue_id: IssueId,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> ServiceResult<Vec<DomainEvent>> {
+        let limit = limit.clamp(1, 1000);
+        let Some(kind) = kind.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.issue_events(issue_id, limit);
+        };
+        let issue = self.issue(issue_id)?;
+        if issue.workspace_id != self.workspace().id {
+            return Err(ServiceError::not_found("任务", issue_id));
+        }
+        let events = self.issue_events(issue_id, 1000)?;
+        Ok(filter_events(events, Some(kind), limit))
+    }
+}
+
+fn filter_events(
+    events: Vec<DomainEvent>,
+    kind: Option<&str>,
+    limit: usize,
+) -> Vec<DomainEvent> {
+    let mut out = events;
+    if let Some(kind) = kind {
+        out.retain(|e| e.kind.type_name().eq_ignore_ascii_case(kind));
+    }
+    out.truncate(limit);
+    out
 }

@@ -964,6 +964,11 @@ impl McpServer {
             .get("limit")
             .and_then(Value::as_u64)
             .unwrap_or(30) as usize;
+        let kind = args
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let events = match args
             .get("issue")
             .and_then(Value::as_str)
@@ -973,12 +978,12 @@ impl McpServer {
             Some(key) => {
                 let issue = self.find_issue(&json!({ "key": key }))?;
                 self.team
-                    .issue_events(issue.id, limit)
+                    .issue_events_kind(issue.id, limit, kind)
                     .map_err(|e| e.to_string())?
             }
             None => self
                 .team
-                .recent_events(limit)
+                .recent_events_kind(limit, kind)
                 .map_err(|e| e.to_string())?,
         };
         let rows: Vec<Value> = events
@@ -4369,7 +4374,8 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {
                     "limit": {"type": "integer", "description": "默认 30"},
-                    "issue": {"type": "string", "description": "任务 KEY，可选"}
+                    "issue": {"type": "string", "description": "任务 KEY，可选"},
+                    "kind": {"type": "string", "description": "按事件类型过滤，如 issue_created / comment_added / run_finished"}
                 }
             }
         },

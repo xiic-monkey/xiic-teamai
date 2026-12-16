@@ -187,6 +187,38 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// 事件类型名（序列化后的 snake_case 名称，用于过滤/展示）。
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::WorkspaceCreated { .. } => "workspace_created",
+            Self::MemberJoined { .. } => "member_joined",
+            Self::AgentStatusChanged { .. } => "agent_status_changed",
+            Self::RuntimeStatusChanged { .. } => "runtime_status_changed",
+            Self::IssueCreated { .. } => "issue_created",
+            Self::IssueStateChanged { .. } => "issue_state_changed",
+            Self::IssueAssigned { .. } => "issue_assigned",
+            Self::IssueUpdated { .. } => "issue_updated",
+            Self::CommentAdded { .. } => "comment_added",
+            Self::RunQueued { .. } => "run_queued",
+            Self::RunStatusChanged { .. } => "run_status_changed",
+            Self::Output { .. } => "output",
+            Self::Thought { .. } => "thought",
+            Self::ToolCall { .. } => "tool_call",
+            Self::PermissionRequested { .. } => "permission_requested",
+            Self::PermissionResolved { .. } => "permission_resolved",
+            Self::UsageUpdated { .. } => "usage_updated",
+            Self::RunFinished { .. } => "run_finished",
+            Self::ReviewSubmitted { .. } => "review_submitted",
+            Self::InboxReceived { .. } => "inbox_received",
+            Self::OverdueReminder { .. } => "overdue_reminder",
+            Self::AutopilotFired { .. } => "autopilot_fired",
+            Self::ChatThreadCreated { .. } => "chat_thread_created",
+            Self::ChatMessageAdded { .. } => "chat_message_added",
+            Self::System { .. } => "system",
+            Self::Error { .. } => "error",
+        }
+    }
+
     /// 落到运行日志时用哪种日志类型；不进日志的返回 None。
     pub fn as_log_kind(&self) -> Option<RunLogKind> {
         match self {

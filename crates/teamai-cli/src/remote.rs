@@ -1072,14 +1072,31 @@ impl Remote {
         self.block(self.get(&format!("/api/usage/issues?limit={limit}")))
     }
 
-    pub fn recent_events(&self, limit: usize) -> CliResult<Vec<DomainEvent>> {
-        self.block(self.get(&format!("/api/events?limit={limit}")))
+    pub fn recent_events_kind(
+        &self,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<DomainEvent>> {
+        let path = match kind {
+            Some(kind) => format!("/api/events?limit={limit}&kind={kind}"),
+            None => format!("/api/events?limit={limit}"),
+        };
+        self.block(self.get(&path))
     }
 
-    pub fn issue_events(&self, issue_id: IssueId, limit: usize) -> CliResult<Vec<DomainEvent>> {
-        self.block(self.get(&format!(
-            "/api/events?limit={limit}&issue={issue_id}"
-        )))
+    pub fn issue_events_kind(
+        &self,
+        issue_id: IssueId,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<DomainEvent>> {
+        let path = match kind {
+            Some(kind) => {
+                format!("/api/events?limit={limit}&issue={issue_id}&kind={kind}")
+            }
+            None => format!("/api/events?limit={limit}&issue={issue_id}"),
+        };
+        self.block(self.get(&path))
     }
 
     pub fn activities(&self, id: IssueId, limit: usize) -> CliResult<Vec<Activity>> {

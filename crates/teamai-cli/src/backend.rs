@@ -1197,17 +1197,26 @@ impl Ctx {
         }
     }
 
-    pub fn recent_events(&self, limit: usize) -> CliResult<Vec<DomainEvent>> {
+    pub fn recent_events_kind(
+        &self,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<DomainEvent>> {
         match self {
-            Self::Local(t) => Ok(t.recent_events(limit)?),
-            Self::Remote(r) => r.recent_events(limit),
+            Self::Local(t) => Ok(t.recent_events_kind(limit, kind)?),
+            Self::Remote(r) => r.recent_events_kind(limit, kind),
         }
     }
 
-    pub fn issue_events(&self, issue_id: IssueId, limit: usize) -> CliResult<Vec<DomainEvent>> {
+    pub fn issue_events_kind(
+        &self,
+        issue_id: IssueId,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<DomainEvent>> {
         match self {
-            Self::Local(t) => Ok(t.issue_events(issue_id, limit)?),
-            Self::Remote(r) => r.issue_events(issue_id, limit),
+            Self::Local(t) => Ok(t.issue_events_kind(issue_id, limit, kind)?),
+            Self::Remote(r) => r.issue_events_kind(issue_id, limit, kind),
         }
     }
 

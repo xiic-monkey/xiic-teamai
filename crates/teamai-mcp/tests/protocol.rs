@@ -956,6 +956,27 @@ fn 审计事件工具() {
             .iter()
             .all(|e| e["issue_id"].is_string())
     );
+
+    let created_only = call(
+        &server,
+        "teamai_events",
+        json!({"limit": 20, "kind": "issue_created"}),
+    );
+    assert_eq!(created_only["isError"], false, "{}", text_of(&created_only));
+    let created_only: Value = serde_json::from_str(&text_of(&created_only)).unwrap();
+    assert!(created_only["count"].as_u64().unwrap() >= 1);
+    assert!(created_only["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["kind"]["type"] == "issue_created"));
+    let empty = call(
+        &server,
+        "teamai_events",
+        json!({"issue": "MAIN-1", "kind": "comment_added"}),
+    );
+    let empty: Value = serde_json::from_str(&text_of(&empty)).unwrap();
+    assert_eq!(empty["count"], 0);
 }
 
 #[test]

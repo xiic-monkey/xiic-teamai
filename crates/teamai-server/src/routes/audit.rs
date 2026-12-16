@@ -15,6 +15,8 @@ pub struct EventQuery {
     pub limit: Option<usize>,
     /// 传任务编号时只看该任务的事件流。
     pub issue: Option<String>,
+    /// 只看指定事件类型（如 issue_created / run_finished）
+    pub kind: Option<String>,
 }
 
 pub async fn list(
@@ -22,9 +24,10 @@ pub async fn list(
     Query(q): Query<EventQuery>,
 ) -> Result<Json<Vec<DomainEvent>>, ApiError> {
     let limit = q.limit.unwrap_or(50);
+    let kind = non_empty(&q.kind);
     if let Some(raw) = non_empty(&q.issue) {
         let id: IssueId = parse_id(raw, "任务")?;
-        return Ok(Json(st.team.issue_events(id, limit)?));
+        return Ok(Json(st.team.issue_events_kind(id, limit, kind)?));
     }
-    Ok(Json(st.team.recent_events(limit)?))
+    Ok(Json(st.team.recent_events_kind(limit, kind)?))
 }

@@ -2605,12 +2605,13 @@ fn cmd_events(ctx: &Ctx, raw: &[String]) -> CliResult {
         .opt("--limit")
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(30);
+    let kind = args.opt("--kind");
     let events = match args.opt("--issue") {
         Some(key) => {
             let issue = backend::find_issue(ctx, &key)?;
-            ctx.issue_events(issue.id, limit)?
+            ctx.issue_events_kind(issue.id, limit, kind.as_deref())?
         }
-        None => ctx.recent_events(limit)?,
+        None => ctx.recent_events_kind(limit, kind.as_deref())?,
     };
     if events.is_empty() {
         println!("（没有事件）");
@@ -2844,7 +2845,7 @@ fn print_help() {
   logs <KEY>                      打印最近一次运行的日志
   usage [--by-agent | --by-issue [--limit N]]
                                   累计用量 / 按智能体 / 按任务分析
-  events [--limit N] [--issue KEY] 审计事件流（工作区最近事件或单任务事件）
+  events [--limit N] [--issue KEY] [--kind issue_created] 审计事件流（可按任务/事件类型过滤）
   mcp                             MCP 服务端（stdio），给 mcode/codex 等直接操作工作台
   serve [--addr 127.0.0.1:8787] [--token T]
                                   HTTP + WebSocket 服务端，给其他机器和 GUI 用

@@ -2050,6 +2050,21 @@ async fn 审计事件接口() {
         .iter()
         .all(|e| e["issue_id"] == issue.id.to_string()));
 
+    let created_events: Vec<Value> = s
+        .json_get("/api/events?limit=50&kind=issue_created")
+        .await;
+    assert!(!created_events.is_empty());
+    assert!(created_events
+        .iter()
+        .all(|e| e["kind"]["type"] == "issue_created"));
+    let by_kind: Vec<Value> = s
+        .json_get(&format!(
+            "/api/events?issue={}&kind=comment_added",
+            issue.id
+        ))
+        .await;
+    assert!(by_kind.is_empty());
+
     // 审计接口仅 owner/admin 可读
     let member = s
         .team
