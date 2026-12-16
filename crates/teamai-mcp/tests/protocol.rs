@@ -2076,3 +2076,44 @@ fn 全局搜索工具() {
     let none: Value = serde_json::from_str(&text_of(&none)).unwrap();
     assert_eq!(none["total"], 0);
 }
+
+#[test]
+fn 任务列表支持逾期筛选工具() {
+    let (team, server) = fixture("overdue-filter");
+    let overdue = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "逾期工具任务", "due_at": "2020-01-01"}),
+    );
+    assert_eq!(overdue["isError"], false, "{}", text_of(&overdue));
+    let future = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "未来工具任务", "due_at": "2999-01-01"}),
+    );
+    assert_eq!(future["isError"], false, "{}", text_of(&future));
+    let done = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "已关闭逾期任务", "due_at": "2020-01-01"}),
+    );
+    assert_eq!(done["isError"], false, "{}", text_of(&done));
+    let done_id = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "已关闭逾期任务")
+        .unwrap()
+        .id;
+    team.move_issue_to(
+        done_id,
+        teamai_core::workflow::StateCategory::Done,
+    )
+    .unwrap();
+
+    let listed = call(&server, "teamai_issue_list", json!({"overdue": true}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1, "{listed}");
+    assert_eq!(listed["issues"][0]["title"], "逾期工具任务");
+}

@@ -3457,6 +3457,37 @@ async fn feishu加密事件入站() {
 }
 
 #[tokio::test]
+async fn 任务列表支持逾期筛选() {
+    let s = start("overdue-filter").await;
+    let mut overdue = NewIssue::new("逾期任务");
+    overdue.due_at = Some(teamai_core::time::parse_date_ms("2020-01-01").unwrap());
+    let overdue = s.team.create_issue(overdue).unwrap();
+    let mut future = NewIssue::new("未来任务");
+    future.due_at = Some(teamai_core::time::parse_date_ms("2999-01-01").unwrap());
+    s.team.create_issue(future).unwrap();
+    let mut done = NewIssue::new("已完成逾期任务");
+    done.due_at = Some(teamai_core::time::parse_date_ms("2020-01-01").unwrap());
+    let done = s.team.create_issue(done).unwrap();
+    s.team
+        .move_issue_to(done.id, teamai_core::workflow::StateCategory::Done)
+        .unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("overdue", "1")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{body}");
+    assert_eq!(issues[0]["id"], overdue.id.to_string());
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

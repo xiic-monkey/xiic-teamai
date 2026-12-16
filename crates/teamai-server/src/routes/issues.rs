@@ -37,6 +37,8 @@ pub struct IssueQuery {
     pub search: Option<String>,
     /// 1 / true / yes
     pub open_only: Option<String>,
+    /// 只看已逾期且未关闭的任务
+    pub overdue: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -95,6 +97,7 @@ impl IssueQuery {
         }
         filter.search = non_empty(&self.search).map(|s| s.to_string());
         filter.open_only = flag(self.open_only.as_deref());
+        filter.overdue = flag(self.overdue.as_deref());
         filter.limit = self.limit;
         Ok(filter)
     }

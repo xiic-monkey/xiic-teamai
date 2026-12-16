@@ -876,6 +876,9 @@ impl Remote {
         if let Some(s) = &filter.search {
             pairs.push(("search".into(), s.clone()));
         }
+        if filter.overdue {
+            pairs.push(("overdue".into(), "1".into()));
+        }
         if let Some(p) = filter.project_id {
             pairs.push(("project".into(), p.to_string()));
         }

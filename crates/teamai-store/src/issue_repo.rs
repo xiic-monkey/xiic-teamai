@@ -35,6 +35,8 @@ pub struct IssueFilter {
     pub search: Option<String>,
     /// 只看未关闭的（Done / Cancelled 之外）
     pub open_only: bool,
+    /// 只看已过截止日期且未关闭的任务
+    pub overdue: bool,
     pub limit: Option<usize>,
 }
 
@@ -555,6 +557,11 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     if filter.search.is_some() {
         sql.push_str(" AND (i.title LIKE ? OR i.body LIKE ?)");
     }
+    if filter.overdue {
+        sql.push_str(
+            " AND i.due_at IS NOT NULL AND i.due_at < ? AND s.category NOT IN ('done','cancelled')",
+        );
+    }
     if filter.open_only {
         sql.push_str(" AND s.category NOT IN ('done','cancelled')");
     }
@@ -587,6 +594,9 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
         let like = format!("%{q}%");
         args.push(Value::Text(like.clone()));
         args.push(Value::Text(like));
+    }
+    if filter.overdue {
+        args.push(Value::Integer(teamai_core::time::now_ms()));
     }
     args
 }

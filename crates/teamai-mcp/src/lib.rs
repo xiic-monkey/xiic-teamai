@@ -234,6 +234,9 @@ impl McpServer {
         if args.get("open_only").and_then(Value::as_bool) == Some(true) {
             filter.open_only = true;
         }
+        if args.get("overdue").and_then(Value::as_bool) == Some(true) {
+            filter.overdue = true;
+        }
         if let Some(want) = args.get("state").and_then(Value::as_str) {
             let state = self.resolve_state(want)?;
             filter.state_ids = vec![state.id];
@@ -3521,6 +3524,7 @@ fn tool_list() -> Value {
                     "label": {"type": "string", "description": "标签名字或编号"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
+                    "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）"},
                     "limit": {"type": "integer", "description": "最多返回多少条，默认 50"}
                 }
