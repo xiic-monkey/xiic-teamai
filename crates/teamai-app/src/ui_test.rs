@@ -1419,6 +1419,14 @@ fn 设置页可编辑状态列名称与颜色(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(updated.name, "待处理");
     assert_eq!(updated.color, "#123456");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.move_state(todo.id, "up");
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert_eq!(team.states().unwrap()[0].id, todo.id);
 }
 
 #[gpui_kit::test]

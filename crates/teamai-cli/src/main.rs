@@ -2873,7 +2873,26 @@ fn cmd_state(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("{}  {}  {}", state.id, state.name, state.color);
             Ok(())
         }
-        Some(other) => Err(format!("未知子命令：state {other}（ls/edit）").into()),
+        Some("move") => {
+            let which = args
+                .pos(1)
+                .ok_or("用法：teamai state move <列名|id> <up|down>")?;
+            let direction = args
+                .pos(2)
+                .ok_or("用法：teamai state move <列名|id> <up|down>")?;
+            let id = resolve_state_id(ctx, &which)?;
+            let states = ctx.move_workflow_state(id, &direction)?;
+            println!(
+                "状态列顺序：{}",
+                states
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            );
+            Ok(())
+        }
+        Some(other) => Err(format!("未知子命令：state {other}（ls/edit/move）").into()),
     }
 }
 
@@ -3066,7 +3085,7 @@ fn print_help() {
   agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls
   runtime ls                      查看本机与远程运行时
-  state ls | state edit <列名|id> [--name 名字] [--color #hex]   查看/自定义状态列名与颜色
+  state ls | state edit <列名|id> [--name 名字] [--color #hex] | state move <列名|id> up|down   查看/编辑/调整状态列顺序
   runtime detect                  重新探测本机 provider CLI
 
   project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]

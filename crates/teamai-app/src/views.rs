@@ -5196,16 +5196,40 @@ impl Workbench {
                 for state in self.states.clone() {
                     let sid = state.id;
                     state_edit = state_edit.child(
-                        Button::new(ElementId::from(format!("edit-state-{}", sid)))
-                            .compact()
-                            .label(format!("编辑 {}", state.name))
-                            .on_click(cx.listener(move |this, _e, _w, cx| {
-                                this.open_manage(
-                                    ManageKind::State,
-                                    Some(sid.to_string()),
-                                    cx,
-                                );
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                Button::new(ElementId::from(format!("edit-state-{}", sid)))
+                                    .compact()
+                                    .label(format!("编辑 {}", state.name))
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.open_manage(
+                                            ManageKind::State,
+                                            Some(sid.to_string()),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new(ElementId::from(format!("move-state-{}-up", sid)))
+                                    .compact()
+                                    .label("↑")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.move_state(sid, "up");
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(ElementId::from(format!("move-state-{}-down", sid)))
+                                    .compact()
+                                    .label("↓")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.move_state(sid, "down");
+                                        cx.notify();
+                                    })),
+                            ),
                     );
                 }
                 blocks.push(state_edit.into_any_element());

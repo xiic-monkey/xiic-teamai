@@ -725,6 +725,32 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let direction = args
+            .get("direction")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if direction.is_some() && (name.is_some() || color.is_some()) {
+            return Err("direction 不能与 name/color 同时使用".into());
+        }
+        if let Some(direction) = direction {
+            let states = self
+                .team
+                .move_workflow_state(state.id, direction)
+                .map_err(|e| e.to_string())?;
+            let moved = states
+                .iter()
+                .find(|s| s.id == state.id)
+                .ok_or("移动后找不到状态列")?;
+            return Ok(json!({
+                "id": moved.id.to_string(),
+                "name": moved.name,
+                "category": enum_name(moved.category),
+                "color": moved.color,
+                "position": moved.position,
+                "order": states.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+            }));
+        }
         if name.is_none() && color.is_none() {
             return Err("至少提供 name 或 color".into());
         }
@@ -4092,13 +4118,14 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_state_update",
-            "description": "修改状态列名称或颜色；类别与状态机迁移规则不变。",
+            "description": "修改状态列名称或颜色，或用 direction=up/down 调整状态列顺序；类别与状态机迁移规则不变。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "state": {"type": "string", "description": "状态列名字、类别或编号"},
                     "name": {"type": "string", "description": "新列名（可选）"},
-                    "color": {"type": "string", "description": "新颜色 #RGB 或 #RRGGBB（可选）"}
+                    "color": {"type": "string", "description": "新颜色 #RGB 或 #RRGGBB（可选）"},
+                    "direction": {"type": "string", "enum": ["up", "down"], "description": "上下移动状态列（不能与 name/color 同时使用）"}
                 },
                 "required": ["state"]
             }

@@ -145,6 +145,17 @@ impl Remote {
         self.block(self.patch(&format!("/api/states/{id}"), body))
     }
 
+    pub fn move_workflow_state(
+        &self,
+        id: teamai_core::ids::StateId,
+        direction: &str,
+    ) -> CliResult<Vec<WorkflowState>> {
+        self.block(self.post(
+            &format!("/api/states/{id}/move"),
+            json!({ "direction": direction }),
+        ))
+    }
+
     pub fn members(&self) -> CliResult<Vec<Member>> {
         self.block(self.get("/api/members"))
     }

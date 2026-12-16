@@ -2962,6 +2962,21 @@ impl Workbench {
         Ok(format!("状态列已更新：{}", saved.name))
     }
 
+    pub(crate) fn move_state(&mut self, id: teamai_core::ids::StateId, direction: &str) {
+        match self.team.move_workflow_state(id, direction) {
+            Ok(states) => self.say(format!(
+                "状态列顺序：{}",
+                states
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            )),
+            Err(e) => self.say(format!("调整状态列失败：{e}")),
+        }
+        self.reload();
+    }
+
     fn save_label(&self, form: &ManageForm, name: &str, color: &str) -> Result<String, String> {
         let color = if color.is_empty() { "#8b8f96" } else { color };
         match &form.target {

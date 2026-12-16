@@ -147,6 +147,20 @@ pub async fn update_state(
     )?))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct MoveState {
+    pub direction: String,
+}
+
+pub async fn move_state(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<MoveState>,
+) -> Result<Json<Vec<WorkflowState>>, ApiError> {
+    let id = parse_id(&id, "状态列")?;
+    Ok(Json(st.team.move_workflow_state(id, &req.direction)?))
+}
+
 pub async fn members(State(st): State<AppState>) -> Result<Json<Vec<Member>>, ApiError> {
     Ok(Json(st.team.members()?))
 }

@@ -94,6 +94,17 @@ impl Ctx {
         }
     }
 
+    pub fn move_workflow_state(
+        &self,
+        id: teamai_core::ids::StateId,
+        direction: &str,
+    ) -> CliResult<Vec<WorkflowState>> {
+        match self {
+            Self::Local(t) => Ok(t.move_workflow_state(id, direction)?),
+            Self::Remote(r) => r.move_workflow_state(id, direction),
+        }
+    }
+
     pub fn members(&self) -> CliResult<Vec<Member>> {
         match self {
             Self::Local(t) => Ok(t.members()?),

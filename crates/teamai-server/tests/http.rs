@@ -2271,6 +2271,41 @@ async fn 状态列可修改名称与颜色() {
 
     let res = s
         .client
+        .post(format!("{}/api/states/{}/move", s.base, todo.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"direction": "up"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let moved: Vec<Value> = res.json().await.unwrap();
+    assert_eq!(moved[0]["id"], todo.id.to_string(), "{moved:?}");
+    assert_eq!(
+        moved[0]["category"],
+        json!("todo"),
+        "移动不改状态类别：{moved:?}"
+    );
+    let res = s
+        .client
+        .post(format!("{}/api/states/{}/move", s.base, todo.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"direction": "up"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    let res = s
+        .client
+        .post(format!("{}/api/states/{}/move", s.base, todo.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"direction": "sideways"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    let res = s
+        .client
         .patch(format!("{}/api/states/{}", s.base, todo.id))
         .bearer_auth(TOKEN)
         .json(&json!({"color": "red"}))

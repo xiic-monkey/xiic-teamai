@@ -2335,6 +2335,27 @@ fn 状态列可修改名称颜色工具() {
         json!({"state": "todo", "color": "red"}),
     );
     assert_eq!(bad["isError"], true);
+    let moved = call(
+        &server,
+        "teamai_state_update",
+        json!({"state": "todo", "direction": "up"}),
+    );
+    assert_eq!(moved["isError"], false, "{}", text_of(&moved));
+    let moved: Value = serde_json::from_str(&text_of(&moved)).unwrap();
+    assert_eq!(moved["order"][0], "待处理");
+    assert_eq!(moved["position"], 0);
+    let conflict = call(
+        &server,
+        "teamai_state_update",
+        json!({"state": "todo", "name": "x", "direction": "up"}),
+    );
+    assert_eq!(conflict["isError"], true);
+    let bad_direction = call(
+        &server,
+        "teamai_state_update",
+        json!({"state": "todo", "direction": "sideways"}),
+    );
+    assert_eq!(bad_direction["isError"], true);
 }
 
 #[test]

@@ -357,6 +357,45 @@ impl Team {
         Ok(state)
     }
 
+    /// 上移或下移状态列，并归一化顺序；返回移动后的全部状态列。
+    pub fn move_workflow_state(
+        &self,
+        id: teamai_core::ids::StateId,
+        direction: &str,
+    ) -> ServiceResult<Vec<WorkflowState>> {
+        let up = match direction.trim().to_ascii_lowercase().as_str() {
+            "up" | "上" | "上移" | "prev" | "left" => true,
+            "down" | "下" | "下移" | "next" | "right" => false,
+            other => {
+                return Err(ServiceError::invalid(format!(
+                    "未知移动方向：{other}（up/down）"
+                )));
+            }
+        };
+        let mut states = self.states()?;
+        let idx = states
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| ServiceError::not_found("状态列", id))?;
+        let target = if up {
+            idx.checked_sub(1)
+                .ok_or_else(|| ServiceError::invalid("状态列已经在最前面"))?
+        } else if idx + 1 < states.len() {
+            idx + 1
+        } else {
+            return Err(ServiceError::invalid("状态列已经在最后面"));
+        };
+        states.swap(idx, target);
+        for (pos, state) in states.iter_mut().enumerate() {
+            let position = pos as i32;
+            if state.position != position {
+                state.position = position;
+                self.store().update_state(state)?;
+            }
+        }
+        Ok(states)
+    }
+
     pub fn state(&self, id: StateId) -> ServiceResult<WorkflowState> {
         self.states()?
             .into_iter()
