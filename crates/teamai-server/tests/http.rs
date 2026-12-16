@@ -2193,6 +2193,159 @@ async fn webhook渠道推送与事件通知() {
     assert_eq!(rx.try_recv().ok().is_some(), false);
 }
 
+async fn start_hook_at(
+    path: &'static str,
+) -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<Value>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let hook = axum::Router::new().route(
+        path,
+        axum::routing::post(move |axum::Json(payload): axum::Json<Value>| {
+            let tx = tx.clone();
+            async move {
+                let _ = tx.send(payload);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, hook).await;
+    });
+    (format!("http://{addr}"), rx)
+}
+
+async fn create_channel(
+    s: &Served,
+    kind: teamai_core::integration::ChannelKind,
+    name: &str,
+    room: Option<String>,
+    config: Value,
+) -> teamai_core::integration::Channel {
+    let mut channel = teamai_core::integration::Channel::new(s.team.workspace().id, kind, name);
+    channel.room = room;
+    channel.config = config;
+    s.team.create_channel(channel).unwrap()
+}
+
+async fn notify(
+    s: &Served,
+    channel: &teamai_core::integration::Channel,
+    text: &str,
+) -> reqwest::Response {
+    s.client
+        .post(format!("{}/api/channels/{}/notify", s.base, channel.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "text": text }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn 多平台渠道出站格式() {
+    use teamai_core::integration::ChannelKind as K;
+
+    let s = start("channel-platform-formats").await;
+
+    let (slack_base, mut slack_rx) = start_hook_at("/slack").await;
+    let slack = create_channel(
+        &s,
+        K::Slack,
+        "Slack",
+        Some(format!("{slack_base}/slack")),
+        json!({}),
+    )
+    .await;
+    let res = notify(&s, &slack, "Slack 消息").await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload = tokio::time::timeout(Duration::from_secs(3), slack_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payload, json!({ "text": "Slack 消息" }));
+
+    let (feishu_base, mut feishu_rx) = start_hook_at("/feishu").await;
+    let feishu = create_channel(
+        &s,
+        K::Feishu,
+        "飞书",
+        Some(format!("{feishu_base}/feishu")),
+        json!({}),
+    )
+    .await;
+    let res = notify(&s, &feishu, "飞书消息").await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload = tokio::time::timeout(Duration::from_secs(3), feishu_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payload["msg_type"], "text");
+    assert_eq!(payload["content"]["text"], "飞书消息");
+
+    let (dd_base, mut dd_rx) = start_hook_at("/dingtalk").await;
+    let dingtalk = create_channel(
+        &s,
+        K::DingTalk,
+        "钉钉",
+        Some(format!("{dd_base}/dingtalk")),
+        json!({}),
+    )
+    .await;
+    let res = notify(&s, &dingtalk, "钉钉消息").await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload = tokio::time::timeout(Duration::from_secs(3), dd_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payload["msgtype"], "text");
+    assert_eq!(payload["text"]["content"], "钉钉消息");
+
+    let (wc_base, mut wc_rx) = start_hook_at("/wecom").await;
+    let wecom = create_channel(
+        &s,
+        K::WeCom,
+        "企微",
+        Some(format!("{wc_base}/wecom")),
+        json!({}),
+    )
+    .await;
+    let res = notify(&s, &wecom, "企微消息").await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload = tokio::time::timeout(Duration::from_secs(3), wc_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payload["msgtype"], "text");
+    assert_eq!(payload["text"]["content"], "企微消息");
+
+    let (tg_base, mut tg_rx) = start_hook_at("/botabc/sendMessage").await;
+    let telegram = create_channel(
+        &s,
+        K::Telegram,
+        "TG",
+        Some("12345".into()),
+        json!({ "token": "abc", "api_base": tg_base }),
+    )
+    .await;
+    let res = notify(&s, &telegram, "TG 消息").await;
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload = tokio::time::timeout(Duration::from_secs(3), tg_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(payload["chat_id"], "12345");
+    assert_eq!(payload["text"], "TG 消息");
+
+    // 微信没有官方群机器人出站
+    let wechat = create_channel(&s, K::WeChat, "微信", Some("room".into()), json!({})).await;
+    let res = notify(&s, &wechat, "不支持").await;
+    assert_eq!(res.status(), 400);
+}
+
 #[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
