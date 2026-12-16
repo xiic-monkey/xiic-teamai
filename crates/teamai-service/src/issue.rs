@@ -475,6 +475,9 @@ impl Team {
         if agent.name.trim().is_empty() {
             return Err(ServiceError::invalid("智能体名字不能为空"));
         }
+        if let Some(runtime_id) = agent.runtime_id {
+            self.ensure_runtime(runtime_id)?;
+        }
         self.store().insert_agent(&agent)?;
         let member = teamai_core::org::Member::agent(
             self.workspace().id,

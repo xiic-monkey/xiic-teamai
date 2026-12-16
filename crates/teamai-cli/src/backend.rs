@@ -15,11 +15,17 @@ use teamai_core::agent::AgentStatus;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
-use teamai_core::ids::{ChatThreadId, IssueId, MemberId, ProjectId, RunId, SquadId, StateId};
-use teamai_core::issue::{Activity, Comment, Issue};
-use teamai_core::org::{Member, Squad};
-use teamai_core::project::Project;
-use teamai_core::usage::Usage;
+use teamai_core::ids::{
+    ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId,
+    RuntimeId, SquadId, StateId,
+};
+use teamai_core::integration::{
+    Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
+};
+use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
+use teamai_core::org::{Invitation, Member, MemberToken, Role, Squad};
+use teamai_core::project::{Project, ProjectDoc};
+use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, Team};
 use teamai_store::IssueFilter;
@@ -66,6 +72,92 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.members()?),
             Self::Remote(r) => r.members(),
+        }
+    }
+
+    pub fn create_member(
+        &self,
+        name: &str,
+        email: Option<String>,
+        role: Role,
+    ) -> CliResult<Member> {
+        match self {
+            Self::Local(t) => Ok(t.create_member(name, email, role)?),
+            Self::Remote(r) => r.create_member(name, email, role),
+        }
+    }
+
+    pub fn update_member(&self, member: Member) -> CliResult<Member> {
+        match self {
+            Self::Local(t) => Ok(t.update_member(member)?),
+            Self::Remote(r) => r.update_member(member),
+        }
+    }
+
+    pub fn delete_member(&self, id: MemberId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_member(id)?),
+            Self::Remote(r) => r.delete_member(id),
+        }
+    }
+
+    pub fn invitations(&self) -> CliResult<Vec<Invitation>> {
+        match self {
+            Self::Local(t) => Ok(t.invitations()?),
+            Self::Remote(r) => r.invitations(),
+        }
+    }
+
+    pub fn invite(&self, email: &str, role: Role) -> CliResult<Invitation> {
+        match self {
+            Self::Local(t) => Ok(t.invite(email, role)?),
+            Self::Remote(r) => r.invite(email, role),
+        }
+    }
+
+    pub fn accept_invitation(
+        &self,
+        id: teamai_core::ids::InvitationId,
+        name: &str,
+    ) -> CliResult<Member> {
+        match self {
+            Self::Local(t) => Ok(t.accept_invitation(id, name)?),
+            Self::Remote(r) => r.accept_invitation(id, name),
+        }
+    }
+
+    pub fn revoke_invitation(
+        &self,
+        id: teamai_core::ids::InvitationId,
+    ) -> CliResult<Invitation> {
+        match self {
+            Self::Local(t) => Ok(t.revoke_invitation(id)?),
+            Self::Remote(r) => r.revoke_invitation(id),
+        }
+    }
+
+    pub fn member_tokens(&self) -> CliResult<Vec<MemberToken>> {
+        match self {
+            Self::Local(t) => Ok(t.member_tokens()?),
+            Self::Remote(r) => r.member_tokens(),
+        }
+    }
+
+    pub fn create_member_token(
+        &self,
+        member_id: MemberId,
+        name: &str,
+    ) -> CliResult<(MemberToken, String)> {
+        match self {
+            Self::Local(t) => Ok(t.create_member_token(member_id, name)?),
+            Self::Remote(r) => r.create_member_token(member_id, name),
+        }
+    }
+
+    pub fn revoke_member_token(&self, id: teamai_core::ids::TokenId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.revoke_member_token(id)?),
+            Self::Remote(r) => r.revoke_member_token(id),
         }
     }
 
@@ -158,6 +250,7 @@ impl Ctx {
         model: Option<String>,
         system_prompt: Option<String>,
         max_concurrency: Option<u32>,
+        runtime_id: Option<RuntimeId>,
     ) -> CliResult<Agent> {
         match self {
             Self::Local(t) => {
@@ -169,9 +262,17 @@ impl Ctx {
                 if let Some(n) = max_concurrency {
                     agent.max_concurrency = n.max(1);
                 }
+                agent.runtime_id = runtime_id;
                 Ok(t.create_agent(agent)?)
             }
-            Self::Remote(r) => r.create_agent(name, provider, model, system_prompt, max_concurrency),
+            Self::Remote(r) => r.create_agent(
+                name,
+                provider,
+                model,
+                system_prompt,
+                max_concurrency,
+                runtime_id,
+            ),
         }
     }
 
@@ -198,6 +299,67 @@ impl Ctx {
                 Ok(t.create_project(project)?)
             }
             Self::Remote(r) => r.create_project(name, key, repo_url),
+        }
+    }
+
+    // ------------------------------------------------------------ 项目文档
+
+    pub fn project_docs(
+        &self,
+        project_id: ProjectId,
+    ) -> CliResult<Vec<ProjectDoc>> {
+        match self {
+            Self::Local(t) => Ok(t.project_docs(project_id)?),
+            Self::Remote(r) => r.project_docs(project_id),
+        }
+    }
+
+    /// 按文档编号在所有项目里找一个文档，方便 CLI 直接按 id 操作。
+    pub fn find_project_doc(
+        &self,
+        doc_id: teamai_core::ids::DocId,
+    ) -> CliResult<ProjectDoc> {
+        for project in self.projects()? {
+            if let Some(doc) = self
+                .project_docs(project.id)?
+                .into_iter()
+                .find(|d| d.id == doc_id)
+            {
+                return Ok(doc);
+            }
+        }
+        Err(format!("找不到文档 {doc_id}").into())
+    }
+
+    pub fn create_project_doc(
+        &self,
+        project_id: ProjectId,
+        title: &str,
+        body: &str,
+    ) -> CliResult<ProjectDoc> {
+        match self {
+            Self::Local(t) => Ok(t.create_project_doc(ProjectDoc::new(
+                project_id, title, body,
+            ))?),
+            Self::Remote(r) => r.create_project_doc(project_id, title, body),
+        }
+    }
+
+    pub fn update_project_doc(&self, doc: ProjectDoc) -> CliResult<ProjectDoc> {
+        match self {
+            Self::Local(t) => Ok(t.update_project_doc(doc)?),
+            Self::Remote(r) => r.update_project_doc(doc),
+        }
+    }
+
+    pub fn delete_project_doc(
+        &self,
+        project_id: ProjectId,
+        doc_id: teamai_core::ids::DocId,
+    ) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_project_doc(project_id, doc_id)?),
+            Self::Remote(r) => r.delete_project_doc(project_id, doc_id),
         }
     }
 
@@ -247,6 +409,7 @@ impl Ctx {
         name: &str,
         prompt: &str,
         cron_expr: Option<String>,
+        webhook: bool,
         project_id: Option<ProjectId>,
         agent_id: Option<teamai_core::ids::AgentId>,
         squad_id: Option<SquadId>,
@@ -261,13 +424,17 @@ impl Ctx {
                 if let Some(expr) = cron_expr {
                     auto.trigger = teamai_core::automation::TriggerKind::Cron;
                     auto.cron_expr = Some(expr);
+                } else if webhook {
+                    auto.trigger = teamai_core::automation::TriggerKind::Webhook;
                 }
                 auto.project_id = project_id;
                 auto.agent_id = agent_id;
                 auto.squad_id = squad_id;
                 Ok(t.create_autopilot(auto)?)
             }
-            Self::Remote(r) => r.create_autopilot(name, prompt, cron_expr, project_id, agent_id, squad_id),
+            Self::Remote(r) => r.create_autopilot(
+                name, prompt, cron_expr, webhook, project_id, agent_id, squad_id,
+            ),
         }
     }
 
@@ -299,6 +466,178 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.remove_squad_member(id, member)?),
             Self::Remote(r) => r.remove_squad_member(id, member),
+        }
+    }
+
+    // ------------------------------------------------------------ 集成 / 渠道 / PR
+
+    pub fn integrations(&self) -> CliResult<Vec<Integration>> {
+        match self {
+            Self::Local(t) => Ok(t.integrations()?),
+            Self::Remote(r) => r.integrations(),
+        }
+    }
+
+    pub fn create_integration(
+        &self,
+        name: &str,
+        kind: IntegrationKind,
+        base_url: Option<String>,
+    ) -> CliResult<Integration> {
+        match self {
+            Self::Local(t) => {
+                let mut i = Integration::new(t.workspace().id, kind, name);
+                i.base_url = base_url;
+                Ok(t.create_integration(i)?)
+            }
+            Self::Remote(r) => r.create_integration(name, kind, base_url),
+        }
+    }
+
+    pub fn update_integration(&self, integration: Integration) -> CliResult<Integration> {
+        match self {
+            Self::Local(t) => Ok(t.update_integration(integration)?),
+            Self::Remote(r) => r.update_integration(integration),
+        }
+    }
+
+    pub fn delete_integration(&self, id: IntegrationId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_integration(id)?),
+            Self::Remote(r) => r.delete_integration(id),
+        }
+    }
+
+    pub fn channels(&self) -> CliResult<Vec<Channel>> {
+        match self {
+            Self::Local(t) => Ok(t.channels()?),
+            Self::Remote(r) => r.channels(),
+        }
+    }
+
+    pub fn create_channel(
+        &self,
+        name: &str,
+        kind: ChannelKind,
+        room: Option<String>,
+        enabled: bool,
+    ) -> CliResult<Channel> {
+        match self {
+            Self::Local(t) => {
+                let mut c = Channel::new(t.workspace().id, kind, name);
+                c.room = room;
+                c.enabled = enabled;
+                Ok(t.create_channel(c)?)
+            }
+            Self::Remote(r) => r.create_channel(name, kind, room, enabled),
+        }
+    }
+
+    pub fn update_channel(&self, channel: Channel) -> CliResult<Channel> {
+        match self {
+            Self::Local(t) => Ok(t.update_channel(channel)?),
+            Self::Remote(r) => r.update_channel(channel),
+        }
+    }
+
+    pub fn delete_channel(&self, id: ChannelId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_channel(id)?),
+            Self::Remote(r) => r.delete_channel(id),
+        }
+    }
+
+    pub fn pull_requests(&self, issue_id: IssueId) -> CliResult<Vec<PullRequest>> {
+        match self {
+            Self::Local(t) => Ok(t.pull_requests(issue_id)?),
+            Self::Remote(r) => r.pull_requests(issue_id),
+        }
+    }
+
+    pub fn link_pull_request(
+        &self,
+        issue_id: IssueId,
+        provider: &str,
+        number: i64,
+        url: &str,
+        integration_id: Option<IntegrationId>,
+        head: Option<String>,
+        base: Option<String>,
+    ) -> CliResult<PullRequest> {
+        match self {
+            Self::Local(t) => {
+                let mut pr = PullRequest::new(issue_id, provider, number, url);
+                pr.integration_id = integration_id;
+                pr.head = head;
+                pr.base = base;
+                Ok(t.link_pull_request(pr)?)
+            }
+            Self::Remote(r) => r.link_pull_request(
+                issue_id,
+                provider,
+                number,
+                url,
+                integration_id,
+                head,
+                base,
+            ),
+        }
+    }
+
+    pub fn update_pull_request_status(
+        &self,
+        issue_id: IssueId,
+        pr_id: PullRequestId,
+        status: PullRequestStatus,
+    ) -> CliResult<PullRequest> {
+        match self {
+            Self::Local(t) => Ok(t.update_pull_request_status(issue_id, pr_id, status)?),
+            Self::Remote(r) => r.update_pull_request_status(issue_id, pr_id, status),
+        }
+    }
+
+    pub fn unlink_pull_request(&self, issue_id: IssueId, pr_id: PullRequestId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.unlink_pull_request(issue_id, pr_id)?),
+            Self::Remote(r) => r.unlink_pull_request(issue_id, pr_id),
+        }
+    }
+
+    pub fn issue_relations(&self, issue_id: IssueId) -> CliResult<Vec<IssueRelation>> {
+        match self {
+            Self::Local(t) => Ok(t.issue_relations(issue_id)?),
+            Self::Remote(r) => r.issue_relations(issue_id),
+        }
+    }
+
+    pub fn add_issue_relation(
+        &self,
+        from: IssueId,
+        to: IssueId,
+        kind: RelationKind,
+    ) -> CliResult<IssueRelation> {
+        match self {
+            Self::Local(t) => Ok(t.add_issue_relation(from, to, kind)?),
+            Self::Remote(r) => r.add_issue_relation(from, to, kind),
+        }
+    }
+
+    pub fn remove_issue_relation(
+        &self,
+        from: IssueId,
+        to: IssueId,
+        kind: RelationKind,
+    ) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.remove_issue_relation(from, to, kind)?),
+            Self::Remote(r) => r.remove_issue_relation(from, to, kind),
+        }
+    }
+
+    pub fn open_blockers(&self, issue_id: IssueId) -> CliResult<Vec<IssueId>> {
+        match self {
+            Self::Local(t) => Ok(t.open_blockers(issue_id)?),
+            Self::Remote(r) => r.open_blockers(issue_id),
         }
     }
 
@@ -431,6 +770,20 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.usage_total()?),
             Self::Remote(r) => r.usage(),
+        }
+    }
+
+    pub fn usage_by_agent(&self) -> CliResult<Vec<AgentUsage>> {
+        match self {
+            Self::Local(t) => Ok(t.usage_by_agent()?),
+            Self::Remote(r) => r.usage_by_agent(),
+        }
+    }
+
+    pub fn usage_by_issue(&self, limit: usize) -> CliResult<Vec<IssueUsage>> {
+        match self {
+            Self::Local(t) => Ok(t.usage_by_issue(limit)?),
+            Self::Remote(r) => r.usage_by_issue(limit),
         }
     }
 

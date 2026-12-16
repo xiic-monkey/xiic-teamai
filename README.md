@@ -1,0 +1,170 @@
+# teamai
+
+用 **Rust + gpui-kit** 复刻 Multica 核心体验的团队协作工作台：把人类同事和 AI Agent 放进同一个工作区，任务像分给同事一样交给 Agent，Agent 自己领活、汇报进展、请求权限，跑完交回待评审，人拍板才算完成。
+
+## 功能概览
+
+| 能力 | 状态 |
+|---|---|
+| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌，HTTP 层按角色限制读/写/管理操作 |
+| 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、标签 |
+| 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领 |
+| 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
+| 项目与项目文档 | 项目短码 `KEY-N` 编号；项目文档作为长期上下文拼进 Agent 提示词 |
+| 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
+| 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测 |
+| 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
+| 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
+| Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`） |
+| 聊天与收件箱 | 工作区会话、`@智能体` 从聊天派活、未读计数与已读处理 |
+| 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
+| 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；PR 状态可在任务详情查看 |
+| CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务、小队、文档、成员、集成、PR、日志与用量 |
+| 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗） |
+
+## 架构
+
+Rust workspace（edition 2024，最低 Rust 1.88）：
+
+| Crate | 职责 |
+|---|---|
+| `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v5） |
+| `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
+| `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
+| `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
+| `teamai-server` | axum HTTP API + `/ws` 事件流 + `/runtime/ws` 远程 daemon 通道；单 Bearer Token 鉴权 |
+| `teamai-daemon` | 远程 runtime：连服务端、拉 ACP 会话、转发权限请求、整批回传结果与日志 |
+| `teamai-cli` | `teamai` 二进制：命令行入口，支持本地与 `--server` 模式 |
+| `teamai-mcp` | MCP stdio 服务端，手写 JSON-RPC |
+| `teamai-app` | `teamai-app` 二进制：gpui-kit 桌面工作台 |
+
+数据默认存放在 `~/.teamai/teamai.db`（可用 `--db` 指定）；worktree 默认在 `.teamai/worktrees`。
+
+## 快速开始
+
+### 依赖
+
+- Rust 1.88+
+- Linux 桌面端需要系统开发库（Debian/Ubuntu 示例）：
+  ```bash
+  sudo apt-get install -y pkg-config libfreetype6-dev libfontconfig1-dev \
+    libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev
+  ```
+- 运行 `mcode` / `codex` / `claude` 预设需要本机有 `npx` 与网络；原生 CLI 预设需要对应命令在 `PATH` 中。
+
+### 构建与测试
+
+```bash
+cargo test --workspace --no-fail-fast
+cargo build --release
+```
+
+### 命令行
+
+```bash
+# 工作区与任务
+teamai workspace
+teamai issue new "修登录超时" --body "复现步骤..." --priority high
+teamai issue ls [--open] [--search 登录] [--project MAIN] [--squad 后端组]
+teamai issue show 1
+teamai issue move 1 in_progress
+teamai issue assign 1 小王
+
+# 智能体
+teamai agent new 小码 --provider mcode [--model ...] [--concurrency 2] [--runtime <运行时id|local>]
+teamai agent ls
+
+# 项目与文档
+teamai project new "团队工作台" TEAM
+teamai project doc-new TEAM "架构说明" --body "前端只读 SQLite"
+teamai project docs TEAM
+teamai project doc-edit <文档id> --body "更新内容"
+teamai project doc-rm <文档id>
+
+# 成员与邀请
+teamai member new 小王 --email wang@example.com --role admin
+teamai member invite guest@example.com --role viewer
+teamai member invitations
+teamai member accept <邀请id> 访客
+teamai member revoke <邀请id>
+teamai token new 小王 --name "个人 CLI"
+teamai token ls
+teamai token rm <令牌id>
+
+# 小队与 Autopilot
+teamai squad new 后端组 --leader 我 --desc "服务端"
+teamai squad add-member 后端组 小码
+teamai autopilot new 每日巡检 --prompt "检查构建失败" --cron "0 9 * * *"
+teamai autopilot new 外部通知 --prompt "处理外部事件" --webhook
+teamai autopilot fire <autopilot id>
+
+# 集成、渠道与 PR 回链
+teamai integration new GitHub github --base-url https://api.github.com
+teamai channel new 研发群 slack --room "#dev" --enable
+teamai issue pr-add 1 github 12 https://github.com/a/b/pull/12
+teamai issue pr-status 1 <pr_id> merged
+
+# 用量
+teamai usage
+teamai usage --by-agent
+teamai usage --by-issue --limit 10
+
+# MCP stdio 服务端
+teamai mcp
+```
+
+### HTTP 服务端与远程 daemon
+
+```bash
+# 启动服务端（令牌至少 8 个字符，也可用 TEAMAI_TOKEN）
+teamai serve --addr 127.0.0.1:8787 --token <TOKEN>
+
+# 另一台机器作为远程 runtime 接入
+TEAMAI_PROVIDER_MYAGENT="my-agent --acp" \
+teamai-daemon --server http://127.0.0.1:8787 --token <TOKEN> \
+  --provider myagent --name 构建机 --repo /path/to/repo
+
+# CLI 远程模式
+export TEAMAI_TOKEN=<TOKEN>
+teamai --server http://127.0.0.1:8787 issue ls
+```
+
+服务端接口：
+- `GET /health` 免鉴权
+- 其余 `/api/*` 需要 `Authorization: Bearer <TOKEN>`（或 `X-Teamai-Token`）；`<TOKEN>` 可以是主令牌（等同 owner），也可以是人类成员的个人令牌（按成员角色鉴权）
+- `/ws?token=<TOKEN>` 实时领域事件；`/runtime/ws` 给 daemon 用
+- `POST /webhooks/autopilots/{id}` 用每台 Autopilot 自己的 `X-Teamai-Secret`（或 `?secret=`）触发
+- 用量分析：`GET /api/usage/agents`、`GET /api/usage/issues?limit=N`、`GET /api/usage/issues/{id}`
+- 运行时探测：`POST /api/runtimes/detect`
+
+### 桌面端
+
+```bash
+cargo run -p teamai-app
+```
+
+启动直接使用本机 SQLite 与同一套 service 层；看板、收件箱、聊天、智能体与设置页均可操作。
+
+## 使用自定义 Agent（任意 ACP 服务）
+
+内置预设之外，把启动命令放进环境变量即可：
+
+```bash
+export TEAMAI_PROVIDER_MYAGENT="my-agent --acp"
+# 环境变量名规则：TEAMAI_PROVIDER_<名字大写，连字符换下划线>
+```
+
+创建智能体时 `--provider myagent` 即可。内置预设命令见 [`crates/teamai-acp/src/lib.rs`](crates/teamai-acp/src/lib.rs)。
+
+## 当前边界
+
+- 集成 / 渠道目前是配置对象、PR 手动回链与 CRUD，不包含真实 OAuth 授权、拉取 PR 或向外部群推送消息。
+- ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
+- 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成等）；尚未实现每成员可运行 agent 的细粒度访问范围。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
+- 多工作区表结构已具备，但 CLI/服务端/桌面端当前固定使用默认工作区。
+
+## License
+
+Apache-2.0，见 [LICENSE](LICENSE)。

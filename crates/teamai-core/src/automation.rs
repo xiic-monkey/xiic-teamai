@@ -94,6 +94,13 @@ impl Autopilot {
         Ok(())
     }
 
+    /// 生成并保存一个新的 webhook 密钥。返回明文供配置/展示。
+    pub fn rotate_webhook_secret(&mut self) -> String {
+        let secret = format!("whsec_{}", uuid::Uuid::new_v4().simple());
+        self.webhook_secret = Some(secret.clone());
+        secret
+    }
+
     /// 这次触发生成的任务标题。
     pub fn issue_title(&self) -> String {
         format!("{} · {}", self.name, crate::time::format_datetime(now_ms()))

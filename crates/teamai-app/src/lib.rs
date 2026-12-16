@@ -23,10 +23,12 @@ use teamai_core::ids::{AgentId, ChatThreadId, LabelId, MemberId, ProjectId, Squa
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{Run, RunLogEntry};
 use teamai_core::ids::IssueId;
-use teamai_core::integration::{Channel, Integration};
-use teamai_core::issue::{Comment, Issue, IssuePriority, Label};
-use teamai_core::org::{Member, Skill, Squad};
-use teamai_core::project::Project;
+use teamai_core::integration::{
+    Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
+};
+use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
+use teamai_core::org::{Invitation, Member, Role, Skill, Squad};
+use teamai_core::project::{Project, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
 
@@ -93,7 +95,9 @@ impl DetailTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
+    Members,
     Projects,
+    Docs,
     Labels,
     Skills,
     Squads,
@@ -107,7 +111,9 @@ impl SettingsTab {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::General => "常规",
+            Self::Members => "成员",
             Self::Projects => "项目",
+            Self::Docs => "项目文档",
             Self::Labels => "标签",
             Self::Skills => "技能",
             Self::Squads => "小队",
@@ -119,10 +125,12 @@ impl SettingsTab {
     }
 
     /// 侧边栏里按这个顺序排。
-    pub(crate) fn all() -> [SettingsTab; 9] {
+    pub(crate) fn all() -> [SettingsTab; 11] {
         [
             Self::General,
+            Self::Members,
             Self::Projects,
+            Self::Docs,
             Self::Labels,
             Self::Skills,
             Self::Squads,
@@ -138,7 +146,12 @@ impl SettingsTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageKind {
     Agent,
+    Member,
+    Invite,
+    Integration,
+    Channel,
     Project,
+    Doc,
     Label,
     Skill,
     Squad,
@@ -149,7 +162,12 @@ impl ManageKind {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Agent => "智能体",
+            Self::Member => "成员",
+            Self::Invite => "邀请",
+            Self::Integration => "代码托管集成",
+            Self::Channel => "聊天渠道",
             Self::Project => "项目",
+            Self::Doc => "文档",
             Self::Label => "标签",
             Self::Skill => "技能",
             Self::Squad => "小队",
@@ -161,7 +179,12 @@ impl ManageKind {
     pub(crate) fn create_verb(&self) -> &'static str {
         match self {
             Self::Agent => "新建智能体",
+            Self::Member => "添加成员",
+            Self::Invite => "发邀请",
+            Self::Integration => "新建集成",
+            Self::Channel => "新建渠道",
             Self::Project => "新建项目",
+            Self::Doc => "新建文档",
             Self::Label => "新建标签",
             Self::Skill => "新建技能",
             Self::Squad => "新建小队",
@@ -192,6 +215,18 @@ pub(crate) struct ManageForm {
     pub(crate) agent: Option<AgentId>,
     /// Autopilot 挂的小队。
     pub(crate) squad: Option<SquadId>,
+    /// Autopilot 是否走 Webhook 触发。
+    pub(crate) webhook: bool,
+    /// 成员管理选中的角色。
+    pub(crate) role: Option<Role>,
+    /// 集成管理选中的类型。
+    pub(crate) integration_kind: Option<IntegrationKind>,
+    /// 渠道管理选中的类型。
+    pub(crate) channel_kind: Option<ChannelKind>,
+    /// 集成/渠道是否启用。
+    pub(crate) enabled: bool,
+    /// 智能体绑定的运行时；None 表示本机默认。
+    pub(crate) agent_runtime: Option<teamai_core::ids::RuntimeId>,
     /// 小队队长。
     pub(crate) leader: Option<MemberId>,
     /// 小队成员。
@@ -276,6 +311,10 @@ pub struct Workbench {
     pub(crate) runtimes: Vec<Runtime>,
     pub(crate) integrations: Vec<Integration>,
     pub(crate) channels: Vec<Channel>,
+    /// 工作区邀请（随 reload 刷新）。
+    pub(crate) invitations: Vec<Invitation>,
+    /// 所有项目挂的上下文文档（随 reload 刷新）。
+    pub(crate) project_docs: Vec<ProjectDoc>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -300,6 +339,11 @@ pub struct Workbench {
     pub(crate) new_squad: Option<SquadId>,
     pub(crate) comment_box: Option<Entity<TextareaState>>,
     pub(crate) comments: Vec<Comment>,
+    /// 当前选中任务关联的 PR 回链。
+    pub(crate) pull_requests: Vec<PullRequest>,
+    /// 当前选中任务的关系与未完成阻塞。
+    pub(crate) relations: Vec<IssueRelation>,
+    pub(crate) blockers: Vec<IssueId>,
     /// 顶栏搜索框。
     pub(crate) search_box: Option<Entity<InputState>>,
     /// 每个会话的消息条数（侧边栏要显示）。
@@ -344,6 +388,9 @@ impl Workbench {
             new_squad: None,
             comment_box: None,
             comments: Vec::new(),
+            pull_requests: Vec::new(),
+            relations: Vec::new(),
+            blockers: Vec::new(),
             threads: Vec::new(),
             active_thread: None,
             chat_messages: Vec::new(),
@@ -362,6 +409,8 @@ impl Workbench {
             runtimes: Vec::new(),
             integrations: Vec::new(),
             channels: Vec::new(),
+            invitations: Vec::new(),
+            project_docs: Vec::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -412,6 +461,12 @@ impl Workbench {
         self.runtimes = self.team.runtimes().unwrap_or_default();
         self.integrations = self.team.integrations().unwrap_or_default();
         self.channels = self.team.channels().unwrap_or_default();
+        self.invitations = self.team.invitations().unwrap_or_default();
+        self.project_docs = self
+            .projects
+            .iter()
+            .flat_map(|p| self.team.project_docs(p.id).unwrap_or_default())
+            .collect();
         self.thread_counts = self
             .threads
             .iter()
@@ -448,10 +503,16 @@ impl Workbench {
             self.latest_run = None;
             self.logs.clear();
             self.comments.clear();
+            self.pull_requests.clear();
+            self.relations.clear();
+            self.blockers.clear();
             return;
         };
         self.latest_run = self.team.runs(id, 1).unwrap_or_default().into_iter().next();
         self.comments = self.team.comments(id, COMMENT_LIMIT).unwrap_or_default();
+        self.pull_requests = self.team.pull_requests(id).unwrap_or_default();
+        self.relations = self.team.issue_relations(id).unwrap_or_default();
+        self.blockers = self.team.open_blockers(id).unwrap_or_default();
         let (logs, grew) = match &self.latest_run {
             Some(run) => {
                 let logs = self.team.run_logs(run.id, 0, LOG_LIMIT).unwrap_or_default();
@@ -584,12 +645,35 @@ impl Workbench {
         let (name_ph, sub_ph, text_ph, extra_a_ph, extra_b_ph) = match form.kind {
             ManageKind::Agent => (
                 "智能体名字",
-                "provider",
+                "provider（mcode/codex/claude/gemini/copilot/kimi/opencode/cursor）",
                 "追加在技能之后的系统提示词",
                 "模型，留空用默认",
                 "并发数",
             ),
+            ManageKind::Member => ("成员名字", "邮箱（可选）", "", "", ""),
+            ManageKind::Invite => ("受邀邮箱", "", "", "", ""),
+            ManageKind::Integration => (
+                "集成名字",
+                "实例地址（可选，留空用官方站点）",
+                "",
+                "",
+                "",
+            ),
+            ManageKind::Channel => (
+                "渠道名字",
+                "群/频道标识（可选）",
+                "",
+                "",
+                "",
+            ),
             ManageKind::Project => ("项目名", "英文短码，如 TEAM", "", "", ""),
+            ManageKind::Doc => (
+                "文档标题",
+                "项目短码（留空用第一个项目）",
+                "这段文档会作为项目长期上下文进 Agent 提示词",
+                "",
+                "",
+            ),
             ManageKind::Label => ("标签名", "#8b8f96", "", "", ""),
             ManageKind::Skill => ("技能名", "", "这段内容会进 Agent 的提示词", "", ""),
             ManageKind::Squad => ("小队名", "小队描述", "", "", ""),
@@ -597,8 +681,8 @@ impl Workbench {
                 "Autopilot 名字",
                 "",
                 "到点自动开任务时用这段提示词",
-                "cron，留空则手动触发",
-                "",
+                "cron，留空则看 webhook 开关",
+                "webhook 密钥，留空自动生成",
             ),
         };
         if form.name.is_none() {
@@ -966,6 +1050,31 @@ impl Workbench {
                     None => ManagePrefill::default(),
                 }
             }
+            (ManageKind::Member, Some(id)) => {
+                let m = self.members.iter().find(|m| m.id.to_string() == *id).cloned();
+                match m {
+                    Some(m) => ManagePrefill {
+                        name: m.name,
+                        sub: m.email.unwrap_or_default(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Invite, Some(id)) => {
+                let i = self
+                    .invitations
+                    .iter()
+                    .find(|i| i.id.to_string() == *id)
+                    .cloned();
+                match i {
+                    Some(i) => ManagePrefill {
+                        name: i.email,
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
             (ManageKind::Project, Some(id)) => {
                 let p = self.projects.iter().find(|p| p.id.to_string() == *id).cloned();
                 match p {
@@ -974,6 +1083,56 @@ impl Workbench {
                         sub: p.key,
                         ..Default::default()
                     },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Integration, Some(id)) => {
+                let i = self
+                    .integrations
+                    .iter()
+                    .find(|i| i.id.to_string() == *id)
+                    .cloned();
+                match i {
+                    Some(i) => ManagePrefill {
+                        name: i.name,
+                        sub: i.base_url.unwrap_or_default(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Channel, Some(id)) => {
+                let c = self
+                    .channels
+                    .iter()
+                    .find(|c| c.id.to_string() == *id)
+                    .cloned();
+                match c {
+                    Some(c) => ManagePrefill {
+                        name: c.name,
+                        sub: c.room.unwrap_or_default(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::Doc, Some(id)) => {
+                let d = self.project_docs.iter().find(|d| d.id.to_string() == *id).cloned();
+                match d {
+                    Some(d) => {
+                        let key = self
+                            .projects
+                            .iter()
+                            .find(|p| p.id == d.project_id)
+                            .map(|p| p.key.clone())
+                            .unwrap_or_default();
+                        ManagePrefill {
+                            name: d.title,
+                            sub: key,
+                            text: d.body,
+                            ..Default::default()
+                        }
+                    }
                     None => ManagePrefill::default(),
                 }
             }
@@ -1017,6 +1176,7 @@ impl Workbench {
                         name: a.name,
                         text: a.prompt,
                         extra_a: a.cron_expr.unwrap_or_default(),
+                        extra_b: a.webhook_secret.unwrap_or_default(),
                         ..Default::default()
                     },
                     None => ManagePrefill::default(),
@@ -1039,6 +1199,56 @@ impl Workbench {
         // Autopilot 额外带出智能体与小队
         let mut agent = None;
         let mut squad = None;
+        let mut webhook = false;
+        let mut integration_kind = if kind == ManageKind::Integration {
+            Some(IntegrationKind::GitHub)
+        } else {
+            None
+        };
+        let mut channel_kind = if kind == ManageKind::Channel {
+            Some(ChannelKind::Slack)
+        } else {
+            None
+        };
+        let mut enabled = true;
+        let mut agent_runtime = None;
+        if kind == ManageKind::Agent
+            && let Some(id) = &target
+            && let Some(a) = self.agents.iter().find(|a| a.id.to_string() == *id)
+        {
+            agent_runtime = a.runtime_id;
+        }
+        if kind == ManageKind::Integration
+            && let Some(id) = &target
+            && let Some(i) = self.integrations.iter().find(|i| i.id.to_string() == *id)
+        {
+            integration_kind = Some(i.kind);
+            enabled = i.enabled;
+        }
+        if kind == ManageKind::Channel
+            && let Some(id) = &target
+            && let Some(c) = self.channels.iter().find(|c| c.id.to_string() == *id)
+        {
+            channel_kind = Some(c.kind);
+            enabled = c.enabled;
+        }
+        let mut role = if kind == ManageKind::Member || kind == ManageKind::Invite {
+            Some(Role::Member)
+        } else {
+            None
+        };
+        if kind == ManageKind::Member
+            && let Some(id) = &target
+            && let Some(m) = self.members.iter().find(|m| m.id.to_string() == *id)
+        {
+            role = Some(m.role);
+        }
+        if kind == ManageKind::Invite
+            && let Some(id) = &target
+            && let Some(i) = self.invitations.iter().find(|i| i.id.to_string() == *id)
+        {
+            role = Some(i.role);
+        }
         if kind == ManageKind::Autopilot
             && let Some(id) = &target
             && let Ok(auto_id) = id.parse::<teamai_core::ids::AutopilotId>()
@@ -1046,6 +1256,7 @@ impl Workbench {
         {
             agent = a.agent_id;
             squad = a.squad_id;
+            webhook = a.trigger == TriggerKind::Webhook;
         }
         self.manage = Some(ManageForm {
             kind,
@@ -1057,6 +1268,12 @@ impl Workbench {
             extra_b: None,
             agent,
             squad,
+            webhook,
+            role,
+            integration_kind,
+            channel_kind,
+            enabled,
+            agent_runtime,
             leader,
             members,
             prefill,
@@ -1094,11 +1311,18 @@ impl Workbench {
 
         let result: Result<String, String> = match form.kind {
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
+            ManageKind::Member => self.save_member(&form, &name, &sub),
+            ManageKind::Invite => self.save_invite(&form, &name),
+            ManageKind::Integration => self.save_integration(&form, &name, &sub),
+            ManageKind::Channel => self.save_channel(&form, &name, &sub),
             ManageKind::Project => self.save_project(&form, &name, &sub),
+            ManageKind::Doc => self.save_project_doc(&form, &name, &sub, &text),
             ManageKind::Label => self.save_label(&form, &name, &sub),
             ManageKind::Skill => self.save_skill(&form, &name, &text),
             ManageKind::Squad => self.save_squad(&form, &name, &sub),
-            ManageKind::Autopilot => self.save_autopilot(&form, &name, &text, &extra_a),
+            ManageKind::Autopilot => {
+                self.save_autopilot(&form, &name, &text, &extra_a, &extra_b)
+            }
         };
 
         match result {
@@ -1147,6 +1371,7 @@ impl Workbench {
                 a.model = if model.is_empty() { None } else { Some(model.to_string()) };
                 a.system_prompt = prompt.to_string();
                 a.max_concurrency = max_concurrency;
+                a.runtime_id = form.agent_runtime;
                 self.team.update_agent(a).map_err(|e| e.to_string())?
             }
             None => {
@@ -1155,6 +1380,7 @@ impl Workbench {
                 a.model = if model.is_empty() { None } else { Some(model.to_string()) };
                 a.system_prompt = prompt.to_string();
                 a.max_concurrency = max_concurrency;
+                a.runtime_id = form.agent_runtime;
                 self.team.create_agent(a).map_err(|e| e.to_string())?
             }
         };
@@ -1162,6 +1388,165 @@ impl Workbench {
             "{} {} 已保存",
             if form.target.is_none() { "已新建" } else { "已更新" },
             agent.name
+        ))
+    }
+
+    fn save_member(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        email: &str,
+    ) -> Result<String, String> {
+        let role = form.role.unwrap_or(Role::Member);
+        match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::MemberId =
+                    id.parse().map_err(|_| "成员 id 无效".to_string())?;
+                let mut member = self.team.member(id).map_err(|e| e.to_string())?;
+                member.name = name.to_string();
+                member.email = if email.trim().is_empty() {
+                    None
+                } else {
+                    Some(email.to_string())
+                };
+                member.role = role;
+                let saved = self
+                    .team
+                    .update_member(member)
+                    .map_err(|e| format!("保存失败：{e}"))?;
+                Ok(format!("成员 {} 已更新", saved.name))
+            }
+            None => {
+                let email = if email.trim().is_empty() {
+                    None
+                } else {
+                    Some(email.to_string())
+                };
+                let saved = self
+                    .team
+                    .create_member(name, email, role)
+                    .map_err(|e| format!("保存失败：{e}"))?;
+                Ok(format!("成员 {} 已添加", saved.name))
+            }
+        }
+    }
+
+    fn save_integration(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        base_url: &str,
+    ) -> Result<String, String> {
+        let kind = form.integration_kind.unwrap_or(IntegrationKind::GitHub);
+        let base_url = if base_url.trim().is_empty() {
+            None
+        } else {
+            Some(base_url.trim().to_string())
+        };
+        let integration = match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::IntegrationId =
+                    id.parse().map_err(|_| "集成 id 无效".to_string())?;
+                let mut i = self.team.integration(id).map_err(|e| e.to_string())?;
+                i.name = name.to_string();
+                i.kind = kind;
+                i.base_url = base_url;
+                i.enabled = form.enabled;
+                self.team
+                    .update_integration(i)
+                    .map_err(|e| format!("保存失败：{e}"))?
+            }
+            None => {
+                let mut i = Integration::new(self.team.workspace().id, kind, name);
+                i.base_url = base_url;
+                i.enabled = form.enabled;
+                self.team
+                    .create_integration(i)
+                    .map_err(|e| format!("保存失败：{e}"))?
+            }
+        };
+        Ok(format!(
+            "集成 {} 已{}",
+            integration.name,
+            if form.target.is_none() { "新建" } else { "更新" }
+        ))
+    }
+
+    fn save_invite(&self, form: &ManageForm, email: &str) -> Result<String, String> {
+        if form.target.is_some() {
+            return Err("邀请发出后不能修改，只能撤销".into());
+        }
+        let role = form.role.unwrap_or(Role::Member);
+        let invitation = self
+            .team
+            .invite(email, role)
+            .map_err(|e| format!("发邀请失败：{e}"))?;
+        Ok(format!(
+            "已邀请 {}（{}）",
+            invitation.email,
+            invitation.role.label()
+        ))
+    }
+
+    /// 接受一条待处理邀请：单令牌本地模式没有受邀人登录，直接用邮箱前缀当成员名；
+    /// 后续可以在成员列表里改名。
+    fn accept_invite(&mut self, id: teamai_core::ids::InvitationId) {
+        let Some(inv) = self.invitations.iter().find(|i| i.id == id).cloned() else {
+            self.say("找不到这条邀请");
+            return;
+        };
+        let name = inv
+            .email
+            .split('@')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("新成员")
+            .to_string();
+        match self.team.accept_invitation(id, name) {
+            Ok(m) => self.say(format!("{} 已接受邀请，成为 {}", m.name, m.role.label())),
+            Err(e) => self.say(format!("接受邀请失败：{e}")),
+        }
+        self.reload();
+    }
+
+    fn save_channel(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        room: &str,
+    ) -> Result<String, String> {
+        let kind = form.channel_kind.unwrap_or(ChannelKind::Slack);
+        let room = if room.trim().is_empty() {
+            None
+        } else {
+            Some(room.trim().to_string())
+        };
+        let channel = match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::ChannelId =
+                    id.parse().map_err(|_| "渠道 id 无效".to_string())?;
+                let mut c = self.team.channel(id).map_err(|e| e.to_string())?;
+                c.name = name.to_string();
+                c.kind = kind;
+                c.room = room;
+                c.enabled = form.enabled;
+                self.team
+                    .update_channel(c)
+                    .map_err(|e| format!("保存失败：{e}"))?
+            }
+            None => {
+                let mut c = Channel::new(self.team.workspace().id, kind, name);
+                c.room = room;
+                c.enabled = form.enabled;
+                self.team
+                    .create_channel(c)
+                    .map_err(|e| format!("保存失败：{e}"))?
+            }
+        };
+        Ok(format!(
+            "渠道 {} 已{}",
+            channel.name,
+            if form.target.is_none() { "新建" } else { "更新" }
         ))
     }
 
@@ -1195,6 +1580,54 @@ impl Workbench {
             self.team.update_project(project).map_err(|e| e.to_string())
         };
         saved.map(|p| format!("项目 {} 已保存", p.key))
+    }
+
+    fn save_project_doc(
+        &self,
+        form: &ManageForm,
+        title: &str,
+        project_key: &str,
+        body: &str,
+    ) -> Result<String, String> {
+        match &form.target {
+            Some(id) => {
+                let id: teamai_core::ids::DocId =
+                    id.parse().map_err(|_| "文档 id 无效".to_string())?;
+                let mut doc = self
+                    .team
+                    .projects()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .filter_map(|p| self.team.project_docs(p.id).ok())
+                    .flatten()
+                    .find(|d| d.id == id)
+                    .ok_or_else(|| "找不到这个文档".to_string())?;
+                doc.title = title.to_string();
+                doc.body = body.to_string();
+                let saved = self
+                    .team
+                    .update_project_doc(doc)
+                    .map_err(|e| format!("保存失败：{e}"))?;
+                Ok(format!("文档 {} 已更新", saved.title))
+            }
+            None => {
+                let key = project_key.trim();
+                let projects = self.team.projects().map_err(|e| e.to_string())?;
+                let project = if key.is_empty() {
+                    projects.first().cloned().ok_or("还没有项目，先建一个项目")?
+                } else {
+                    projects
+                        .into_iter()
+                        .find(|p| p.key.eq_ignore_ascii_case(key) || p.name == key)
+                        .ok_or_else(|| format!("找不到项目「{key}」"))?
+                };
+                let saved = self
+                    .team
+                    .create_project_doc(ProjectDoc::new(project.id, title, body))
+                    .map_err(|e| format!("保存失败：{e}"))?;
+                Ok(format!("文档 {} 已新建", saved.title))
+            }
+        }
     }
 
     fn save_label(&self, form: &ManageForm, name: &str, color: &str) -> Result<String, String> {
@@ -1302,6 +1735,7 @@ impl Workbench {
         name: &str,
         prompt: &str,
         cron: &str,
+        webhook_secret: &str,
     ) -> Result<String, String> {
         let mut auto = match &form.target {
             Some(id) => {
@@ -1318,10 +1752,20 @@ impl Workbench {
         };
         auto.name = name.to_string();
         auto.prompt = prompt.to_string();
-        if !cron.is_empty() {
+        if !cron.trim().is_empty() {
             auto.trigger = TriggerKind::Cron;
-            auto.cron_expr = Some(cron.to_string());
+            auto.cron_expr = Some(cron.trim().to_string());
+        } else if form.webhook {
+            auto.trigger = TriggerKind::Webhook;
+            auto.cron_expr = None;
+        } else {
+            auto.trigger = TriggerKind::Manual;
+            auto.cron_expr = None;
         }
+        auto.webhook_secret = match webhook_secret.trim() {
+            "" => None,
+            s => Some(s.to_string()),
+        };
         auto.agent_id = form.agent;
         auto.squad_id = form.squad;
         let saved = if form.target.is_none() {
@@ -1329,7 +1773,17 @@ impl Workbench {
         } else {
             self.team.update_autopilot(auto).map_err(|e| e.to_string())
         };
-        saved.map(|a| format!("Autopilot {} 已保存", a.name))
+        saved.map(|a| {
+            if a.trigger == TriggerKind::Webhook {
+                format!(
+                    "Autopilot {} 已保存 · webhook 密钥 {}",
+                    a.name,
+                    a.webhook_secret.as_deref().unwrap_or("")
+                )
+            } else {
+                format!("Autopilot {} 已保存", a.name)
+            }
+        })
     }
 
     /// 启停智能体。
@@ -1401,8 +1855,38 @@ impl Workbench {
                 Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),
             },
+            ManageKind::Member => match id.parse::<teamai_core::ids::MemberId>() {
+                Ok(id) => self.team.delete_member(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Invite => match id.parse::<teamai_core::ids::InvitationId>() {
+                Ok(id) => self
+                    .team
+                    .revoke_invitation(id)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Integration => match id.parse::<teamai_core::ids::IntegrationId>() {
+                Ok(id) => self.team.delete_integration(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Channel => match id.parse::<teamai_core::ids::ChannelId>() {
+                Ok(id) => self.team.delete_channel(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
             ManageKind::Project => match id.parse::<teamai_core::ids::ProjectId>() {
                 Ok(id) => self.team.delete_project(id).map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::Doc => match id.parse::<teamai_core::ids::DocId>() {
+                Ok(id) => match self.project_docs.iter().find(|d| d.id == id) {
+                    Some(d) => self
+                        .team
+                        .delete_project_doc(d.project_id, d.id)
+                        .map_err(|e| e.to_string()),
+                    None => Err("找不到这个文档".into()),
+                },
                 Err(_) => Err("id 无效".into()),
             },
             ManageKind::Label => match id.parse::<teamai_core::ids::LabelId>() {

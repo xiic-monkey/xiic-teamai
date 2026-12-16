@@ -57,6 +57,7 @@ impl From<ServiceError> for ApiError {
         let status = match &e {
             ServiceError::NotFound { .. } => StatusCode::NOT_FOUND,
             ServiceError::Busy => StatusCode::CONFLICT,
+            ServiceError::Forbidden(_) => StatusCode::FORBIDDEN,
             ServiceError::Invalid(_) => StatusCode::BAD_REQUEST,
             ServiceError::Core(CoreError::NotFound { .. }) => StatusCode::NOT_FOUND,
             ServiceError::Core(CoreError::IllegalTransition { .. }) => StatusCode::CONFLICT,

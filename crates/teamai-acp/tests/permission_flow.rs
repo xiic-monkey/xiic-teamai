@@ -8,7 +8,7 @@ use teamai_acp::{start, PermissionDecision, PermissionOptionKind, ProviderSpec};
 
 fn fake_provider() -> ProviderSpec {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake_agent.py");
-    ProviderSpec::new("fake", format!("python3 {script}"))
+    ProviderSpec::new("fake", format!("python3 '{script}'"))
 }
 
 /// 权限请求必须能送到上层，且在回复之前 Agent 一直挂着。

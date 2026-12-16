@@ -8,7 +8,7 @@ use teamai_core::agent::{Agent, AgentStatus, Runtime, RuntimeApp, RuntimeKind, R
 use teamai_core::ids::{AgentId, RuntimeId, WorkspaceId};
 
 const AGENT_COLS: &str =
-    "id,workspace_id,name,provider,model,system_prompt,avatar,status,max_concurrency,created_at,updated_at";
+    "id,workspace_id,name,provider,model,system_prompt,runtime_id,avatar,status,max_concurrency,created_at,updated_at";
 const RUNTIME_COLS: &str = "id,workspace_id,name,kind,host,status,last_seen_at,created_at";
 
 impl Store {
@@ -17,8 +17,8 @@ impl Store {
     pub fn insert_agent(&self, a: &Agent) -> StoreResult<()> {
         self.db().execute(
             "INSERT INTO agents
-             (id,workspace_id,name,provider,model,system_prompt,avatar,status,max_concurrency,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+             (id,workspace_id,name,provider,model,system_prompt,avatar,status,max_concurrency,created_at,updated_at,runtime_id)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![
                 a.id.to_string(),
                 a.workspace_id.to_string(),
@@ -31,6 +31,7 @@ impl Store {
                 a.max_concurrency,
                 a.created_at,
                 a.updated_at,
+                a.runtime_id.map(|x| x.to_string()),
             ],
         )?;
         Ok(())
@@ -39,7 +40,7 @@ impl Store {
     pub fn update_agent(&self, a: &Agent) -> StoreResult<()> {
         self.db().execute(
             "UPDATE agents SET name=?2, provider=?3, model=?4, system_prompt=?5, avatar=?6,
-                status=?7, max_concurrency=?8, updated_at=?9 WHERE id=?1",
+                status=?7, max_concurrency=?8, updated_at=?9, runtime_id=?10 WHERE id=?1",
             params![
                 a.id.to_string(),
                 a.name,
@@ -50,6 +51,7 @@ impl Store {
                 enum_str(&a.status)?,
                 a.max_concurrency,
                 a.updated_at,
+                a.runtime_id.map(|x| x.to_string()),
             ],
         )?;
         Ok(())
@@ -259,11 +261,12 @@ fn row_to_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
         provider: row.get(3)?,
         model: row.get(4)?,
         system_prompt: row.get(5)?,
-        avatar: row.get(6)?,
-        status: parse_enum::<AgentStatus>(&row.get::<_, String>(7)?, 7)?,
-        max_concurrency: row.get(8)?,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
+        runtime_id: crate::read_opt_id::<RuntimeId>(row.get(6)?, 6)?,
+        avatar: row.get(7)?,
+        status: parse_enum::<AgentStatus>(&row.get::<_, String>(8)?, 8)?,
+        max_concurrency: row.get(9)?,
+        created_at: row.get(10)?,
+        updated_at: row.get(11)?,
     })
 }
 

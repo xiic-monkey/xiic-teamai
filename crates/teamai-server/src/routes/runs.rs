@@ -37,13 +37,23 @@ pub async fn dispatch(
         return remote(&st, issue_id, agent_id, rt_raw);
     }
 
+    let local = st.team.store().ensure_local_runtime(st.team.workspace().id)?;
+    let bound_remote = st
+        .team
+        .store()
+        .get_agent(agent_id)?
+        .and_then(|a| a.runtime_id)
+        .filter(|rt| *rt != local.id);
     let run_id = st.team.dispatch(issue_id, agent_id)?;
+    let runtime = bound_remote
+        .map(|rt| Value::String(rt.to_string()))
+        .unwrap_or_else(|| json!("local"));
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({
             "issue_id": issue_id,
             "run_id": run_id,
-            "runtime": "local",
+            "runtime": runtime,
         })),
     ))
 }

@@ -77,12 +77,28 @@ impl ProviderSpec {
                 "codex",
                 "npx -y @agentclientprotocol/codex-acp@latest",
             )),
+            // Claude Agent SDK 的 ACP 适配器
+            "claude" | "claude-code" => Some(Self::new(
+                "claude",
+                "npx -y @agentclientprotocol/claude-agent-acp@latest",
+            )),
+            // 原生支持 ACP 的 CLI
+            "gemini" => Some(Self::new("gemini", "gemini --acp")),
+            "copilot" => Some(Self::new("copilot", "copilot --acp --stdio")),
+            "kimi" => Some(Self::new("kimi", "kimi acp")),
+            "opencode" => Some(Self::new("opencode", "opencode acp")),
+            "cursor" => Some(Self::new("cursor", "cursor-agent acp")),
             _ => None,
         }
     }
 
     pub fn all_builtin() -> Vec<Self> {
-        ["mcode", "codex"].into_iter().filter_map(Self::builtin).collect()
+        [
+            "mcode", "codex", "claude", "gemini", "copilot", "kimi", "opencode", "cursor",
+        ]
+        .into_iter()
+        .filter_map(Self::builtin)
+        .collect()
     }
 
     /// 按名字解析 provider：先看内置预设，再看环境变量。
@@ -563,5 +579,26 @@ pub fn tool_status_label(status: &ToolCallStatus) -> &'static str {
         ToolCallStatus::Completed => "已完成",
         ToolCallStatus::Failed => "失败",
         _ => "未知",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_presets_cover_common_agent_clis() {
+        for name in [
+            "mcode", "codex", "claude", "gemini", "copilot", "kimi", "opencode", "cursor",
+        ] {
+            let spec = ProviderSpec::builtin(name).unwrap_or_else(|| panic!("缺少预设 {name}"));
+            assert!(!spec.command.trim().is_empty());
+        }
+        assert_eq!(
+            ProviderSpec::builtin("claude-code").unwrap().command,
+            ProviderSpec::builtin("claude").unwrap().command
+        );
+        assert!(ProviderSpec::builtin("claude").unwrap().command.contains("claude-agent-acp"));
+        assert_eq!(ProviderSpec::all_builtin().len(), 8);
     }
 }

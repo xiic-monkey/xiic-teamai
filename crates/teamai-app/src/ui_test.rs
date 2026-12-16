@@ -812,3 +812,483 @@ fn 新建小队带队长会自动入队(cx: &mut TestAppContext) {
         "队长应自动成为成员"
     );
 }
+
+#[gpui_kit::test]
+fn 项目文档能在设置里新建编辑和删除(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let project = team.projects().unwrap().into_iter().next().expect("默认项目");
+
+    // 新建：标题 + 项目短码 + 正文
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Doc, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "架构说明".into();
+            form.prefill.sub = project.key.clone();
+            form.prefill.text = "前端只读 SQLite".into();
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let docs = team.project_docs(project.id).unwrap();
+    assert_eq!(docs.len(), 1, "保存后库里应有一篇文档");
+    let doc = docs[0].clone();
+    assert_eq!(doc.title, "架构说明");
+    assert_eq!(doc.body, "前端只读 SQLite");
+
+    // 编辑：打开时带上原标题和正文，改正文后保存
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Doc, Some(doc.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+    let (带出标题, 带出短码, 带出正文) = vcx.update(|_, cx| {
+        let form = wb.read(cx).manage.as_ref().unwrap();
+        (
+            form.prefill.name.clone(),
+            form.prefill.sub.clone(),
+            form.prefill.text.clone(),
+        )
+    });
+    assert_eq!(带出标题, "架构说明");
+    assert_eq!(带出短码, project.key);
+    assert_eq!(带出正文, "前端只读 SQLite");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.text = "更新后的正文".into();
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    assert_eq!(
+        team.project_doc(project.id, doc.id).unwrap().body,
+        "更新后的正文"
+    );
+
+    // 删除
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.delete_manage(ManageKind::Doc, &doc.id.to_string());
+        })
+    });
+    assert!(team.project_docs(project.id).unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Autopilot, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "外部通知".into();
+            form.prefill.text = "处理外部事件".into();
+            form.webhook = true;
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let auto = team
+        .autopilots()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == "外部通知")
+        .expect("应新建出 Autopilot");
+    assert_eq!(auto.trigger, teamai_core::automation::TriggerKind::Webhook);
+    let secret = auto.webhook_secret.expect("webhook 触发应自动生成密钥");
+    assert!(secret.starts_with("whsec_"));
+
+    // 再次打开编辑时能带出 webhook 状态与密钥
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Autopilot, Some(auto.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+    let (webhook_on, 带出密钥) = vcx.update(|_, cx| {
+        let form = wb.read(cx).manage.as_ref().unwrap();
+        (form.webhook, form.prefill.extra_b.clone())
+    });
+    assert!(webhook_on);
+    assert_eq!(带出密钥, secret);
+}
+
+#[gpui_kit::test]
+fn 成员能在设置里添加编辑和删除(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    // 添加人类成员
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Member, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "小王".into();
+            form.prefill.sub = " Wang@Example.com ".into();
+            form.role = Some(teamai_core::org::Role::Admin);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let wang = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.name == "小王")
+        .expect("应添加出成员小王");
+    assert_eq!(wang.email.as_deref(), Some("wang@example.com"));
+    assert_eq!(wang.role, teamai_core::org::Role::Admin);
+
+    // 编辑角色与名字
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Member, Some(wang.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+    let (带出角色, 带出邮箱) = vcx.update(|_, cx| {
+        let form = wb.read(cx).manage.as_ref().unwrap();
+        (form.role, form.prefill.sub.clone())
+    });
+    assert_eq!(带出角色, Some(teamai_core::org::Role::Admin));
+    assert_eq!(带出邮箱, "wang@example.com");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "王工".into();
+            form.role = Some(teamai_core::org::Role::Member);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let edited = team.member(wang.id).unwrap();
+    assert_eq!(edited.name, "王工");
+    assert_eq!(edited.role, teamai_core::org::Role::Member);
+
+    // 删除
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.delete_manage(ManageKind::Member, &wang.id.to_string());
+        })
+    });
+    assert!(team.member(wang.id).is_err());
+}
+
+#[gpui_kit::test]
+fn 集成与渠道能在设置里管理(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    // 新建集成
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Integration, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "GitLab 自建".into();
+            form.prefill.sub = "https://git.example.com".into();
+            form.integration_kind = Some(teamai_core::integration::IntegrationKind::GitLab);
+            form.enabled = true;
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let it = team
+        .integrations()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.name == "GitLab 自建")
+        .expect("应新建出集成");
+    assert_eq!(it.kind, teamai_core::integration::IntegrationKind::GitLab);
+    assert_eq!(it.base_url.as_deref(), Some("https://git.example.com"));
+
+    // 编辑集成：带出当前值，改名并停用
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Integration, Some(it.id.to_string()), cx)
+        })
+    });
+    重画(&mut vcx);
+    let (带出类型, 带出地址) = vcx.update(|_, cx| {
+        let form = wb.read(cx).manage.as_ref().unwrap();
+        (form.integration_kind, form.prefill.sub.clone())
+    });
+    assert_eq!(带出类型, Some(teamai_core::integration::IntegrationKind::GitLab));
+    assert_eq!(带出地址, "https://git.example.com");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "GitLab 改名".into();
+            form.enabled = false;
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let edited = team.integration(it.id).unwrap();
+    assert_eq!(edited.name, "GitLab 改名");
+    assert!(!edited.enabled);
+
+    // 新建渠道
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Channel, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "研发群".into();
+            form.prefill.sub = "#dev".into();
+            form.channel_kind = Some(teamai_core::integration::ChannelKind::Feishu);
+            form.enabled = false;
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let ch = team
+        .channels()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "研发群")
+        .expect("应新建出渠道");
+    assert_eq!(ch.kind, teamai_core::integration::ChannelKind::Feishu);
+    assert_eq!(ch.room.as_deref(), Some("#dev"));
+    assert!(!ch.enabled);
+
+    // 删除
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.delete_manage(ManageKind::Integration, &it.id.to_string());
+            this.delete_manage(ManageKind::Channel, &ch.id.to_string());
+        })
+    });
+    assert!(team.integrations().unwrap().is_empty());
+    assert!(team.channels().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+fn 邀请能在设置里发出接受和撤销(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    // 发邀请
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Invite, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "guest@example.com".into();
+            form.role = Some(teamai_core::org::Role::Viewer);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let inv = team
+        .invitations()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.email == "guest@example.com")
+        .expect("应发出邀请");
+    assert_eq!(inv.role, teamai_core::org::Role::Viewer);
+    assert_eq!(inv.status, teamai_core::org::InvitationStatus::Pending);
+
+    // 接受邀请（以邮箱前缀作为成员名）
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| this.accept_invite(inv.id));
+    });
+    let member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.email.as_deref() == Some("guest@example.com"))
+        .expect("接受后应成为成员");
+    assert_eq!(member.name, "guest");
+    assert_eq!(member.role, teamai_core::org::Role::Viewer);
+    assert_eq!(
+        team.invitation(inv.id).unwrap().status,
+        teamai_core::org::InvitationStatus::Accepted
+    );
+
+    // 再发一条并撤销
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Invite, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "temp@example.com".into();
+            form.role = Some(teamai_core::org::Role::Member);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let inv2 = team
+        .invitations()
+        .unwrap()
+        .into_iter()
+        .find(|i| i.email == "temp@example.com")
+        .expect("应发出第二条邀请");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.delete_manage(ManageKind::Invite, &inv2.id.to_string());
+        });
+    });
+    assert_eq!(
+        team.invitation(inv2.id).unwrap().status,
+        teamai_core::org::InvitationStatus::Revoked
+    );
+}
+
+#[gpui_kit::test]
+fn 任务详情能带出关联pr(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let issue = team.create_issue(NewIssue::new("带 PR 的任务")).unwrap();
+    let mut pr = teamai_core::integration::PullRequest::new(
+        issue.id,
+        "github",
+        7,
+        "https://github.com/a/b/pull/7",
+    );
+    pr.status = teamai_core::integration::PullRequestStatus::Open;
+    team.link_pull_request(pr).unwrap();
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(issue.id);
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let prs = vcx.update(|_, cx| wb.read(cx).pull_requests.clone());
+    assert_eq!(prs.len(), 1);
+    assert_eq!(prs[0].provider, "github");
+    assert_eq!(prs[0].number, 7);
+    assert_eq!(prs[0].status.label(), "待合并");
+}
+
+#[gpui_kit::test]
+fn 智能体能绑定远程运行时(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let ws_id = team.workspace().id;
+    let rt = teamai_core::agent::Runtime {
+        id: teamai_core::ids::RuntimeId::new(),
+        workspace_id: ws_id,
+        name: "云端构建机".into(),
+        kind: teamai_core::agent::RuntimeKind::Remote,
+        host: "build.example.com".into(),
+        status: teamai_core::agent::RuntimeStatus::Online,
+        last_seen_at: teamai_core::time::now_ms(),
+        created_at: teamai_core::time::now_ms(),
+    };
+    team.store().insert_runtime(&rt).unwrap();
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Agent, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "远程小码".into();
+            form.prefill.sub = "mcode".into();
+            form.agent_runtime = Some(rt.id);
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+
+    let agent = team
+        .agents()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == "远程小码")
+        .expect("应新建智能体");
+    assert_eq!(agent.runtime_id, Some(rt.id));
+
+    // 编辑时带出绑定，并可切回本机
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Agent, Some(agent.id.to_string()), cx)
+        })
+    });
+    let 带出运行时 = vcx.update(|_, cx| wb.read(cx).manage.as_ref().unwrap().agent_runtime);
+    assert_eq!(带出运行时, Some(rt.id));
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_mut().unwrap();
+            form.agent_runtime = None;
+            form.filled = false;
+        })
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    assert_eq!(
+        team.agents()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.id == agent.id)
+            .unwrap()
+            .runtime_id,
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn 任务详情能显示关联与阻塞(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let blocker = team.create_issue(NewIssue::new("前置任务")).unwrap();
+    let blocked = team.create_issue(NewIssue::new("被阻塞任务")).unwrap();
+    team.add_issue_relation(
+        blocker.id,
+        blocked.id,
+        teamai_core::issue::RelationKind::Blocks,
+    )
+    .unwrap();
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(blocked.id);
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let (relations, blockers) = vcx.update(|_, cx| {
+        let wb = wb.read(cx);
+        (wb.relations.clone(), wb.blockers.clone())
+    });
+    assert_eq!(relations.len(), 1);
+    assert_eq!(relations[0].kind, teamai_core::issue::RelationKind::BlockedBy);
+    assert_eq!(blockers, vec![blocker.id]);
+}

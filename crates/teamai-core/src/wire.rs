@@ -83,6 +83,9 @@ pub struct RunRequest {
     /// 启用的技能片段
     #[serde(default)]
     pub skills: Vec<String>,
+    /// 项目文档上下文（已按标题渲染好）
+    #[serde(default)]
+    pub docs: Vec<String>,
     /// 小队上下文（任务挂了小队时才有）
     #[serde(default)]
     pub squad: Option<String>,
@@ -189,6 +192,7 @@ mod tests {
         }))
         .unwrap();
         assert!(req.skills.is_empty(), "skills 缺省应当为空");
+        assert!(req.docs.is_empty(), "docs 缺省应当为空");
         assert!(req.squad.is_none(), "squad 缺省应当为空");
     }
 }

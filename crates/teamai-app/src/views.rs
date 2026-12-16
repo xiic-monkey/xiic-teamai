@@ -22,8 +22,9 @@ use gpui_kit::{Context, ElementId, Hsla, div, px, rgb};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{RunLogEntry, RunLogKind};
 use teamai_core::ids::IssueId;
+use teamai_core::integration::{ChannelKind, IntegrationKind};
 use teamai_core::issue::{Comment, Issue, IssuePriority};
-use teamai_core::org::Member;
+use teamai_core::org::{Member, Role};
 use teamai_core::workflow::StateCategory;
 use teamai_service::PendingPermission;
 
@@ -117,7 +118,12 @@ fn parse_hex(hex: &str) -> u32 {
 fn kind_key(kind: ManageKind) -> &'static str {
     match kind {
         ManageKind::Agent => "agent",
+        ManageKind::Member => "member",
+        ManageKind::Invite => "invite",
+        ManageKind::Integration => "integration",
+        ManageKind::Channel => "channel",
         ManageKind::Project => "project",
+        ManageKind::Doc => "doc",
         ManageKind::Label => "label",
         ManageKind::Skill => "skill",
         ManageKind::Squad => "squad",
@@ -1785,6 +1791,89 @@ impl Workbench {
                         .child(section_label("改挂小队（再点一次移出）", p))
                         .child(row);
                 }
+                if !self.pull_requests.is_empty() {
+                    col = col.child(section_label("关联 PR", p));
+                    for pr in &self.pull_requests {
+                        col = col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .py(px(3.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(p.accent)
+                                        .child(format!("{} #{}", pr.provider, pr.number)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_3)
+                                        .child(pr.status.label()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(p.text_2)
+                                        .child(pr.url.clone()),
+                                ),
+                        );
+                    }
+                }
+                if !self.relations.is_empty() {
+                    col = col.child(section_label("关联任务", p));
+                    for rel in &self.relations {
+                        if let Ok(target) = self.team.issue(rel.to) {
+                            let key = self.issue_key(&target);
+                            col = col.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(ui::SP_2))
+                                    .py(px(3.))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.text_3)
+                                            .child(rel.kind.label()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .text_color(p.accent)
+                                            .child(key),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(p.text_2)
+                                            .child(target.title),
+                                    ),
+                            );
+                        }
+                    }
+                }
+                if !self.blockers.is_empty() {
+                    let keys: Vec<String> = self
+                        .blockers
+                        .iter()
+                        .filter_map(|id| self.team.issue(*id).ok())
+                        .map(|i| self.issue_key(&i))
+                        .collect();
+                    col = col.child(section_label("被以下任务阻塞", p)).child(
+                        div()
+                            .text_xs()
+                            .text_color(p.warn)
+                            .child(keys.join("、")),
+                    );
+                }
                 col = col.child(section_label("最近运行", p)).child(self.run_summary());
                 col.into_any_element()
             }
@@ -2488,9 +2577,14 @@ impl Workbench {
                     .child(title),
             );
 
-        // 名字
+        // 名字（文档叫标题）
         if let Some(state) = form.name.clone() {
-            body = body.child(field_label("名字", p)).child(
+            let name_label = match kind {
+                ManageKind::Doc => "标题",
+                ManageKind::Invite => "邮箱",
+                _ => "名字",
+            };
+            body = body.child(field_label(name_label, p)).child(
                 div()
                     .h(px(ui::INPUT_H))
                     .flex()
@@ -2506,7 +2600,11 @@ impl Workbench {
 
         // 短字段：项目短码 / 标签颜色 / 智能体 provider
         let (sub_label, _) = match kind {
+            ManageKind::Member => ("邮箱", ""),
+            ManageKind::Integration => ("实例地址", ""),
+            ManageKind::Channel => ("群/频道", ""),
             ManageKind::Project => ("短码", ""),
+            ManageKind::Doc => ("项目短码", ""),
             ManageKind::Label => ("颜色", ""),
             ManageKind::Agent => ("provider", ""),
             ManageKind::Squad => ("描述", ""),
@@ -2532,6 +2630,7 @@ impl Workbench {
         // 正文：技能正文 / Autopilot 提示词 / 智能体系统提示词
         let (text_label, _) = match kind {
             ManageKind::Skill => ("技能正文", ""),
+            ManageKind::Doc => ("文档正文", ""),
             ManageKind::Autopilot => ("提示词", ""),
             ManageKind::Agent => ("系统提示词", ""),
             _ => ("", ""),
@@ -2572,12 +2671,199 @@ impl Workbench {
                         .child(TextInput::new(&state).w_full()),
                 );
             }
+            let current = form.agent_runtime;
+            let remote_runtimes: Vec<_> = self
+                .runtimes
+                .iter()
+                .filter(|r| r.kind != teamai_core::agent::RuntimeKind::Local)
+                .cloned()
+                .collect();
+            if !remote_runtimes.is_empty() {
+                let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                let local_on = current.is_none();
+                row = row.child(
+                    div()
+                        .id(ElementId::from("manage-agent-runtime-local"))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if local_on { p.accent } else { p.line })
+                        .bg(if local_on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if local_on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.agent_runtime = None;
+                            }
+                            cx.notify();
+                        }))
+                        .child("本机（默认）"),
+                );
+                for r in remote_runtimes {
+                    let on = current == Some(r.id);
+                    let rid = r.id;
+                    row = row.child(
+                        div()
+                            .id(ElementId::from(format!("manage-agent-runtime-{}", rid)))
+                            .flex()
+                            .items_center()
+                            .px(px(ui::SP_3))
+                            .py(px(3.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.line })
+                            .bg(if on { p.accent_soft } else { p.panel_2 })
+                            .text_xs()
+                            .text_color(if on { p.accent } else { p.text_2 })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                if let Some(f) = this.manage.as_mut() {
+                                    f.agent_runtime = Some(rid);
+                                }
+                                cx.notify();
+                            }))
+                            .child(format!("{}（远程）", r.name)),
+                    );
+                }
+                body = body.child(field_label("运行位置", p)).child(row);
+            }
+        }
+
+        // 成员：角色点选
+        if kind == ManageKind::Member || kind == ManageKind::Invite {
+            let current = form.role.unwrap_or(Role::Member);
+            let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+            for role in [Role::Owner, Role::Admin, Role::Member, Role::Viewer] {
+                let on = current == role;
+                row = row.child(
+                    div()
+                        .id(ElementId::from(format!("manage-role-{:?}", role)))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if on { p.accent } else { p.line })
+                        .bg(if on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.role = Some(role);
+                            }
+                            cx.notify();
+                        }))
+                        .child(role.label()),
+                );
+            }
+            body = body.child(field_label("角色", p)).child(row);
+        }
+
+        // 集成：代码托管类型点选
+        if kind == ManageKind::Integration {
+            let current = form.integration_kind.unwrap_or(IntegrationKind::GitHub);
+            let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+            for choice in [
+                IntegrationKind::GitHub,
+                IntegrationKind::GitLab,
+                IntegrationKind::Gitea,
+                IntegrationKind::Forgejo,
+            ] {
+                let on = current == choice;
+                row = row.child(
+                    div()
+                        .id(ElementId::from(format!("manage-integration-{:?}", choice)))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if on { p.accent } else { p.line })
+                        .bg(if on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.integration_kind = Some(choice);
+                            }
+                            cx.notify();
+                        }))
+                        .child(choice.label()),
+                );
+            }
+            body = body.child(field_label("代码托管", p)).child(row);
+        }
+
+        // 渠道：聊天平台类型点选
+        if kind == ManageKind::Channel {
+            let current = form.channel_kind.unwrap_or(ChannelKind::Slack);
+            let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+            for choice in ChannelKind::ALL {
+                let on = current == choice;
+                row = row.child(
+                    div()
+                        .id(ElementId::from(format!("manage-channel-{:?}", choice)))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if on { p.accent } else { p.line })
+                        .bg(if on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.channel_kind = Some(choice);
+                            }
+                            cx.notify();
+                        }))
+                        .child(choice.label()),
+                );
+            }
+            body = body.child(field_label("聊天平台", p)).child(row);
+        }
+
+        if kind == ManageKind::Integration || kind == ManageKind::Channel {
+            let on = form.enabled;
+            body = body.child(field_label("启用状态", p)).child(
+                div()
+                    .id(ElementId::from("manage-enabled"))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .py(px(3.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on { p.accent } else { p.line })
+                    .bg(if on { p.accent_soft } else { p.panel_2 })
+                    .text_xs()
+                    .text_color(if on { p.accent } else { p.text_2 })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        if let Some(f) = this.manage.as_mut() {
+                            f.enabled = !f.enabled;
+                        }
+                        cx.notify();
+                    }))
+                    .child(if on { "已启用" } else { "已停用（点击启用）" }),
+            );
         }
 
         // Autopilot：cron + 交给谁
         if kind == ManageKind::Autopilot {
             if let Some(state) = form.extra_a.clone() {
-                body = body.child(field_label("cron（留空则手动触发）", p)).child(
+                body = body.child(field_label("cron（填了走定时；留空看 Webhook 开关）", p)).child(
                     div()
                         .h(px(ui::INPUT_H))
                         .flex()
@@ -2589,6 +2875,54 @@ impl Workbench {
                         .bg(p.panel_2)
                         .child(TextInput::new(&state).w_full()),
                 );
+            }
+            let webhook_on = form.webhook;
+            body = body
+                .child(field_label("触发方式", p))
+                .child(
+                    div()
+                        .id(ElementId::from("manage-webhook"))
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if webhook_on { p.accent } else { p.line })
+                        .bg(if webhook_on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if webhook_on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.webhook = !f.webhook;
+                            }
+                            cx.notify();
+                        }))
+                        .child(if webhook_on {
+                            "Webhook 触发（已开启）"
+                        } else {
+                            "Webhook 触发（未开启，点击开启）"
+                        }),
+                );
+            if webhook_on
+                && let Some(state) = form.extra_b.clone()
+            {
+                body = body
+                    .child(field_label("Webhook 密钥（留空自动生成）", p))
+                    .child(
+                        div()
+                            .h(px(ui::INPUT_H))
+                            .flex()
+                            .items_center()
+                            .px(px(ui::SP_3))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.panel_2)
+                            .child(TextInput::new(&state).w_full()),
+                    );
             }
             if !self.agents.is_empty() {
                 let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
@@ -2907,6 +3241,94 @@ impl Workbench {
                     ],
                     p,
                 ));
+                let mut agent_rows: Vec<(String, String)> = self
+                    .team
+                    .usage_by_agent()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|u| {
+                        (
+                            u.name,
+                            format!(
+                                "{} tok（输入 {} / 输出 {}）· ${:.4}",
+                                u.usage.total_tokens(),
+                                u.usage.input_tokens,
+                                u.usage.output_tokens,
+                                u.usage.cost_usd()
+                            ),
+                        )
+                    })
+                    .collect();
+                if agent_rows.is_empty() {
+                    agent_rows.push(("（还没有智能体）".into(), "".into()));
+                }
+                blocks.push(push_block("按智能体用量", agent_rows, p));
+                let mut issue_rows: Vec<(String, String)> = self
+                    .team
+                    .usage_by_issue(5)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|u| {
+                        (
+                            format!("{} {}", u.key, u.title),
+                            format!("{} tok · ${:.4}", u.usage.total_tokens(), u.usage.cost_usd()),
+                        )
+                    })
+                    .collect();
+                if issue_rows.is_empty() {
+                    issue_rows.push(("（还没有运行用量）".into(), "".into()));
+                }
+                blocks.push(push_block("按任务用量（前 5）", issue_rows, p));
+            }
+            SettingsTab::Members => {
+                let me = self.team.me().id;
+                blocks.push(push_block(
+                    "当前登录",
+                    vec![(
+                        self.team.me().name.clone(),
+                        format!(
+                            "{} · {}（不能在这里修改）",
+                            self.team.me().role.label(),
+                            self.team.me().email.clone().unwrap_or_else(|| "无邮箱".into())
+                        ),
+                    )],
+                    p,
+                ));
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Member,
+                    self.members
+                        .iter()
+                        .filter(|m| !m.is_agent() && m.id != me)
+                        .map(|m| {
+                            (
+                                m.id.to_string(),
+                                m.name.clone(),
+                                format!(
+                                    "{} · {}",
+                                    m.role.label(),
+                                    m.email.clone().unwrap_or_else(|| "无邮箱".into())
+                                ),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Invite,
+                    self.invitations
+                        .iter()
+                        .map(|i| {
+                            (
+                                i.id.to_string(),
+                                i.email.clone(),
+                                format!("{} · {}", i.role.label(), i.status.label()),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
             }
             SettingsTab::Projects => {
                 blocks.push(self.manage_list(
@@ -2919,6 +3341,37 @@ impl Workbench {
                                 x.id.to_string(),
                                 x.name.clone(),
                                 format!("{} · {}", x.key, x.description),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
+            }
+            SettingsTab::Docs => {
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Doc,
+                    self.project_docs
+                        .iter()
+                        .map(|d| {
+                            let key = self
+                                .projects
+                                .iter()
+                                .find(|p| p.id == d.project_id)
+                                .map(|p| p.key.clone())
+                                .unwrap_or_default();
+                            let preview: String = d
+                                .body
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .chars()
+                                .take(40)
+                                .collect();
+                            (
+                                d.id.to_string(),
+                                d.title.clone(),
+                                format!("{key} · {preview}"),
                             )
                         })
                         .collect(),
@@ -3008,14 +3461,20 @@ impl Workbench {
                     self.agents
                         .iter()
                         .map(|x| {
+                            let runtime = x
+                                .runtime_id
+                                .and_then(|id| self.runtimes.iter().find(|r| r.id == id))
+                                .map(|r| format!(" · {}", r.name))
+                                .unwrap_or_default();
                             (
                                 x.id.to_string(),
                                 x.name.clone(),
                                 format!(
-                                    "{} · 并发 {}/{}",
+                                    "{} · 并发 {}/{}{}",
                                     x.provider,
                                     self.agent_active(x.id),
-                                    x.max_concurrency
+                                    x.max_concurrency,
+                                    runtime
                                 ),
                             )
                         })
@@ -3031,7 +3490,13 @@ impl Workbench {
                         "未探测到 provider CLI".to_string()
                     } else {
                         apps.iter()
-                            .map(|a| format!("{} {}", a.provider, a.version))
+                            .map(|a| {
+                                if a.version.trim().is_empty() || a.version == "available" {
+                                    a.provider.clone()
+                                } else {
+                                    format!("{} {}", a.provider, a.version)
+                                }
+                            })
                             .collect::<Vec<_>>()
                             .join(", ")
                     };
@@ -3046,30 +3511,52 @@ impl Workbench {
                 blocks.push(push_block("运行时", rows, p));
             }
             SettingsTab::Integrations => {
-                let mut rows: Vec<(String, String)> = Vec::new();
-                for i in &self.integrations {
-                    rows.push((
-                        i.name.clone(),
-                        format!(
-                            "{} · {}",
-                            i.kind.label(),
-                            if i.enabled { "已启用" } else { "已停用" }
-                        ),
-                    ));
-                }
-                for c in &self.channels {
-                    rows.push((
-                        c.name.clone(),
-                        format!("{} · 渠道", c.kind.label()),
-                    ));
-                }
-                if rows.is_empty() {
-                    rows.push((
-                        "（还没有集成）".into(),
-                        "在库里加一条集成或渠道后，这里会显示".into(),
-                    ));
-                }
-                blocks.push(push_block("集成与渠道", rows, p));
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Integration,
+                    self.integrations
+                        .iter()
+                        .map(|i| {
+                            (
+                                i.id.to_string(),
+                                i.name.clone(),
+                                format!(
+                                    "{} · {}{}",
+                                    i.kind.label(),
+                                    if i.enabled { "已启用" } else { "已停用" },
+                                    i.base_url
+                                        .as_deref()
+                                        .map(|u| format!(" · {u}"))
+                                        .unwrap_or_default()
+                                ),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Channel,
+                    self.channels
+                        .iter()
+                        .map(|c| {
+                            (
+                                c.id.to_string(),
+                                c.name.clone(),
+                                format!(
+                                    "{} · {}{}",
+                                    c.kind.label(),
+                                    if c.enabled { "已启用" } else { "已停用" },
+                                    c.room
+                                        .as_deref()
+                                        .map(|r| format!(" · {r}"))
+                                        .unwrap_or_default()
+                                ),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
             }
         }
 
@@ -3167,6 +3654,22 @@ impl Workbench {
             // 技能能启停，Autopilot 能启停也能立刻跑一次
             let mut extra: Vec<gpui_kit::AnyElement> = Vec::new();
             match kind {
+                ManageKind::Invite => {
+                    if let Ok(inv_id) = id.parse::<teamai_core::ids::InvitationId>()
+                        && detail.contains("待接受")
+                    {
+                        extra.push(
+                            Button::new(ElementId::from(format!("accept-{}", id)))
+                                .compact()
+                                .label("接受")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.accept_invite(inv_id);
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                }
                 ManageKind::Skill => {
                     if let Ok(skill_id) = id.parse::<teamai_core::ids::SkillId>() {
                         extra.push(
@@ -3215,8 +3718,7 @@ impl Workbench {
                 }
                 _ => {}
             }
-            list = list.child(
-                div()
+            let mut row = div()
                     .flex()
                     .items_center()
                     .gap(px(ui::SP_3))
@@ -3241,26 +3743,28 @@ impl Workbench {
                                     .child(detail.clone()),
                             ),
                     )
-                    .children(extra)
-                    .child(
+                    .children(extra);
+            if kind != ManageKind::Invite {
+                row = row.child(
                         Button::new(ElementId::from(format!("edit-{}", id)))
                             .compact()
                             .label("编辑")
                             .on_click(cx.listener(move |this, _e, _w, cx| {
                                 this.open_manage(kind, Some(edit_id.clone()), cx);
                             })),
-                    )
-                    .child(
-                        Button::new(ElementId::from(format!("del-{}", id)))
-                            .compact()
-                            .danger()
-                            .label("删除")
-                            .on_click(cx.listener(move |this, _e, _w, cx| {
-                                this.delete_manage(kind, &del_id);
-                                cx.notify();
-                            })),
-                    ),
+                    );
+            }
+            row = row.child(
+                Button::new(ElementId::from(format!("del-{}", id)))
+                    .compact()
+                    .danger()
+                    .label(if kind == ManageKind::Invite { "撤销" } else { "删除" })
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.delete_manage(kind, &del_id);
+                        cx.notify();
+                    })),
             );
+            list = list.child(row);
         }
 
         list.into_any_element()

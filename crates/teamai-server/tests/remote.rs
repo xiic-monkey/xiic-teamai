@@ -93,7 +93,7 @@ async fn 远程_daemon_接活跑完并把任务推进待评审() {
     );
     // SAFETY: 同一进程内只有本测试用这个变量，值固定
     unsafe {
-        std::env::set_var("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 {script}"));
+        std::env::set_var("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 '{script}'"));
     }
 
     let dir = std::env::temp_dir().join(format!("teamai-remote-{}", std::process::id()));
@@ -155,10 +155,10 @@ async fn 远程_daemon_接活跑完并把任务推进待评审() {
     let runtime_id = runtime["id"].as_str().unwrap().to_string();
     assert_eq!(runtime["name"], "测试机");
 
-    // 服务端建一个跑 httpfake 的智能体
-    let agent = team
-        .create_agent(Agent::new(team.workspace().id, "远程小码", "httpfake"))
-        .unwrap();
+    // 服务端建一个跑 httpfake、并绑定到这台远程 runtime 的智能体
+    let mut bound = Agent::new(team.workspace().id, "远程小码", "httpfake");
+    bound.runtime_id = Some(runtime_id.parse().unwrap());
+    let agent = team.create_agent(bound).unwrap();
 
     let created: Value = env
         .post("/api/issues")
@@ -171,12 +171,11 @@ async fn 远程_daemon_接活跑完并把任务推进待评审() {
         .unwrap();
     let issue_id = created["id"].as_str().unwrap().to_string();
 
-    // 派到远程 runtime
+    // 不显式传 runtime_id：按智能体绑定的远程 runtime 自动派发
     let res = env
         .post(&format!("/api/issues/{issue_id}/dispatch"))
         .json(&json!({
             "agent_id": agent.id.to_string(),
-            "runtime_id": runtime_id,
         }))
         .send()
         .await

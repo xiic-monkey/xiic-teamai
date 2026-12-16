@@ -5,6 +5,7 @@ use crate::{
 };
 use rusqlite::params;
 use serde_json::Value;
+use std::collections::HashMap;
 use teamai_core::exec::{
     Review, ReviewVerdict, Run, RunLogEntry, RunLogKind, RunStatus, ToolCallRecord, ToolCallStatus,
 };
@@ -161,6 +162,63 @@ impl Store {
         let mut stmt =
             conn.prepare("SELECT usage FROM runs WHERE workspace_id=?1")?;
         let rows = stmt.query_map([workspace_id.to_string()], |row| {
+            read_json::<Usage>(&row.get::<_, String>(0)?, 0)
+        })?;
+        let mut total = Usage::default();
+        for r in rows {
+            total.merge(&r?);
+        }
+        Ok(total)
+    }
+
+    /// 按智能体聚合用量。返回顺序未定义，由上层按名称/总量排序。
+    pub fn agent_usage(&self, workspace_id: WorkspaceId) -> StoreResult<Vec<(AgentId, Usage)>> {
+        let conn = self.db();
+        let mut stmt =
+            conn.prepare("SELECT agent_id, usage FROM runs WHERE workspace_id=?1")?;
+        let rows = stmt.query_map([workspace_id.to_string()], |row| {
+            Ok((
+                read_id::<AgentId>(&row.get::<_, String>(0)?, 0)?,
+                read_json::<Usage>(&row.get::<_, String>(1)?, 1)?,
+            ))
+        })?;
+        let mut totals: HashMap<String, (AgentId, Usage)> = HashMap::new();
+        for row in rows {
+            let (id, usage) = row?;
+            totals
+                .entry(id.to_string())
+                .and_modify(|(_, total)| total.merge(&usage))
+                .or_insert((id, usage));
+        }
+        Ok(totals.into_values().collect())
+    }
+
+    /// 按任务聚合用量。只返回至少有一次运行的任务。
+    pub fn issue_usage(&self, workspace_id: WorkspaceId) -> StoreResult<Vec<(IssueId, Usage)>> {
+        let conn = self.db();
+        let mut stmt =
+            conn.prepare("SELECT issue_id, usage FROM runs WHERE workspace_id=?1")?;
+        let rows = stmt.query_map([workspace_id.to_string()], |row| {
+            Ok((
+                read_id::<IssueId>(&row.get::<_, String>(0)?, 0)?,
+                read_json::<Usage>(&row.get::<_, String>(1)?, 1)?,
+            ))
+        })?;
+        let mut totals: HashMap<String, (IssueId, Usage)> = HashMap::new();
+        for row in rows {
+            let (id, usage) = row?;
+            totals
+                .entry(id.to_string())
+                .and_modify(|(_, total)| total.merge(&usage))
+                .or_insert((id, usage));
+        }
+        Ok(totals.into_values().collect())
+    }
+
+    pub fn issue_usage_one(&self, issue_id: IssueId) -> StoreResult<Usage> {
+        let conn = self.db();
+        let mut stmt = conn.prepare("SELECT usage FROM runs WHERE issue_id=?1")?;
+        let rows = stmt.query_map([issue_id.to_string()], |row| {
             read_json::<Usage>(&row.get::<_, String>(0)?, 0)
         })?;
         let mut total = Usage::default();

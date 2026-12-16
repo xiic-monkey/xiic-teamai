@@ -9,8 +9,8 @@ use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::automation::{Autopilot, TriggerKind};
 use teamai_core::ids::{MemberId, SquadId};
 use teamai_core::org::{Skill, Squad};
-use teamai_core::project::Project;
-use teamai_service::{NewIssue, Team, TeamConfig};
+use teamai_core::project::{Project, ProjectDoc};
+use teamai_service::{NewIssue, ServiceError, Team, TeamConfig};
 
 fn fixture(name: &str) -> Arc<Team> {
     let dir = std::env::temp_dir().join(format!(
@@ -451,4 +451,102 @@ fn 改挂小队会记活动流() {
     }
     assert!(attached, "应有挂到小队的记录：{:?}", acts.iter().map(|a| &a.kind).collect::<Vec<_>>());
     assert!(detached, "应有移出小队的记录");
+}
+
+// ---------------------------------------------------------------- 项目文档
+
+#[test]
+fn 项目文档增改删并校验() {
+    let team = fixture("project-docs");
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+
+    assert!(
+        team.create_project_doc(ProjectDoc::new(project.id, "  ", "正文"))
+            .is_err(),
+        "空标题要拒绝"
+    );
+    assert!(
+        team.create_project_doc(ProjectDoc::new(project.id, "标题", "  "))
+            .is_err(),
+        "空正文要拒绝"
+    );
+
+    let doc = team
+        .create_project_doc(ProjectDoc::new(
+            project.id,
+            "架构说明",
+            "前端只读 SQLite，后端写库后广播事件",
+        ))
+        .unwrap();
+    let listed = team.project_docs(project.id).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, doc.id);
+
+    let mut edited = doc.clone();
+    edited.title = "架构与约定".into();
+    edited.body = "更新后正文".into();
+    let edited = team.update_project_doc(edited).unwrap();
+    assert_eq!(edited.title, "架构与约定");
+    assert_eq!(edited.created_at, doc.created_at, "created_at 不应被改");
+    assert!(edited.updated_at >= doc.updated_at);
+    assert_eq!(
+        team.project_doc(project.id, doc.id).unwrap().body,
+        "更新后正文"
+    );
+
+    // 文档不属于这个项目时不能删
+    let other = team
+        .create_project(Project::new(team.workspace().id, "另一个", "OTHER"))
+        .unwrap();
+    assert!(
+        team.delete_project_doc(other.id, doc.id).is_err(),
+        "从别的项目删文档必须失败"
+    );
+
+    team.delete_project_doc(project.id, doc.id).unwrap();
+    assert!(team.project_docs(project.id).unwrap().is_empty());
+    assert!(team.project_doc(project.id, doc.id).is_err());
+}
+
+#[test]
+fn webhook_触发要校验密钥与触发类型() {
+    let team = fixture("webhook");
+
+    let mut auto = Autopilot::new(team.workspace().id, "外部通知", "处理一下外部事件");
+    auto.trigger = TriggerKind::Webhook;
+    let auto = team.create_autopilot(auto).unwrap();
+    let secret = auto
+        .webhook_secret
+        .clone()
+        .expect("webhook 触发器应自动生成密钥");
+    assert!(secret.len() >= 8);
+
+    let wrong = team.fire_autopilot_webhook(auto.id, "not-the-secret");
+    assert!(matches!(wrong, Err(ServiceError::Forbidden(_))), "{wrong:?}");
+    assert!(
+        team.fire_autopilot_webhook(auto.id, "").is_err(),
+        "空密钥必须拒绝"
+    );
+
+    let issue_id = team
+        .fire_autopilot_webhook(auto.id, &secret)
+        .unwrap()
+        .expect("触发应创建任务");
+    assert!(team.issue(issue_id).unwrap().title.contains(&auto.name));
+
+    // 停用后即使密钥正确也不触发
+    team.set_autopilot_enabled(auto.id, false).unwrap();
+    assert!(team.fire_autopilot_webhook(auto.id, &secret).is_err());
+
+    // 非 webhook 触发类型不接受 webhook 入口
+    let mut manual = Autopilot::new(team.workspace().id, "手动", "手动才触发");
+    manual.trigger = TriggerKind::Manual;
+    let manual = team.create_autopilot(manual).unwrap();
+    assert!(team.fire_autopilot_webhook(manual.id, "whatever").is_err());
+
+    // 显式传入过短密钥应被拒绝
+    let mut short = Autopilot::new(team.workspace().id, "短密钥", "不行");
+    short.trigger = TriggerKind::Webhook;
+    short.webhook_secret = Some("abc".into());
+    assert!(team.create_autopilot(short).is_err());
 }

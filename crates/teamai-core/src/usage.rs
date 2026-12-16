@@ -1,3 +1,4 @@
+use crate::ids::{AgentId, IssueId};
 use serde::{Deserialize, Serialize};
 
 /// Token 用量与成本。
@@ -65,6 +66,23 @@ impl Usage {
             compact(self.context_window)
         )
     }
+}
+
+/// 单个智能体的累计用量。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentUsage {
+    pub agent_id: AgentId,
+    pub name: String,
+    pub usage: Usage,
+}
+
+/// 单个任务的累计用量。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IssueUsage {
+    pub issue_id: IssueId,
+    pub key: String,
+    pub title: String,
+    pub usage: Usage,
 }
 
 fn compact(n: i64) -> String {

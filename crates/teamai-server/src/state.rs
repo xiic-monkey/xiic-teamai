@@ -4,6 +4,8 @@
 //! 令牌不进日志——`Debug` 手写成掩码，避免 `tracing::debug!("{state:?}")` 漏出去。
 
 use std::sync::Arc;
+use teamai_core::org::Member;
+use teamai_core::wire::ServerToRuntime;
 use teamai_service::Team;
 
 use crate::runtime::RuntimeHub;
@@ -19,9 +21,20 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(team: Arc<Team>, token: impl Into<String>) -> Self {
+        let hub = Arc::new(RuntimeHub::default());
+        let dispatch_hub = Arc::clone(&hub);
+        team.set_remote_dispatcher(move |runtime_id, request| {
+            let Some(providers) = dispatch_hub.providers(runtime_id) else {
+                return false;
+            };
+            if !providers.is_empty() && !providers.iter().any(|p| p == &request.provider) {
+                return false;
+            }
+            dispatch_hub.send(runtime_id, ServerToRuntime::StartRun(request))
+        });
         Self {
             team,
-            hub: Arc::new(RuntimeHub::default()),
+            hub,
             token: Arc::new(token.into()),
         }
     }
@@ -29,6 +42,14 @@ impl AppState {
     /// 比对令牌。
     pub fn accepts(&self, candidate: &str) -> bool {
         token_matches(&self.token, candidate)
+    }
+
+    /// 主令牌等价于当前登录成员（owner）；成员令牌按令牌表查出具体成员。
+    pub fn authenticate(&self, candidate: &str) -> Option<Member> {
+        if token_matches(&self.token, candidate) {
+            return Some(self.team.me().clone());
+        }
+        self.team.authenticate_token(candidate).ok().flatten()
     }
 }
 

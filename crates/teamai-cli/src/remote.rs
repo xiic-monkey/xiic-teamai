@@ -15,11 +15,17 @@ use teamai_core::agent::Agent;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
-use teamai_core::ids::{AgentId, ChatThreadId, IssueId, MemberId, RunId, SquadId};
-use teamai_core::issue::{Activity, Comment, Issue};
-use teamai_core::org::{Member, Squad};
-use teamai_core::project::Project;
-use teamai_core::usage::Usage;
+use teamai_core::ids::{
+    AgentId, ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId,
+    PullRequestId, RunId, RuntimeId, SquadId,
+};
+use teamai_core::integration::{
+    Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
+};
+use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
+use teamai_core::org::{Invitation, Member, MemberToken, Role, Squad};
+use teamai_core::project::{Project, ProjectDoc};
+use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::NewIssue;
 use teamai_store::IssueFilter;
@@ -124,6 +130,109 @@ impl Remote {
         self.block(self.get("/api/members"))
     }
 
+    pub fn create_member(
+        &self,
+        name: &str,
+        email: Option<String>,
+        role: Role,
+    ) -> CliResult<Member> {
+        self.block(self.post(
+            "/api/members",
+            json!({ "name": name, "email": email, "role": role }),
+        ))
+    }
+
+    pub fn update_member(&self, member: Member) -> CliResult<Member> {
+        self.block(self.patch(
+            &format!("/api/members/{}", member.id),
+            json!({
+                "name": member.name,
+                "email": member.email,
+                "role": member.role,
+            }),
+        ))
+    }
+
+    pub fn delete_member(&self, id: MemberId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/members/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn invitations(&self) -> CliResult<Vec<Invitation>> {
+        self.block(self.get("/api/invitations"))
+    }
+
+    pub fn invite(&self, email: &str, role: Role) -> CliResult<Invitation> {
+        self.block(self.post(
+            "/api/invitations",
+            json!({ "email": email, "role": role }),
+        ))
+    }
+
+    pub fn accept_invitation(
+        &self,
+        id: teamai_core::ids::InvitationId,
+        name: &str,
+    ) -> CliResult<Member> {
+        self.block(self.post(
+            &format!("/api/invitations/{id}/accept"),
+            json!({ "name": name }),
+        ))
+    }
+
+    pub fn revoke_invitation(
+        &self,
+        id: teamai_core::ids::InvitationId,
+    ) -> CliResult<Invitation> {
+        self.block(self.post(&format!("/api/invitations/{id}/revoke"), json!({})))
+    }
+
+    pub fn member_tokens(&self) -> CliResult<Vec<MemberToken>> {
+        self.block(self.get("/api/tokens"))
+    }
+
+    pub fn create_member_token(
+        &self,
+        member_id: MemberId,
+        name: &str,
+    ) -> CliResult<(MemberToken, String)> {
+        let fut = async {
+            let payload: Value = self
+                .post(
+                    "/api/tokens",
+                    json!({ "member_id": member_id.to_string(), "name": name }),
+                )
+                .await?;
+            let token = payload
+                .get("token")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "响应缺少 token".to_string())?
+                .to_string();
+            let info: MemberToken = serde_json::from_value(payload)?;
+            Ok((info, token))
+        };
+        self.block(fut)
+    }
+
+    pub fn revoke_member_token(&self, id: teamai_core::ids::TokenId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/tokens/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
     pub fn projects(&self) -> CliResult<Vec<Project>> {
         self.block(self.get("/api/projects"))
     }
@@ -153,6 +262,7 @@ impl Remote {
         model: Option<String>,
         system_prompt: Option<String>,
         max_concurrency: Option<u32>,
+        runtime_id: Option<RuntimeId>,
     ) -> CliResult<Agent> {
         let body = json!({
             "name": name,
@@ -160,6 +270,7 @@ impl Remote {
             "model": model,
             "system_prompt": system_prompt.unwrap_or_default(),
             "max_concurrency": max_concurrency,
+            "runtime_id": runtime_id.map(|id| id.to_string()),
         });
         self.block(self.post("/api/agents", body))
     }
@@ -188,6 +299,52 @@ impl Remote {
             "repo_url": repo_url,
         });
         self.block(self.post("/api/projects", body))
+    }
+
+    // ------------------------------------------------------------ 项目文档
+
+    pub fn project_docs(&self, project_id: ProjectId) -> CliResult<Vec<ProjectDoc>> {
+        self.block(self.get(&format!("/api/projects/{project_id}/docs")))
+    }
+
+    pub fn create_project_doc(
+        &self,
+        project_id: ProjectId,
+        title: &str,
+        body: &str,
+    ) -> CliResult<ProjectDoc> {
+        self.block(self.post(
+            &format!("/api/projects/{project_id}/docs"),
+            json!({ "title": title, "body": body }),
+        ))
+    }
+
+    pub fn update_project_doc(&self, doc: ProjectDoc) -> CliResult<ProjectDoc> {
+        self.block(self.patch(
+            &format!(
+                "/api/projects/{}/docs/{}",
+                doc.project_id, doc.id
+            ),
+            json!({ "title": doc.title, "body": doc.body }),
+        ))
+    }
+
+    pub fn delete_project_doc(
+        &self,
+        project_id: ProjectId,
+        doc_id: teamai_core::ids::DocId,
+    ) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/projects/{project_id}/docs/{doc_id}"
+                ))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
     }
 
     pub fn create_label(&self, name: &str, color: &str) -> CliResult<teamai_core::issue::Label> {
@@ -225,6 +382,7 @@ impl Remote {
         name: &str,
         prompt: &str,
         cron_expr: Option<String>,
+        webhook: bool,
         project_id: Option<teamai_core::ids::ProjectId>,
         agent_id: Option<AgentId>,
         squad_id: Option<SquadId>,
@@ -232,7 +390,13 @@ impl Remote {
         let body = json!({
             "name": name,
             "prompt": prompt,
-            "trigger": if cron_expr.is_some() { "cron" } else { "manual" },
+            "trigger": if cron_expr.is_some() {
+                "cron"
+            } else if webhook {
+                "webhook"
+            } else {
+                "manual"
+            },
             "cron_expr": cron_expr,
             "project_id": project_id.map(|p| p.to_string()),
             "agent_id": agent_id.map(|a| a.to_string()),
@@ -454,6 +618,14 @@ impl Remote {
         self.block(self.get("/api/usage"))
     }
 
+    pub fn usage_by_agent(&self) -> CliResult<Vec<AgentUsage>> {
+        self.block(self.get("/api/usage/agents"))
+    }
+
+    pub fn usage_by_issue(&self, limit: usize) -> CliResult<Vec<IssueUsage>> {
+        self.block(self.get(&format!("/api/usage/issues?limit={limit}")))
+    }
+
     pub fn activities(&self, id: IssueId, limit: usize) -> CliResult<Vec<Activity>> {
         self.block(self.get(&format!("/api/issues/{id}/activities?limit={limit}")))
     }
@@ -545,5 +717,183 @@ impl Remote {
             Ok((issue, run_id))
         };
         self.block(fut)
+    }
+
+    // ------------------------------------------------------------ 集成 / 渠道 / PR
+
+    pub fn integrations(&self) -> CliResult<Vec<Integration>> {
+        self.block(self.get("/api/integrations"))
+    }
+
+    pub fn create_integration(
+        &self,
+        name: &str,
+        kind: IntegrationKind,
+        base_url: Option<String>,
+    ) -> CliResult<Integration> {
+        self.block(self.post(
+            "/api/integrations",
+            json!({ "name": name, "kind": kind, "base_url": base_url }),
+        ))
+    }
+
+    pub fn update_integration(&self, integration: Integration) -> CliResult<Integration> {
+        self.block(self.patch(
+            &format!("/api/integrations/{}", integration.id),
+            json!({
+                "name": integration.name,
+                "kind": integration.kind,
+                "base_url": integration.base_url,
+                "config": integration.config,
+                "enabled": integration.enabled,
+            }),
+        ))
+    }
+
+    pub fn delete_integration(&self, id: IntegrationId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/integrations/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn channels(&self) -> CliResult<Vec<Channel>> {
+        self.block(self.get("/api/channels"))
+    }
+
+    pub fn create_channel(
+        &self,
+        name: &str,
+        kind: ChannelKind,
+        room: Option<String>,
+        enabled: bool,
+    ) -> CliResult<Channel> {
+        self.block(self.post(
+            "/api/channels",
+            json!({ "name": name, "kind": kind, "room": room, "enabled": enabled }),
+        ))
+    }
+
+    pub fn update_channel(&self, channel: Channel) -> CliResult<Channel> {
+        self.block(self.patch(
+            &format!("/api/channels/{}", channel.id),
+            json!({
+                "name": channel.name,
+                "kind": channel.kind,
+                "room": channel.room,
+                "config": channel.config,
+                "enabled": channel.enabled,
+            }),
+        ))
+    }
+
+    pub fn delete_channel(&self, id: ChannelId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/channels/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn pull_requests(&self, issue_id: IssueId) -> CliResult<Vec<PullRequest>> {
+        self.block(self.get(&format!("/api/issues/{issue_id}/pull_requests")))
+    }
+
+    pub fn link_pull_request(
+        &self,
+        issue_id: IssueId,
+        provider: &str,
+        number: i64,
+        url: &str,
+        integration_id: Option<IntegrationId>,
+        head: Option<String>,
+        base: Option<String>,
+    ) -> CliResult<PullRequest> {
+        self.block(self.post(
+            &format!("/api/issues/{issue_id}/pull_requests"),
+            json!({
+                "provider": provider,
+                "number": number,
+                "url": url,
+                "integration_id": integration_id.map(|id| id.to_string()),
+                "head": head,
+                "base": base,
+            }),
+        ))
+    }
+
+    pub fn update_pull_request_status(
+        &self,
+        issue_id: IssueId,
+        pr_id: PullRequestId,
+        status: PullRequestStatus,
+    ) -> CliResult<PullRequest> {
+        self.block(self.patch(
+            &format!("/api/issues/{issue_id}/pull_requests/{pr_id}"),
+            json!({ "status": status }),
+        ))
+    }
+
+    pub fn unlink_pull_request(&self, issue_id: IssueId, pr_id: PullRequestId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/issues/{issue_id}/pull_requests/{pr_id}"
+                ))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn issue_relations(&self, issue_id: IssueId) -> CliResult<Vec<IssueRelation>> {
+        self.block(self.get(&format!("/api/issues/{issue_id}/relations")))
+    }
+
+    pub fn add_issue_relation(
+        &self,
+        from: IssueId,
+        to: IssueId,
+        kind: RelationKind,
+    ) -> CliResult<IssueRelation> {
+        self.block(self.post(
+            &format!("/api/issues/{from}/relations"),
+            json!({ "to": to.to_string(), "kind": kind }),
+        ))
+    }
+
+    pub fn remove_issue_relation(
+        &self,
+        from: IssueId,
+        to: IssueId,
+        kind: RelationKind,
+    ) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/issues/{from}/relations/{to}?kind={}",
+                    kind.as_str()
+                ))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn open_blockers(&self, issue_id: IssueId) -> CliResult<Vec<IssueId>> {
+        self.block(self.get(&format!("/api/issues/{issue_id}/blockers")))
     }
 }

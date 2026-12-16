@@ -29,7 +29,7 @@ pub async fn handler(
     Query(q): Query<WsQuery>,
 ) -> Response {
     match q.token {
-        Some(token) if state.accepts(&token) => {
+        Some(token) if state.authenticate(&token).is_some() => {
             ws.on_upgrade(move |socket| session(socket, state.team.clone()))
         }
         _ => (

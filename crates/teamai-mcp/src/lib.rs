@@ -9,7 +9,9 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
-use teamai_core::issue::IssuePriority;
+use teamai_core::integration::{PullRequest, PullRequestStatus};
+use teamai_core::issue::{IssuePriority, RelationKind};
+use teamai_core::org::Role;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team};
 use teamai_store::IssueFilter;
@@ -102,6 +104,10 @@ impl McpServer {
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
             "teamai_project_list" => self.project_list(),
+            "teamai_project_doc_list" => self.project_doc_list(args),
+            "teamai_project_doc_create" => self.project_doc_create(args),
+            "teamai_project_doc_update" => self.project_doc_update(args),
+            "teamai_project_doc_delete" => self.project_doc_delete(args),
             "teamai_squad_list" => self.squad_list(),
             "teamai_squad_create" => self.squad_create(args),
             "teamai_squad_update" => self.squad_update(args),
@@ -111,6 +117,19 @@ impl McpServer {
             "teamai_inbox_list" => self.inbox_list(args),
             "teamai_run_logs" => self.run_logs(args),
             "teamai_usage" => self.usage(),
+            "teamai_usage_by_agent" => self.usage_by_agent(),
+            "teamai_usage_by_issue" => self.usage_by_issue(args),
+            "teamai_member_list" => self.member_list(),
+            "teamai_member_create" => self.member_create(args),
+            "teamai_integration_list" => self.integration_list(),
+            "teamai_channel_list" => self.channel_list(),
+            "teamai_issue_pr_list" => self.issue_pr_list(args),
+            "teamai_issue_pr_add" => self.issue_pr_add(args),
+            "teamai_issue_pr_status" => self.issue_pr_status(args),
+            "teamai_issue_relation_list" => self.issue_relation_list(args),
+            "teamai_issue_relation_add" => self.issue_relation_add(args),
+            "teamai_issue_relation_remove" => self.issue_relation_remove(args),
+            "teamai_issue_blockers" => self.issue_blockers(args),
             other => Err(format!("没有这个工具：{other}（先调 tools/list 看清单）")),
         }
     }
@@ -314,6 +333,95 @@ impl McpServer {
         Ok(json!({ "count": rows.len(), "projects": rows }))
     }
 
+    fn project_doc_list(&self, args: &Value) -> Result<Value, String> {
+        let project = self.find_project(
+            args.get("project")
+                .and_then(Value::as_str)
+                .ok_or("必须给 project（项目短码、名字或 id）")?,
+        )?;
+        let docs = self
+            .team
+            .project_docs(project.id)
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = docs
+            .iter()
+            .map(|d| {
+                json!({
+                    "id": d.id.to_string(),
+                    "title": d.title,
+                    "body": d.body,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "project": project.key,
+            "count": rows.len(),
+            "docs": rows,
+        }))
+    }
+
+    fn project_doc_create(&self, args: &Value) -> Result<Value, String> {
+        let project = self.find_project(
+            args.get("project")
+                .and_then(Value::as_str)
+                .ok_or("必须给 project（项目短码、名字或 id）")?,
+        )?;
+        let title = args
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or("必须给 title")?;
+        let body = args
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or("必须给 body")?;
+        let doc = self
+            .team
+            .create_project_doc(teamai_core::project::ProjectDoc::new(
+                project.id, title, body,
+            ))
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "project": project.key,
+            "id": doc.id.to_string(),
+            "title": doc.title,
+        }))
+    }
+
+    fn project_doc_update(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（文档编号，先用 teamai_project_doc_list 查）")?;
+        let mut doc = self.find_project_doc(id)?;
+        if let Some(title) = args.get("title").and_then(Value::as_str) {
+            doc.title = title.to_string();
+        }
+        if let Some(body) = args.get("body").and_then(Value::as_str) {
+            doc.body = body.to_string();
+        }
+        let doc = self
+            .team
+            .update_project_doc(doc)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": doc.id.to_string(),
+            "title": doc.title,
+            "updated": true,
+        }))
+    }
+
+    fn project_doc_delete(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（文档编号，先用 teamai_project_doc_list 查）")?;
+        let doc = self.find_project_doc(id)?;
+        self.team
+            .delete_project_doc(doc.project_id, doc.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": doc.id.to_string(), "deleted": true }))
+    }
+
     fn squad_list(&self) -> Result<Value, String> {
         let squads = self.team.squads().map_err(|e| e.to_string())?;
         let members = self.team.members().map_err(|e| e.to_string())?;
@@ -375,7 +483,302 @@ impl McpServer {
         }))
     }
 
+    fn usage_by_agent(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .usage_by_agent()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|u| {
+                json!({
+                    "agent_id": u.agent_id.to_string(),
+                    "name": u.name,
+                    "input_tokens": u.usage.input_tokens,
+                    "output_tokens": u.usage.output_tokens,
+                    "total_tokens": u.usage.total_tokens(),
+                    "cost_usd": u.usage.cost_usd(),
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "agents": rows }))
+    }
+
+    fn usage_by_issue(&self, args: &Value) -> Result<Value, String> {
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(10) as usize;
+        let rows: Vec<Value> = self
+            .team
+            .usage_by_issue(limit)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|u| {
+                json!({
+                    "issue_id": u.issue_id.to_string(),
+                    "key": u.key,
+                    "title": u.title,
+                    "total_tokens": u.usage.total_tokens(),
+                    "cost_usd": u.usage.cost_usd(),
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "issues": rows }))
+    }
+
+    fn member_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .members()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "id": m.id.to_string(),
+                    "name": m.name,
+                    "role": m.role.label(),
+                    "email": m.email,
+                    "kind": if m.is_agent() { "agent" } else { "human" },
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "members": rows }))
+    }
+
+    fn integration_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .integrations()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|i| {
+                json!({
+                    "id": i.id.to_string(),
+                    "name": i.name,
+                    "kind": i.kind.label(),
+                    "base_url": i.base_url,
+                    "enabled": i.enabled,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "integrations": rows }))
+    }
+
+    fn channel_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .channels()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|c| {
+                json!({
+                    "id": c.id.to_string(),
+                    "name": c.name,
+                    "kind": c.kind.label(),
+                    "room": c.room,
+                    "enabled": c.enabled,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "channels": rows }))
+    }
+
+    fn issue_pr_list(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let rows: Vec<Value> = self
+            .team
+            .pull_requests(issue.id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|pr| {
+                json!({
+                    "id": pr.id.to_string(),
+                    "provider": pr.provider,
+                    "number": pr.number,
+                    "url": pr.url,
+                    "status": pr.status.label(),
+                    "head": pr.head,
+                    "base": pr.base,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": rows.len(),
+            "pull_requests": rows,
+        }))
+    }
+
     // ------------------------------------------------------------ 写
+
+    fn member_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name（成员名字）")?;
+        let email = args
+            .get("email")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let role = match args.get("role").and_then(Value::as_str) {
+            Some(raw) => parse_role(raw)?,
+            None => Role::Member,
+        };
+        let member = self
+            .team
+            .create_member(name, email, role)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": member.id.to_string(),
+            "name": member.name,
+            "role": member.role.label(),
+            "email": member.email,
+        }))
+    }
+
+    fn issue_pr_add(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let provider = args
+            .get("provider")
+            .and_then(Value::as_str)
+            .ok_or("必须给 provider，如 github")?;
+        let number = args
+            .get("number")
+            .and_then(Value::as_i64)
+            .ok_or("必须给 number（PR 编号）")?;
+        let url = args
+            .get("url")
+            .and_then(Value::as_str)
+            .ok_or("必须给 url（PR 链接）")?;
+        let mut pr = PullRequest::new(issue.id, provider, number, url);
+        if let Some(integration) = args.get("integration").and_then(Value::as_str) {
+            if !integration.trim().is_empty() {
+                pr.integration_id = Some(self.find_integration(integration)?.id);
+            }
+        }
+        pr.head = args
+            .get("head")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        pr.base = args
+            .get("base")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(status) = args.get("status").and_then(Value::as_str) {
+            pr.status = parse_pr_status(status)?;
+        }
+        let pr = self.team.link_pull_request(pr).map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": pr.id.to_string(),
+            "key": self.key_of(issue.project_id, issue.number),
+            "provider": pr.provider,
+            "number": pr.number,
+            "url": pr.url,
+            "status": pr.status.label(),
+        }))
+    }
+
+    fn issue_pr_status(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let pr_id = args
+            .get("pr_id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 pr_id（先用 teamai_issue_pr_list 查）")?
+            .parse::<teamai_core::ids::PullRequestId>()
+            .map_err(|_| "pr_id 无效".to_string())?;
+        let status = args
+            .get("status")
+            .and_then(Value::as_str)
+            .ok_or("必须给 status：draft/open/merged/closed")?;
+        let status = parse_pr_status(status)?;
+        let pr = self
+            .team
+            .update_pull_request_status(issue.id, pr_id, status)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": pr.id.to_string(),
+            "key": self.key_of(issue.project_id, issue.number),
+            "status": pr.status.label(),
+        }))
+    }
+
+    fn issue_relation_list(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let mut rows = Vec::new();
+        for rel in self.team.issue_relations(issue.id).map_err(|e| e.to_string())? {
+            if let Ok(target) = self.team.issue(rel.to) {
+                rows.push(json!({
+                    "to_key": self.key_of(target.project_id, target.number),
+                    "to_title": target.title,
+                    "kind": rel.kind.label(),
+                }));
+            }
+        }
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": rows.len(),
+            "relations": rows,
+        }))
+    }
+
+    fn issue_relation_add(&self, args: &Value) -> Result<Value, String> {
+        let from = self.find_issue(args)?;
+        let to = self.find_issue(
+            &json!({"key": args.get("to").and_then(Value::as_str).ok_or("必须给 to（目标任务 KEY）")?}),
+        )?;
+        let kind: RelationKind = args
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("relates")
+            .parse()?;
+        let rel = self
+            .team
+            .add_issue_relation(from.id, to.id, kind)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "from": self.key_of(from.project_id, from.number),
+            "to": self.key_of(to.project_id, to.number),
+            "kind": rel.kind.label(),
+        }))
+    }
+
+    fn issue_relation_remove(&self, args: &Value) -> Result<Value, String> {
+        let from = self.find_issue(args)?;
+        let to = self.find_issue(
+            &json!({"key": args.get("to").and_then(Value::as_str).ok_or("必须给 to（目标任务 KEY）")?}),
+        )?;
+        let kind: RelationKind = args
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("relates")
+            .parse()?;
+        self.team
+            .remove_issue_relation(from.id, to.id, kind)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "from": self.key_of(from.project_id, from.number),
+            "to": self.key_of(to.project_id, to.number),
+            "removed": true,
+        }))
+    }
+
+    fn issue_blockers(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let mut blockers = Vec::new();
+        for id in self.team.open_blockers(issue.id).map_err(|e| e.to_string())? {
+            if let Ok(item) = self.team.issue(id) {
+                blockers.push(json!({
+                    "key": self.key_of(item.project_id, item.number),
+                    "title": item.title,
+                }));
+            }
+        }
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": blockers.len(),
+            "blockers": blockers,
+        }))
+    }
 
     fn issue_create(&self, args: &Value) -> Result<Value, String> {
         let title = args
@@ -700,6 +1103,57 @@ impl McpServer {
             .ok_or_else(|| format!("找不到小队「{text}」，现有：{}", names.join(" / ")))
     }
 
+    fn find_project(&self, text: &str) -> Result<teamai_core::project::Project, String> {
+        let projects = self.team.projects().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::ProjectId>()
+            && let Some(p) = projects.iter().find(|p| p.id == id)
+        {
+            return Ok(p.clone());
+        }
+        let names: Vec<String> = projects
+            .iter()
+            .map(|p| format!("{}（{}）", p.name, p.key))
+            .collect();
+        projects
+            .into_iter()
+            .find(|p| {
+                p.key.eq_ignore_ascii_case(text) || p.name.eq_ignore_ascii_case(text) || p.name == text
+            })
+            .ok_or_else(|| format!("找不到项目「{text}」，现有：{}", names.join(" / ")))
+    }
+
+    fn find_project_doc(&self, text: &str) -> Result<teamai_core::project::ProjectDoc, String> {
+        let id = text
+            .parse::<teamai_core::ids::DocId>()
+            .map_err(|_| format!("无法解析的文档编号：{text}"))?;
+        let projects = self.team.projects().map_err(|e| e.to_string())?;
+        for p in projects {
+            for doc in self.team.project_docs(p.id).unwrap_or_default() {
+                if doc.id == id {
+                    return Ok(doc);
+                }
+            }
+        }
+        Err(format!("找不到文档 {text}"))
+    }
+
+    fn find_integration(
+        &self,
+        text: &str,
+    ) -> Result<teamai_core::integration::Integration, String> {
+        let integrations = self.team.integrations().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::IntegrationId>()
+            && let Some(i) = integrations.iter().find(|i| i.id == id)
+        {
+            return Ok(i.clone());
+        }
+        let names: Vec<String> = integrations.iter().map(|i| i.name.clone()).collect();
+        integrations
+            .into_iter()
+            .find(|i| i.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到集成「{text}」，现有：{}", names.join(" / ")))
+    }
+
     fn find_issue(&self, args: &Value) -> Result<teamai_core::issue::Issue, String> {
         let key = args
             .get("key")
@@ -779,6 +1233,26 @@ fn parse_priority(text: &str) -> Result<IssuePriority, String> {
         "low" | "低" => IssuePriority::Low,
         "none" | "无" => IssuePriority::None,
         other => return Err(format!("不认识的优先级：{other}")),
+    })
+}
+
+fn parse_role(text: &str) -> Result<Role, String> {
+    Ok(match text.trim().to_ascii_lowercase().as_str() {
+        "owner" | "所有者" => Role::Owner,
+        "admin" | "管理员" => Role::Admin,
+        "member" | "成员" => Role::Member,
+        "viewer" | "只读" => Role::Viewer,
+        other => return Err(format!("不认识的角色：{other}（owner/admin/member/viewer）")),
+    })
+}
+
+fn parse_pr_status(text: &str) -> Result<PullRequestStatus, String> {
+    Ok(match text.trim().to_ascii_lowercase().as_str() {
+        "draft" | "草稿" => PullRequestStatus::Draft,
+        "open" | "待合并" => PullRequestStatus::Open,
+        "merged" | "已合并" => PullRequestStatus::Merged,
+        "closed" | "已关闭" => PullRequestStatus::Closed,
+        other => return Err(format!("不认识的 PR 状态：{other}（draft/open/merged/closed）")),
     })
 }
 
@@ -884,6 +1358,54 @@ fn tool_list() -> Value {
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
+            "name": "teamai_project_doc_list",
+            "description": "列出项目的上下文文档。派发任务时这些文档会自动拼进 Agent 提示词。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或 id"}
+                },
+                "required": ["project"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_create",
+            "description": "给项目新增一篇上下文文档（架构说明、约定、术语表），之后派活会自动带上。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或 id"},
+                    "title": {"type": "string"},
+                    "body": {"type": "string"}
+                },
+                "required": ["project", "title", "body"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_update",
+            "description": "修改一篇项目文档；先 teamai_project_doc_list 拿 id。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "文档编号"},
+                    "title": {"type": "string"},
+                    "body": {"type": "string"}
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_delete",
+            "description": "删除一篇项目文档；先 teamai_project_doc_list 拿 id。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "文档编号"}
+                },
+                "required": ["id"]
+            }
+        },
+        {
             "name": "teamai_squad_list",
             "description": "列出小队：名字、说明、队长、成员。建任务要挂小队时先看这里。",
             "inputSchema": {"type": "object", "properties": {}}
@@ -972,8 +1494,133 @@ fn tool_list() -> Value {
             }
         },
         {
+            "name": "teamai_usage_by_agent",
+            "description": "按智能体看累计用量：token 数、输入/输出与成本。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_usage_by_issue",
+            "description": "按任务看累计用量，按 token 总量从高到低。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"limit": {"type": "integer", "description": "最多几条，默认 10"}}
+            }
+        },
+        {
+            "name": "teamai_member_list",
+            "description": "列出工作区成员（人类与智能体）及其角色、邮箱。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_member_create",
+            "description": "直接添加一个人类成员到工作区。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "email": {"type": "string"},
+                    "role": {"type": "string", "description": "owner/admin/member/viewer，默认 member"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_integration_list",
+            "description": "列出已配置的代码托管集成（名称、类型、地址、启用状态）。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_channel_list",
+            "description": "列出已配置的聊天渠道。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_issue_pr_list",
+            "description": "列出某个任务关联的 PR 回链。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string", "description": "任务编号，如 MAIN-1"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_pr_add",
+            "description": "把外部 PR 关联到任务，供人在任务详情里看到交付状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "provider": {"type": "string", "description": "如 github / gitlab"},
+                    "number": {"type": "integer"},
+                    "url": {"type": "string"},
+                    "integration": {"type": "string", "description": "集成名称或 id，可选"},
+                    "head": {"type": "string"},
+                    "base": {"type": "string"},
+                    "status": {"type": "string", "description": "draft/open/merged/closed，默认 open"}
+                },
+                "required": ["key", "provider", "number", "url"]
+            }
+        },
+        {
+            "name": "teamai_issue_pr_status",
+            "description": "更新任务关联 PR 的状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "pr_id": {"type": "string", "description": "先用 teamai_issue_pr_list 查"},
+                    "status": {"type": "string", "description": "draft/open/merged/closed"}
+                },
+                "required": ["key", "pr_id", "status"]
+            }
+        },
+        {
+            "name": "teamai_issue_relation_list",
+            "description": "列出任务关联关系：阻塞、被阻塞、相关、重复。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_relation_add",
+            "description": "给任务建立关系（如 blocks 表示阻塞另一个任务）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "to": {"type": "string", "description": "目标任务 KEY"},
+                    "kind": {"type": "string", "description": "blocks/blocked_by/relates/duplicates，默认 relates"}
+                },
+                "required": ["key", "to"]
+            }
+        },
+        {
+            "name": "teamai_issue_relation_remove",
+            "description": "移除任务关系。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "to": {"type": "string"},
+                    "kind": {"type": "string", "description": "blocks/blocked_by/relates/duplicates，默认 relates"}
+                },
+                "required": ["key", "to"]
+            }
+        },
+        {
+            "name": "teamai_issue_blockers",
+            "description": "看任务当前被哪些未完成任务阻塞。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
             "name": "teamai_usage",
-            "description": "累计用量：token 与花费。",
+            "description": "工作区累计用量：token 与花费。",
             "inputSchema": {"type": "object", "properties": {}}
         }
     ])

@@ -175,7 +175,7 @@ async fn daemon_作为独立进程接活跑完并把任务推进待评审() {
         .arg(&repo)
         .arg("--worktree-root")
         .arg(dir.join("daemon-worktrees"))
-        .env("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 {script}"))
+        .env("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 '{script}'"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

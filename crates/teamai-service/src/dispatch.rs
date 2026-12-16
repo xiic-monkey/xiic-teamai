@@ -48,6 +48,42 @@ impl Team {
             return Err(ServiceError::Busy);
         }
 
+        let blockers = self.open_blocker_keys(issue_id)?;
+        if !blockers.is_empty() {
+            return Err(ServiceError::invalid(format!(
+                "任务被未完成的任务阻塞：{}",
+                blockers.join("、")
+            )));
+        }
+
+        // 智能体绑定了别的 runtime：把运行交给服务端注入的远程派发器。
+        let local = self.store().ensure_local_runtime(self.workspace().id)?;
+        if let Some(runtime_id) = agent.runtime_id
+            && runtime_id != local.id
+        {
+            let request = self.prepare_remote_run(issue_id, agent_id, runtime_id)?;
+            let run_id = request.run_id;
+            if !self.send_remote_run(runtime_id, request) {
+                let _ = self.fail_pending_run(
+                    run_id,
+                    "远程运行时未连接或不能跑这个 provider，任务未发出",
+                );
+                if let Ok(issue) = self.issue(issue_id)
+                    && self
+                        .state(issue.state_id)
+                        .map(|s| s.category == StateCategory::InProgress)
+                        .unwrap_or(false)
+                {
+                    let _ = self.move_issue_to(issue_id, StateCategory::Todo);
+                }
+                return Err(ServiceError::invalid(format!(
+                    "运行时 {runtime_id} 未连接或不能跑 provider「{}」",
+                    agent.provider
+                )));
+            }
+            return Ok(run_id);
+        }
+
         // 任务进入「执行中」：还在待办/排队的先迁移，否则保持原状
         let states = self.states()?;
         let current = states
@@ -329,7 +365,7 @@ impl Team {
         })?;
 
         // 交接评论与技能片段：远程派发用的是同一份素材，见 `remote.rs`
-        let (handoff, skills) = self.prompt_context(&issue)?;
+        let (handoff, skills, docs) = self.prompt_context(&issue)?;
 
         Ok(RunSpec {
             run_id: run.id,
@@ -340,6 +376,7 @@ impl Team {
             body: issue.body.clone(),
             handoff,
             skills,
+            docs,
             squad: self.squad_context(&issue),
             system_prompt: Some(agent.system_prompt.clone()).filter(|s| !s.trim().is_empty()),
             provider,

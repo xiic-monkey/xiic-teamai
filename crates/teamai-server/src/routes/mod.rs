@@ -5,12 +5,19 @@
 
 pub mod admin;
 pub mod chat;
+pub mod docs;
 pub mod inbox;
+pub mod integrations;
 pub mod issues;
+pub mod members;
 pub mod meta;
 pub mod perm;
+pub mod relations;
 pub mod runs;
 pub mod squads;
+pub mod tokens;
+pub mod usage;
+pub mod webhook;
 
 use axum::Router;
 use axum::middleware;
@@ -25,7 +32,19 @@ pub fn app(state: AppState) -> Router {
     let api = Router::new()
         .route("/workspace", get(meta::workspace))
         .route("/states", get(meta::states))
-        .route("/members", get(meta::members))
+        .route("/members", get(meta::members).post(members::create))
+        .route(
+            "/members/{id}",
+            get(members::get)
+                .patch(members::update)
+                .delete(members::delete),
+        )
+        .route(
+            "/invitations",
+            get(members::list_invitations).post(members::create_invitation),
+        )
+        .route("/invitations/{id}/accept", post(members::accept_invitation))
+        .route("/invitations/{id}/revoke", post(members::revoke_invitation))
         .route("/members/{id}/squads", get(squads::member_squads))
         .route("/agents", get(meta::agents).post(admin::create_agent))
         .route(
@@ -36,6 +55,14 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/projects/{id}",
             axum::routing::patch(admin::update_project).delete(admin::delete_project),
+        )
+        .route(
+            "/projects/{id}/docs",
+            get(docs::list).post(docs::create),
+        )
+        .route(
+            "/projects/{id}/docs/{doc}",
+            get(docs::get).patch(docs::update).delete(docs::delete),
         )
         .route("/labels", get(meta::labels).post(admin::create_label))
         .route(
@@ -71,7 +98,30 @@ pub fn app(state: AppState) -> Router {
             axum::routing::patch(admin::update_autopilot).delete(admin::delete_autopilot),
         )
         .route("/autopilots/{id}/fire", post(admin::fire_autopilot))
+        .route(
+            "/integrations",
+            get(integrations::list_integrations).post(integrations::create_integration),
+        )
+        .route(
+            "/integrations/{id}",
+            get(integrations::get_integration)
+                .patch(integrations::update_integration)
+                .delete(integrations::delete_integration),
+        )
+        .route(
+            "/channels",
+            get(integrations::list_channels).post(integrations::create_channel),
+        )
+        .route(
+            "/channels/{id}",
+            get(integrations::get_channel)
+                .patch(integrations::update_channel)
+                .delete(integrations::delete_channel),
+        )
         .route("/runtimes", get(meta::runtimes))
+        .route("/runtimes/detect", post(meta::detect_runtimes))
+        .route("/tokens", get(tokens::list).post(tokens::create))
+        .route("/tokens/{id}", delete(tokens::delete))
         .route("/issues", get(issues::list).post(issues::create))
         .route("/issues/by-key/{key}", get(issues::by_key))
         .route(
@@ -91,6 +141,24 @@ pub fn app(state: AppState) -> Router {
             "/issues/{id}/reviews",
             get(issues::reviews).post(issues::review),
         )
+        .route(
+            "/issues/{id}/pull_requests",
+            get(integrations::list_pull_requests).post(integrations::link_pull_request),
+        )
+        .route(
+            "/issues/{id}/pull_requests/{pr}",
+            axum::routing::patch(integrations::update_pull_request)
+                .delete(integrations::unlink_pull_request),
+        )
+        .route(
+            "/issues/{id}/relations",
+            get(relations::list).post(relations::add),
+        )
+        .route(
+            "/issues/{id}/relations/{to}",
+            delete(relations::remove),
+        )
+        .route("/issues/{id}/blockers", get(relations::blockers))
         .route("/issues/{id}/dispatch", post(runs::dispatch))
         .route("/runs/active", get(runs::active))
         .route("/runs/{id}/logs", get(runs::logs))
@@ -100,6 +168,9 @@ pub fn app(state: AppState) -> Router {
         .route("/inbox/read_all", post(inbox::read_all))
         .route("/inbox/{id}/read", post(inbox::read))
         .route("/usage", get(inbox::usage))
+        .route("/usage/agents", get(usage::agents))
+        .route("/usage/issues", get(usage::issues))
+        .route("/usage/issues/{id}", get(usage::issue))
         .route(
             "/chat/threads",
             get(chat::threads).post(chat::create_thread),
@@ -119,6 +190,7 @@ pub fn app(state: AppState) -> Router {
         .route("/health", get(meta::health))
         .route("/ws", get(crate::ws::handler))
         .route("/runtime/ws", get(crate::runtime::handler))
+        .route("/webhooks/autopilots/{id}", post(webhook::fire_autopilot))
         .nest("/api", api)
         .with_state(state)
 }

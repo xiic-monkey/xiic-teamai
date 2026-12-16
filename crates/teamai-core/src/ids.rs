@@ -91,6 +91,7 @@ macro_rules! newtype_id {
 
 newtype_id!(WorkspaceId, "ws_", "工作区");
 newtype_id!(MemberId, "mbr_", "成员（人 / 智能体）");
+newtype_id!(TokenId, "tok_", "API 令牌");
 newtype_id!(InvitationId, "inv_", "邀请");
 newtype_id!(AgentId, "agt_", "智能体");
 newtype_id!(RuntimeId, "rtm_", "运行时（执行 Agent 的机器）");

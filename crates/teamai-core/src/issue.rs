@@ -254,6 +254,15 @@ pub enum RelationKind {
 }
 
 impl RelationKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::BlockedBy => "blocked_by",
+            Self::Relates => "relates",
+            Self::Duplicates => "duplicates",
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Blocks => "阻塞",
@@ -270,6 +279,22 @@ impl RelationKind {
             Self::BlockedBy => Self::Blocks,
             Self::Relates => Self::Relates,
             Self::Duplicates => Self::Duplicates,
+        }
+    }
+}
+
+impl std::str::FromStr for RelationKind {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "blocks" | "blocking" | "阻塞" => Ok(Self::Blocks),
+            "blocked_by" | "blockedby" | "blocked" | "被阻塞" => Ok(Self::BlockedBy),
+            "relates" | "relate" | "related" | "相关" => Ok(Self::Relates),
+            "duplicates" | "duplicate" | "dups" | "重复" => Ok(Self::Duplicates),
+            other => Err(format!(
+                "未知任务关系：{other}（blocks/blocked_by/relates/duplicates）"
+            )),
         }
     }
 }

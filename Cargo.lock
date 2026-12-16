@@ -7572,6 +7572,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "teamai-acp",
  "teamai-core",
  "teamai-runner",
@@ -7579,6 +7580,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

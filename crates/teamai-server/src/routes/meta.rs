@@ -60,3 +60,9 @@ pub async fn runtimes(State(st): State<AppState>) -> Result<Json<Vec<Value>>, Ap
         &st.hub,
     )))
 }
+
+pub async fn detect_runtimes(
+    State(st): State<AppState>,
+) -> Result<Json<Vec<teamai_core::agent::RuntimeApp>>, ApiError> {
+    Ok(Json(st.team.detect_local_runtime_apps()?))
+}

@@ -2,9 +2,12 @@
 
 use crate::{Store, StoreResult, collect, enum_str, opt_one, parse_enum, read_id, write_json};
 use rusqlite::params;
-use teamai_core::ids::{AgentId, InvitationId, MemberId, SkillId, SquadId, WorkspaceId};
+use teamai_core::ids::{
+    AgentId, InvitationId, MemberId, SkillId, SquadId, TokenId, WorkspaceId,
+};
 use teamai_core::org::{
-    Invitation, InvitationStatus, Member, MemberKind, Role, Skill, SkillSource, Squad, Workspace,
+    Invitation, InvitationStatus, Member, MemberKind, MemberToken, Role, Skill, SkillSource,
+    Squad, Workspace,
 };
 
 const WS_COLS: &str = "id,name,slug,created_at,updated_at";
@@ -13,6 +16,8 @@ const INV_COLS: &str = "id,workspace_id,email,role,status,created_at";
 const SQUAD_COLS: &str = "id,workspace_id,name,description,leader_id,created_at,updated_at";
 const SKILL_COLS: &str =
     "id,workspace_id,name,description,body,tags,source,version,enabled,created_at,updated_at";
+const TOKEN_COLS: &str =
+    "id,workspace_id,member_id,name,token_hash,created_at,last_used_at";
 
 impl Store {
     // ------------------------------------------------------------ 工作区
@@ -157,6 +162,63 @@ impl Store {
         let n = self
             .db()
             .execute("DELETE FROM members WHERE id=?1", [id.to_string()])?;
+        Ok(n > 0)
+    }
+
+    // ------------------------------------------------------------ 成员令牌
+
+    pub fn insert_member_token(&self, t: &MemberToken) -> StoreResult<()> {
+        self.db().execute(
+            "INSERT INTO member_tokens
+             (id,workspace_id,member_id,name,token_hash,created_at,last_used_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![
+                t.id.to_string(),
+                t.workspace_id.to_string(),
+                t.member_id.to_string(),
+                t.name,
+                t.token_hash,
+                t.created_at,
+                t.last_used_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_member_tokens(&self, workspace_id: WorkspaceId) -> StoreResult<Vec<MemberToken>> {
+        let conn = self.db();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TOKEN_COLS} FROM member_tokens
+             WHERE workspace_id=?1 ORDER BY created_at, id"
+        ))?;
+        let rows = stmt.query_map([workspace_id.to_string()], row_to_member_token)?;
+        collect(rows)
+    }
+
+    pub fn get_member_token_by_hash(&self, hash: &str) -> StoreResult<Option<MemberToken>> {
+        let conn = self.db();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {TOKEN_COLS} FROM member_tokens WHERE token_hash=?1"
+        ))?;
+        let mut rows = stmt.query_map([hash], row_to_member_token)?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn touch_member_token(&self, id: TokenId, at: i64) -> StoreResult<()> {
+        self.db().execute(
+            "UPDATE member_tokens SET last_used_at=?2 WHERE id=?1",
+            params![id.to_string(), at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_member_token(&self, id: TokenId) -> StoreResult<bool> {
+        let n = self
+            .db()
+            .execute("DELETE FROM member_tokens WHERE id=?1", [id.to_string()])?;
         Ok(n > 0)
     }
 
@@ -429,3 +491,14 @@ fn row_to_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<Skill> {
     })
 }
 
+fn row_to_member_token(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemberToken> {
+    Ok(MemberToken {
+        id: read_id(&row.get::<_, String>(0)?, 0)?,
+        workspace_id: read_id(&row.get::<_, String>(1)?, 1)?,
+        member_id: read_id(&row.get::<_, String>(2)?, 2)?,
+        name: row.get(3)?,
+        token_hash: row.get(4)?,
+        created_at: row.get(5)?,
+        last_used_at: row.get(6)?,
+    })
+}

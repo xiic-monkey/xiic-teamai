@@ -4,7 +4,7 @@
 //! 评论作者、评审人这些位置都能同时容纳两者，不需要两套类型。
 
 use crate::error::{CoreError, CoreResult};
-use crate::ids::{AgentId, InvitationId, MemberId, SkillId, SquadId, WorkspaceId};
+use crate::ids::{AgentId, InvitationId, MemberId, SkillId, SquadId, TokenId, WorkspaceId};
 use crate::time::now_ms;
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +161,32 @@ pub enum InvitationStatus {
     Revoked,
 }
 
+impl InvitationStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Pending => "待接受",
+            Self::Accepted => "已接受",
+            Self::Revoked => "已撤销",
+        }
+    }
+}
+
+// ---------------------------------------------------------------- API 令牌
+
+/// 人类成员的个人访问令牌。只存 SHA-256 哈希，明文只在签发时返回一次。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberToken {
+    pub id: TokenId,
+    pub workspace_id: WorkspaceId,
+    pub member_id: MemberId,
+    pub name: String,
+    /// 令牌哈希，不随接口返回。
+    #[serde(default, skip_serializing, skip_deserializing)]
+    pub token_hash: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Invitation {
     pub id: InvitationId,
@@ -169,6 +195,19 @@ pub struct Invitation {
     pub role: Role,
     pub status: InvitationStatus,
     pub created_at: i64,
+}
+
+impl Invitation {
+    pub fn new(workspace_id: WorkspaceId, email: impl Into<String>, role: Role) -> Self {
+        Self {
+            id: InvitationId::new(),
+            workspace_id,
+            email: email.into(),
+            role,
+            status: InvitationStatus::Pending,
+            created_at: now_ms(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 小队

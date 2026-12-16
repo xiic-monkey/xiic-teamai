@@ -399,3 +399,23 @@ CREATE INDEX idx_runs_heartbeat ON runs(status, heartbeat_at);
 pub const V3: &str = r#"
 ALTER TABLE autopilots ADD COLUMN squad_id TEXT REFERENCES squads(id) ON DELETE SET NULL;
 "#;
+
+/// v4：智能体可以绑定到某个运行时；为空表示本机。
+pub const V4: &str = r#"
+ALTER TABLE agents ADD COLUMN runtime_id TEXT REFERENCES runtimes(id) ON DELETE SET NULL;
+CREATE INDEX idx_agents_runtime ON agents(runtime_id);
+"#;
+
+/// v5：人类成员的个人访问令牌（只存哈希）。
+pub const V5: &str = r#"
+CREATE TABLE member_tokens (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    member_id    TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+CREATE INDEX idx_member_tokens_member ON member_tokens(member_id);
+"#;

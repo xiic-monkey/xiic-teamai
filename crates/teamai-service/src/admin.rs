@@ -10,7 +10,7 @@ use teamai_core::automation::Autopilot;
 use teamai_core::ids::*;
 use teamai_core::issue::Issue;
 use teamai_core::org::{Skill, Squad};
-use teamai_core::project::Project;
+use teamai_core::project::{Project, ProjectDoc};
 
 /// 变更时间戳。所有更新都顺手刷一下，避免界面上看着「很久没动」。
 fn now() -> i64 {
@@ -28,10 +28,24 @@ impl Team {
         if agent.max_concurrency == 0 {
             return Err(ServiceError::invalid("并发至少为 1"));
         }
+        if let Some(runtime_id) = agent.runtime_id {
+            self.ensure_runtime(runtime_id)?;
+        }
         agent.workspace_id = self.workspace().id;
         agent.updated_at = now();
         self.store().update_agent(&agent)?;
         Ok(agent)
+    }
+
+    pub(crate) fn ensure_runtime(&self, id: RuntimeId) -> ServiceResult<()> {
+        let runtime = self
+            .store()
+            .get_runtime(id)?
+            .ok_or_else(|| ServiceError::not_found("运行时", id))?;
+        if runtime.workspace_id != self.workspace().id {
+            return Err(ServiceError::not_found("运行时", id));
+        }
+        Ok(())
     }
 
     /// 改智能体状态：空闲、忙碌、离线、停用。
@@ -84,6 +98,52 @@ impl Team {
     pub fn delete_project(&self, id: ProjectId) -> ServiceResult<()> {
         if !self.store().delete_project(id)? {
             return Err(ServiceError::not_found("项目", id));
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ 项目文档
+
+    /// 项目下挂的长期上下文文档（按创建时间）。
+    pub fn project_docs(&self, project_id: ProjectId) -> ServiceResult<Vec<ProjectDoc>> {
+        self.project(project_id)?;
+        Ok(self.store().list_project_docs(project_id)?)
+    }
+
+    pub fn project_doc(&self, project_id: ProjectId, id: DocId) -> ServiceResult<ProjectDoc> {
+        self.project(project_id)?;
+        self.store()
+            .list_project_docs(project_id)?
+            .into_iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| ServiceError::not_found("项目文档", id))
+    }
+
+    pub fn create_project_doc(&self, mut doc: ProjectDoc) -> ServiceResult<ProjectDoc> {
+        self.project(doc.project_id)?;
+        doc.title = doc.title.trim().to_string();
+        doc.body = doc.body.trim().to_string();
+        doc.validate()?;
+        self.store().insert_project_doc(&doc)?;
+        Ok(doc)
+    }
+
+    pub fn update_project_doc(&self, mut doc: ProjectDoc) -> ServiceResult<ProjectDoc> {
+        let existing = self.project_doc(doc.project_id, doc.id)?;
+        doc.title = doc.title.trim().to_string();
+        doc.body = doc.body.trim().to_string();
+        doc.validate()?;
+        doc.project_id = existing.project_id;
+        doc.created_at = existing.created_at;
+        doc.updated_at = now();
+        self.store().update_project_doc(&doc)?;
+        Ok(doc)
+    }
+
+    pub fn delete_project_doc(&self, project_id: ProjectId, id: DocId) -> ServiceResult<()> {
+        let _ = self.project_doc(project_id, id)?;
+        if !self.store().delete_project_doc(id)? {
+            return Err(ServiceError::not_found("项目文档", id));
         }
         Ok(())
     }

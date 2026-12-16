@@ -22,7 +22,7 @@ fn fake_provider() -> ProviderSpec {
         env!("CARGO_MANIFEST_DIR"),
         "/../teamai-acp/tests/fixtures/fake_agent.py"
     );
-    ProviderSpec::new("fake", format!("python3 {script}"))
+    ProviderSpec::new("fake", format!("python3 '{script}'"))
 }
 
 /// 造一个只有一个空提交的空仓库，供 worktree 使用。
@@ -92,6 +92,7 @@ fn setup(name: &str, provider: ProviderSpec, timeout: Duration) -> Fixture {
         branch_key: format!("TEAM-{}", issue.number),
         title: issue.title.clone(),
         body: issue.body.clone(),
+        docs: Vec::new(),
         skills: Vec::new(),
         squad: None,
         system_prompt: None,

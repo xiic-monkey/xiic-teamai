@@ -140,6 +140,23 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["agent", "ls"], &mut runs, &mut ids);
     take(backend, &["project", "new", "项目甲", "PJ"], &mut runs, &mut ids);
     take(backend, &["project", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "doc-new", "PJ", "架构说明", "--body", "前端只读 SQLite"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
+    let doc_id = ids.last().cloned().unwrap_or_default();
+    take(
+        backend,
+        &["project", "doc-edit", doc_id.as_str(), "--title", "架构与约定"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
+    take(backend, &["project", "doc-rm", doc_id.as_str()], &mut runs, &mut ids);
+    take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
     take(backend, &["label", "new", "紧急", "--color", "#ff0000"], &mut runs, &mut ids);
     take(backend, &["label", "ls"], &mut runs, &mut ids);
     let label_id = ids.last().cloned().unwrap_or_default();
@@ -157,6 +174,35 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["squad", "show", "后端组"], &mut runs, &mut ids);
     take(backend, &["squad", "add-member", "后端组", "小码"], &mut runs, &mut ids);
     take(backend, &["member"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["member", "new", "同事甲", "--email", "a@example.com", "--role", "member"],
+        &mut runs,
+        &mut ids,
+    );
+    let member_id = ids.last().cloned().unwrap_or_default();
+    take(
+        backend,
+        &["member", "edit", member_id.as_str(), "--name", "同事甲改", "--role", "admin"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["member", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["member", "invite", "guest@example.com", "--role", "viewer"],
+        &mut runs,
+        &mut ids,
+    );
+    let inv_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["member", "invitations"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["member", "accept", inv_id.as_str(), "访客"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["member", "rm", member_id.as_str()], &mut runs, &mut ids);
     take(backend, &["squad", "rm-member", "后端组", "小码"], &mut runs, &mut ids);
     take(backend, &["squad", "edit", "后端组", "--desc", "改描述"], &mut runs, &mut ids);
     take(
@@ -179,6 +225,124 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["squad", "dispatch", "后端组", "1"], &mut runs, &mut ids);
     take(backend, &["squad", "rm", "后端组"], &mut runs, &mut ids);
     take(backend, &["issue", "dispatch", "1", "--agent", "小码"], &mut runs, &mut ids);
+
+    // 集成 / 渠道 / PR 回链
+    take(
+        backend,
+        &["integration", "new", "GitHub", "github", "--base-url", "https://api.github.com"],
+        &mut runs,
+        &mut ids,
+    );
+    let integration_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["integration", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "integration",
+            "edit",
+            integration_id.as_str(),
+            "--name",
+            "GitHub 企业",
+            "--disable",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["integration", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["channel", "new", "研发群", "slack", "--room", "#dev", "--enable"],
+        &mut runs,
+        &mut ids,
+    );
+    let channel_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["channel", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "channel",
+            "edit",
+            channel_id.as_str(),
+            "--name",
+            "前端群",
+            "--room",
+            "",
+            "--disable",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["channel", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "issue",
+            "pr-add",
+            "1",
+            "github",
+            "12",
+            "https://github.com/a/b/pull/12",
+            "--integration",
+            integration_id.as_str(),
+            "--head",
+            "feat",
+            "--base",
+            "main",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    let pr_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["issue", "prs", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "pr-status", "1", pr_id.as_str(), "merged"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "prs", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "pr-rm", "1", pr_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "prs", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["integration", "rm", integration_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["channel", "rm", channel_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["usage", "--by-agent"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["usage", "--by-issue", "--limit", "3"],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["issue", "rel-add", "1", "2", "--kind", "blocks"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "rels", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "rels", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "blockers", "2"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "rel-rm", "1", "2", "--kind", "blocks"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "rels", "1"], &mut runs, &mut ids);
 
     (runs, ids)
 }

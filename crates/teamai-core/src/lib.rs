@@ -36,7 +36,7 @@ pub use error::{CoreError, CoreResult};
 pub use event::{DomainEvent, EventKind, PermissionChoice, PermissionChoiceKind, PermissionPrompt};
 pub use ids::*;
 pub use time::{now_ms, humanize};
-pub use usage::Usage;
+pub use usage::{AgentUsage, IssueUsage, Usage};
 
 // 最常用的几个类型提到顶层，省掉满屏模块路径。
 pub use agent::{Agent, AgentStatus, Runtime, RuntimeApp, RuntimeKind, RuntimeStatus};

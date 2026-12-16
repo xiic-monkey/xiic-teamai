@@ -103,7 +103,24 @@ fn 工具清单覆盖读写与排障() {
         "teamai_squad_add_member",
         "teamai_squad_remove_member",
         "teamai_issue_assign_squad",
+        "teamai_project_doc_list",
+        "teamai_project_doc_create",
+        "teamai_project_doc_update",
+        "teamai_project_doc_delete",
         "teamai_run_logs",
+        "teamai_usage_by_agent",
+        "teamai_usage_by_issue",
+        "teamai_member_list",
+        "teamai_member_create",
+        "teamai_integration_list",
+        "teamai_channel_list",
+        "teamai_issue_pr_list",
+        "teamai_issue_pr_add",
+        "teamai_issue_pr_status",
+        "teamai_issue_relation_list",
+        "teamai_issue_relation_add",
+        "teamai_issue_relation_remove",
+        "teamai_issue_blockers",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -346,4 +363,183 @@ fn 找不到任务时给可读错误() {
     let result = call(&server, "teamai_issue_get", json!({"key": "MAIN-999"}));
     assert_eq!(result["isError"], true);
     assert!(text_of(&result).contains("MAIN-999"));
+}
+
+#[test]
+fn 项目文档工具能增删改查() {
+    let (_team, server) = fixture("project-docs");
+    let created = call(
+        &server,
+        "teamai_project_doc_create",
+        json!({"project": "MAIN", "title": "架构说明", "body": "前端只读 SQLite"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["title"], "架构说明");
+
+    let listed = call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN"}),
+    );
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["docs"][0]["title"], "架构说明");
+
+    let updated = call(
+        &server,
+        "teamai_project_doc_update",
+        json!({"id": id, "body": "更新后的正文"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let listed: Value = serde_json::from_str(&text_of(&call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN"}),
+    )))
+    .unwrap();
+    assert_eq!(listed["docs"][0]["body"], "更新后的正文");
+
+    let deleted = call(
+        &server,
+        "teamai_project_doc_delete",
+        json!({"id": id}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed: Value = serde_json::from_str(&text_of(&call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN"}),
+    )))
+    .unwrap();
+    assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 成员集成pr与用量工具() {
+    let (team, server) = fixture("extended");
+
+    // 成员
+    let created = call(
+        &server,
+        "teamai_member_create",
+        json!({"name": "小王", "email": "wang@example.com", "role": "admin"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let parsed: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(parsed["role"], "管理员");
+    let members = call(&server, "teamai_member_list", json!({}));
+    let members: Value = serde_json::from_str(&text_of(&members)).unwrap();
+    assert!(
+        members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["name"] == "小王" && m["email"] == "wang@example.com")
+    );
+
+    // 集成与渠道
+    let ws = team.workspace().id;
+    team.create_integration(teamai_core::integration::Integration::new(
+        ws,
+        teamai_core::integration::IntegrationKind::GitHub,
+        "GitHub",
+    ))
+    .unwrap();
+    team.create_channel(teamai_core::integration::Channel::new(
+        ws,
+        teamai_core::integration::ChannelKind::Slack,
+        "研发群",
+    ))
+    .unwrap();
+    let integrations: Value =
+        serde_json::from_str(&text_of(&call(&server, "teamai_integration_list", json!({}))))
+            .unwrap();
+    assert_eq!(integrations["count"], 1);
+    assert_eq!(integrations["integrations"][0]["name"], "GitHub");
+    let channels: Value =
+        serde_json::from_str(&text_of(&call(&server, "teamai_channel_list", json!({})))).unwrap();
+    assert_eq!(channels["count"], 1);
+    assert_eq!(channels["channels"][0]["name"], "研发群");
+
+    // PR 回链
+    let issue = call(&server, "teamai_issue_create", json!({"title": "带 PR 的任务"}));
+    assert_eq!(issue["isError"], false, "{}", text_of(&issue));
+    let added = call(
+        &server,
+        "teamai_issue_pr_add",
+        json!({
+            "key": "MAIN-1",
+            "provider": "github",
+            "number": 12,
+            "url": "https://github.com/a/b/pull/12",
+            "head": "feat",
+            "base": "main"
+        }),
+    );
+    assert_eq!(added["isError"], false, "{}", text_of(&added));
+    let added: Value = serde_json::from_str(&text_of(&added)).unwrap();
+    let pr_id = added["id"].as_str().unwrap().to_string();
+    let listed = call(&server, "teamai_issue_pr_list", json!({"key": "MAIN-1"}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["pull_requests"][0]["number"], 12);
+    let updated = call(
+        &server,
+        "teamai_issue_pr_status",
+        json!({"key": "MAIN-1", "pr_id": pr_id, "status": "merged"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["status"], "已合并");
+
+    // 用量分析工具
+    let agents = call(&server, "teamai_usage_by_agent", json!({}));
+    assert_eq!(agents["isError"], false, "{}", text_of(&agents));
+    let issues = call(&server, "teamai_usage_by_issue", json!({"limit": 5}));
+    assert_eq!(issues["isError"], false, "{}", text_of(&issues));
+}
+
+#[test]
+fn 任务关系与阻塞工具() {
+    let (_team, server) = fixture("relations");
+    let first = call(&server, "teamai_issue_create", json!({"title": "前置任务"}));
+    let second = call(&server, "teamai_issue_create", json!({"title": "被阻塞任务"}));
+    assert_eq!(first["isError"], false, "{}", text_of(&first));
+    assert_eq!(second["isError"], false, "{}", text_of(&second));
+
+    let added = call(
+        &server,
+        "teamai_issue_relation_add",
+        json!({"key": "MAIN-1", "to": "MAIN-2", "kind": "blocks"}),
+    );
+    assert_eq!(added["isError"], false, "{}", text_of(&added));
+    let added: Value = serde_json::from_str(&text_of(&added)).unwrap();
+    assert_eq!(added["kind"], "阻塞");
+
+    let listed = call(
+        &server,
+        "teamai_issue_relation_list",
+        json!({"key": "MAIN-1"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["relations"][0]["to_key"], "MAIN-2");
+
+    let blockers = call(&server, "teamai_issue_blockers", json!({"key": "MAIN-2"}));
+    let blockers: Value = serde_json::from_str(&text_of(&blockers)).unwrap();
+    assert_eq!(blockers["count"], 1);
+    assert_eq!(blockers["blockers"][0]["key"], "MAIN-1");
+
+    let removed = call(
+        &server,
+        "teamai_issue_relation_remove",
+        json!({"key": "MAIN-1", "to": "MAIN-2", "kind": "blocks"}),
+    );
+    assert_eq!(removed["isError"], false, "{}", text_of(&removed));
+    let blockers = call(&server, "teamai_issue_blockers", json!({"key": "MAIN-2"}));
+    let blockers: Value = serde_json::from_str(&text_of(&blockers)).unwrap();
+    assert_eq!(blockers["count"], 0);
 }

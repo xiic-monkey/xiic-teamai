@@ -24,6 +24,7 @@ use teamai_core::org::{Member, Role, Skill, Squad, Workspace};
 use teamai_core::project::Project;
 use teamai_core::usage::Usage;
 use teamai_core::workflow::{StateCategory, WorkflowState, default_states};
+use teamai_core::wire::RunRequest;
 use teamai_store::{IssueFilter, SharedStore, Store, StoreError};
 use thiserror::Error;
 use tokio::sync::broadcast;
@@ -31,11 +32,17 @@ use tokio::sync::broadcast;
 mod admin;
 mod autopilot;
 mod chat;
+mod detect;
 mod dispatch;
+mod integration;
 mod issue;
 mod lease;
+mod member;
 mod permission;
+mod relation;
 mod remote;
+mod token;
+mod usage;
 
 pub use issue::NewIssue;
 pub use permission::{PermissionBroker, PendingPermission};
@@ -50,6 +57,8 @@ pub enum ServiceError {
     Invalid(String),
     #[error("找不到{kind}: {id}")]
     NotFound { kind: &'static str, id: String },
+    #[error("{0}")]
+    Forbidden(String),
     #[error("该智能体并发已满")]
     Busy,
 }
@@ -119,6 +128,9 @@ pub struct Team {
     lease_ttl: Duration,
     perms: Arc<PermissionBroker>,
     running: Mutex<HashMap<RunId, tokio::sync::watch::Sender<bool>>>,
+    /// 服务端注入的远程 runtime 派发器；没有连接远程能力的进程里为 None。
+    remote_dispatch:
+        std::sync::RwLock<Option<Arc<dyn Fn(RuntimeId, RunRequest) -> bool + Send + Sync>>>,
 }
 
 impl Team {
@@ -159,7 +171,7 @@ impl Team {
             }
         };
 
-        Ok(Arc::new(Self {
+        let team = Arc::new(Self {
             store,
             workspace,
             me,
@@ -171,7 +183,11 @@ impl Team {
             lease_ttl: config.lease_ttl,
             perms: Arc::new(PermissionBroker::default()),
             running: Mutex::new(HashMap::new()),
-        }))
+            remote_dispatch: std::sync::RwLock::new(None),
+        });
+        // 启动时探测一次本机 provider CLI；探测失败不影响工作台启动。
+        let _ = team.detect_local_runtime_apps();
+        Ok(team)
     }
 
     fn create_workspace(store: &SharedStore, config: &TeamConfig) -> ServiceResult<Workspace> {
@@ -251,6 +267,30 @@ impl Team {
 
     pub fn perms(&self) -> &Arc<PermissionBroker> {
         &self.perms
+    }
+
+    /// 注入远程派发器。服务端启动时把 runtime hub 接进来；
+    /// 这样绑定了远程运行时的智能体在自动认领、Autopilot 等所有派发入口都能跑到那台机器。
+    pub fn set_remote_dispatcher<F>(&self, dispatcher: F)
+    where
+        F: Fn(RuntimeId, RunRequest) -> bool + Send + Sync + 'static,
+    {
+        *self
+            .remote_dispatch
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(dispatcher));
+    }
+
+    pub(crate) fn send_remote_run(&self, runtime_id: RuntimeId, request: RunRequest) -> bool {
+        let dispatcher = self
+            .remote_dispatch
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match dispatcher {
+            Some(send) => send(runtime_id, request),
+            None => false,
+        }
     }
 
     pub fn states(&self) -> ServiceResult<Vec<WorkflowState>> {

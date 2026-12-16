@@ -11,7 +11,9 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegrationKind {
+    #[serde(rename = "github", alias = "git_hub")]
     GitHub,
+    #[serde(rename = "gitlab", alias = "git_lab")]
     GitLab,
     Gitea,
     Forgejo,
@@ -92,6 +94,28 @@ pub struct PullRequest {
     pub created_at: i64,
 }
 
+impl PullRequest {
+    pub fn new(
+        issue_id: IssueId,
+        provider: impl Into<String>,
+        number: i64,
+        url: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: PullRequestId::new(),
+            issue_id,
+            integration_id: None,
+            provider: provider.into(),
+            number,
+            url: url.into(),
+            head: None,
+            base: None,
+            status: PullRequestStatus::Open,
+            created_at: now_ms(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- 渠道
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,9 +123,12 @@ pub struct PullRequest {
 pub enum ChannelKind {
     Slack,
     Feishu,
+    #[serde(rename = "dingtalk", alias = "ding_talk")]
     DingTalk,
+    #[serde(rename = "wecom", alias = "we_com")]
     WeCom,
     Telegram,
+    #[serde(rename = "wechat", alias = "we_chat")]
     WeChat,
 }
 

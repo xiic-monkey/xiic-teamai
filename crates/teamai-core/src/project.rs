@@ -105,6 +105,16 @@ impl ProjectDoc {
             updated_at: now,
         }
     }
+
+    pub fn validate(&self) -> CoreResult<()> {
+        if self.title.trim().is_empty() {
+            return Err(CoreError::invalid("文档标题不能为空"));
+        }
+        if self.body.trim().is_empty() {
+            return Err(CoreError::invalid("文档正文不能为空"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

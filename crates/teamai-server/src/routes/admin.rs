@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::automation::{Autopilot, TriggerKind};
-use teamai_core::ids::{AgentId, AutopilotId, LabelId, ProjectId, SkillId};
+use teamai_core::ids::{AgentId, AutopilotId, LabelId, ProjectId, RuntimeId, SkillId};
 use teamai_core::issue::Label;
 use teamai_core::org::Skill;
 use teamai_core::project::Project;
@@ -31,6 +31,7 @@ pub struct NewAgent {
     #[serde(default)]
     pub system_prompt: String,
     pub max_concurrency: Option<u32>,
+    pub runtime_id: Option<String>,
 }
 
 fn default_provider() -> String {
@@ -47,6 +48,9 @@ pub async fn create_agent(
     if let Some(n) = req.max_concurrency {
         agent.max_concurrency = n.max(1);
     }
+    if let Some(raw) = non_empty(&req.runtime_id) {
+        agent.runtime_id = Some(parse_id::<RuntimeId>(raw, "运行时")?);
+    }
     let agent = st.team.create_agent(agent)?;
     Ok((StatusCode::CREATED, Json(agent)))
 }
@@ -60,6 +64,8 @@ pub struct PatchAgent {
     pub max_concurrency: Option<u32>,
     /// idle / busy / offline / disabled
     pub status: Option<AgentStatus>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub runtime_id: Option<Option<String>>,
 }
 
 pub async fn update_agent(
@@ -87,6 +93,12 @@ pub async fn update_agent(
     }
     if let Some(n) = req.max_concurrency {
         agent.max_concurrency = n.max(1);
+    }
+    if let Some(runtime_id) = req.runtime_id {
+        agent.runtime_id = match runtime_id {
+            Some(raw) => Some(parse_id::<RuntimeId>(&raw, "运行时")?),
+            None => None,
+        };
     }
     let agent = st.team.update_agent(agent)?;
     // 状态单独走：它有额外的副作用（复位与广播）
@@ -307,6 +319,7 @@ pub struct NewAutopilot {
     pub agent_id: Option<String>,
     pub assignee: Option<String>,
     pub squad_id: Option<String>,
+    pub webhook_secret: Option<String>,
 }
 
 pub async fn create_autopilot(
@@ -336,6 +349,9 @@ pub async fn create_autopilot(
     if let Some(s) = non_empty(&req.squad_id) {
         auto.squad_id = Some(parse_id::<teamai_core::ids::SquadId>(s, "小队")?);
     }
+    if let Some(secret) = req.webhook_secret {
+        auto.webhook_secret = Some(secret);
+    }
     let auto = st.team.create_autopilot(auto)?;
     Ok((StatusCode::CREATED, Json(auto)))
 }
@@ -350,6 +366,7 @@ pub struct PatchAutopilot {
     pub agent_id: Option<String>,
     pub assignee: Option<String>,
     pub squad_id: Option<String>,
+    pub webhook_secret: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     pub enabled: Option<Option<bool>>,
 }
@@ -399,6 +416,12 @@ pub async fn update_autopilot(
     if let Some(s) = req.squad_id {
         auto.squad_id = match non_empty_str(&s) {
             Some(raw) => Some(parse_id::<teamai_core::ids::SquadId>(raw, "小队")?),
+            None => None,
+        };
+    }
+    if let Some(secret) = req.webhook_secret {
+        auto.webhook_secret = match non_empty_str(&secret) {
+            Some(raw) => Some(raw.to_string()),
             None => None,
         };
     }

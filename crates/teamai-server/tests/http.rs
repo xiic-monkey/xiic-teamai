@@ -89,7 +89,7 @@ fn register_fake_provider() {
     );
     // SAFETY: 值与所有测试期望一致（同一个脚本），并行设置不会互相破坏
     unsafe {
-        std::env::set_var("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 {script}"));
+        std::env::set_var("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 '{script}'"));
     }
 }
 
@@ -693,6 +693,44 @@ async fn 管理对象写接口() {
         .unwrap();
     assert_eq!(res.status(), 200);
     assert_eq!(res.json::<Value>().await.unwrap()["name"], "项目改了");
+
+    // 项目文档：空正文 400，正常建改查删
+    let doc_url = format!("/api/projects/{pid}/docs");
+    let res = s
+        .post(&doc_url)
+        .json(&json!({"title": "空", "body": "  "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "空正文应当是 400");
+    let res = s
+        .post(&doc_url)
+        .json(&json!({"title": "架构说明", "body": "前端只读 SQLite"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let doc: Value = res.json().await.unwrap();
+    let did = doc["id"].as_str().unwrap().to_string();
+    let docs: Vec<Value> = s.json_get(&doc_url).await;
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0]["title"], "架构说明");
+    let one: Value = s
+        .json_get(&format!("{doc_url}/{did}"))
+        .await;
+    assert_eq!(one["body"], "前端只读 SQLite");
+    let res = patch(format!("{doc_url}/{did}"))
+        .json(&json!({"title": "架构与约定"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let edited: Value = res.json().await.unwrap();
+    assert_eq!(edited["title"], "架构与约定");
+    assert_eq!(del(format!("{doc_url}/{did}")).send().await.unwrap().status(), 204);
+    let docs: Vec<Value> = s.json_get(&doc_url).await;
+    assert!(docs.is_empty());
+
     assert_eq!(del(format!("/api/projects/{pid}")).send().await.unwrap().status(), 204);
 
     // 标签
@@ -770,6 +808,571 @@ async fn 管理对象写接口() {
     assert_eq!(patched["name"], "巡检改");
     assert_eq!(patched["enabled"], false);
     assert_eq!(del(format!("/api/autopilots/{aid}")).send().await.unwrap().status(), 204);
+}
+
+#[tokio::test]
+async fn webhook_按每台密钥触发无需主令牌() {
+    let s = start("webhook").await;
+    let res = s
+        .post("/api/autopilots")
+        .json(&json!({
+            "name": "外部通知",
+            "prompt": "处理外部事件",
+            "trigger": "webhook"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let auto: Value = res.json().await.unwrap();
+    let aid = auto["id"].as_str().unwrap().to_string();
+    let secret = auto["webhook_secret"]
+        .as_str()
+        .expect("webhook 触发器应自动生成密钥")
+        .to_string();
+    let url = format!("{}/webhooks/autopilots/{aid}", s.base);
+
+    // 不带主令牌、不带密钥 → 403
+    let res = s.client.post(&url).send().await.unwrap();
+    assert_eq!(res.status(), 403);
+    // 错误密钥 → 403
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Teamai-Secret", "wrong-secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    // 正确密钥 → 建任务
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Teamai-Secret", &secret)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let fired: Value = res.json().await.unwrap();
+    assert_eq!(fired["ok"], true);
+    let issue_id = fired["issue_id"].as_str().expect("应返回新任务编号");
+    let issue: IssueId = issue_id.parse().unwrap();
+    assert!(s.team.issue(issue).unwrap().title.contains("外部通知"));
+
+    // 查询串里的密钥也能用
+    let res = s
+        .client
+        .post(format!("{url}?secret={secret}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    // 停用后拒绝
+    let res = s
+        .client
+        .patch(format!("{}/api/autopilots/{aid}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Teamai-Secret", &secret)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
+async fn 成员与邀请写接口() {
+    let s = start("members").await;
+
+    // 直接加成员
+    let res = s
+        .post("/api/members")
+        .json(&json!({"name": "小王", "email": " Wang@Example.com ", "role": "member"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let wang: Value = res.json().await.unwrap();
+    assert_eq!(wang["name"], "小王");
+    assert_eq!(wang["email"], "wang@example.com");
+    let mid = wang["id"].as_str().unwrap().to_string();
+
+    let got: Value = s.json_get(&format!("/api/members/{mid}")).await;
+    assert_eq!(got["name"], "小王");
+    let all: Vec<Value> = s.json_get("/api/members").await;
+    assert!(all.iter().any(|m| m["id"] == mid.as_str()));
+
+    let res = s
+        .client
+        .patch(format!("{}/api/members/{mid}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"name": "王工", "role": "admin"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let edited: Value = res.json().await.unwrap();
+    assert_eq!(edited["name"], "王工");
+    assert_eq!(edited["role"], "admin");
+
+    // 重复邮箱 400
+    let res = s
+        .post("/api/members")
+        .json(&json!({"name": "重复", "email": "wang@example.com"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    // 邀请、列表、接受
+    let res = s
+        .post("/api/invitations")
+        .json(&json!({"email": "guest@example.com", "role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let inv: Value = res.json().await.unwrap();
+    assert_eq!(inv["status"], "pending");
+    let inv_id = inv["id"].as_str().unwrap().to_string();
+    let invs: Vec<Value> = s.json_get("/api/invitations").await;
+    assert!(invs.iter().any(|i| i["id"] == inv_id.as_str()));
+
+    let res = s
+        .client
+        .post(format!("{}/api/invitations/{inv_id}/accept", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"name": "访客"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let guest: Value = res.json().await.unwrap();
+    assert_eq!(guest["email"], "guest@example.com");
+    assert_eq!(guest["role"], "viewer");
+
+    // 再发一条并撤销
+    let res = s
+        .post("/api/invitations")
+        .json(&json!({"email": "temp@example.com"}))
+        .send()
+        .await
+        .unwrap();
+    let temp: Value = res.json().await.unwrap();
+    let temp_id = temp["id"].as_str().unwrap().to_string();
+    let res = s
+        .client
+        .post(format!("{}/api/invitations/{temp_id}/revoke", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["status"], "revoked");
+
+    // 删除成员
+    let res = s
+        .client
+        .delete(format!("{}/api/members/{mid}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        s.get(&format!("/api/members/{mid}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn 集成渠道与pr回链接口() {
+    let s = start("integrations").await;
+    let patch = |path: String| {
+        s.client
+            .patch(format!("{}{path}", s.base))
+            .bearer_auth(TOKEN)
+    };
+    let del = |path: String| {
+        s.client
+            .delete(format!("{}{path}", s.base))
+            .bearer_auth(TOKEN)
+    };
+
+    // 集成
+    let res = s
+        .post("/api/integrations")
+        .json(&json!({"name": "GitHub", "kind": "github", "base_url": "https://api.github.com"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let it: Value = res.json().await.unwrap();
+    let it_id = it["id"].as_str().unwrap().to_string();
+    assert_eq!(it["kind"], "github");
+    let list: Vec<Value> = s.json_get("/api/integrations").await;
+    assert_eq!(list.len(), 1);
+    let res = patch(format!("/api/integrations/{it_id}"))
+        .json(&json!({"name": "GitHub 企业", "enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let edited: Value = res.json().await.unwrap();
+    assert_eq!(edited["name"], "GitHub 企业");
+    assert_eq!(edited["enabled"], false);
+    let res = s
+        .post("/api/integrations")
+        .json(&json!({"name": "坏", "kind": "github", "config": [1]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    // 渠道
+    let res = s
+        .post("/api/channels")
+        .json(&json!({"name": "研发群", "kind": "slack", "room": "#dev"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let ch: Value = res.json().await.unwrap();
+    let ch_id = ch["id"].as_str().unwrap().to_string();
+    assert_eq!(ch["room"], "#dev");
+    let res = patch(format!("/api/channels/{ch_id}"))
+        .json(&json!({"enabled": true, "room": ""}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let edited: Value = res.json().await.unwrap();
+    assert_eq!(edited["enabled"], true);
+    assert_eq!(edited["room"], Value::Null);
+    let list: Vec<Value> = s.json_get("/api/channels").await;
+    assert_eq!(list.len(), 1);
+
+    // 建任务并挂 PR 回链
+    let res = s
+        .post("/api/issues")
+        .json(&json!({"title": "PR 任务"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let issue: Value = res.json().await.unwrap();
+    let iid = issue["id"].as_str().unwrap().to_string();
+    let res = s
+        .post(&format!("/api/issues/{iid}/pull_requests"))
+        .json(&json!({
+            "provider": "github",
+            "number": 12,
+            "url": "https://github.com/a/b/pull/12",
+            "integration_id": it_id,
+            "head": "feat",
+            "base": "main"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let pr: Value = res.json().await.unwrap();
+    let pr_id = pr["id"].as_str().unwrap().to_string();
+    let prs: Vec<Value> = s.json_get(&format!("/api/issues/{iid}/pull_requests")).await;
+    assert_eq!(prs.len(), 1);
+    assert_eq!(prs[0]["status"], "open");
+    let res = patch(format!("/api/issues/{iid}/pull_requests/{pr_id}"))
+        .json(&json!({"status": "merged"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["status"], "merged");
+    assert_eq!(
+        del(format!("/api/issues/{iid}/pull_requests/{pr_id}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert!(
+        s.json_get::<Vec<Value>>(&format!("/api/issues/{iid}/pull_requests"))
+            .await
+            .is_empty()
+    );
+
+    assert_eq!(del(format!("/api/integrations/{it_id}")).send().await.unwrap().status(), 204);
+    assert_eq!(del(format!("/api/channels/{ch_id}")).send().await.unwrap().status(), 204);
+}
+
+#[tokio::test]
+async fn 用量分析接口() {
+    let s = start("usage").await;
+    let ws = s.team.workspace().id;
+    let agent = s
+        .team
+        .create_agent(Agent::new(ws, "小码", "mcode"))
+        .unwrap();
+    let issue = s.team.create_issue(NewIssue::new("跑过的任务")).unwrap();
+    let mut run = teamai_core::exec::Run::new(ws, issue.id, agent.id);
+    run.usage = teamai_core::usage::Usage {
+        input_tokens: 12,
+        output_tokens: 8,
+        cost_ticks: 50,
+        ..Default::default()
+    };
+    s.team.store().insert_run(&run).unwrap();
+
+    let agents: Vec<Value> = s.json_get("/api/usage/agents").await;
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["name"], "小码");
+    assert_eq!(agents[0]["usage"]["input_tokens"], 12);
+    assert_eq!(agents[0]["usage"]["output_tokens"], 8);
+    assert_eq!(agents[0]["usage"]["cost_ticks"], 50);
+
+    let issues: Vec<Value> = s.json_get("/api/usage/issues?limit=5").await;
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["issue_id"], issue.id.to_string());
+    assert_eq!(issues[0]["title"], "跑过的任务");
+    assert_eq!(issues[0]["usage"]["input_tokens"], 12);
+
+    let one: Value = s
+        .json_get(&format!("/api/usage/issues/{}", issue.id))
+        .await;
+    assert_eq!(one["output_tokens"], 8);
+    assert_eq!(
+        s.get("/api/usage/issues/iss_0000000000000000")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
+
+#[tokio::test]
+async fn 任务关系与被阻塞接口() {
+    let s = start("relations").await;
+    let a: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "前置"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let b: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "被阻塞"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let aid = a["id"].as_str().unwrap().to_string();
+    let bid = b["id"].as_str().unwrap().to_string();
+
+    let res = s
+        .post(&format!("/api/issues/{aid}/relations"))
+        .json(&json!({"to": bid, "kind": "blocks"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let rel: Value = res.json().await.unwrap();
+    assert_eq!(rel["kind"], "blocks");
+
+    let rels_a: Vec<Value> = s.json_get(&format!("/api/issues/{aid}/relations")).await;
+    assert_eq!(rels_a.len(), 1);
+    let rels_b: Vec<Value> = s.json_get(&format!("/api/issues/{bid}/relations")).await;
+    assert_eq!(rels_b[0]["kind"], "blocked_by");
+    let blockers: Vec<Value> = s.json_get(&format!("/api/issues/{bid}/blockers")).await;
+    assert_eq!(blockers, vec![json!(aid)]);
+
+    let res = s
+        .post(&format!("/api/issues/{aid}/relations"))
+        .json(&json!({"to": aid, "kind": "relates"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    let res = s
+        .client
+        .delete(format!(
+            "{}/api/issues/{aid}/relations/{bid}?kind=blocks",
+            s.base
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    let blockers: Vec<Value> = s.json_get(&format!("/api/issues/{bid}/blockers")).await;
+    assert!(blockers.is_empty());
+}
+
+#[tokio::test]
+async fn 成员令牌与角色权限() {
+    let s = start("tokens").await;
+    let viewer = s
+        .team
+        .create_member(
+            "访客",
+            Some("viewer@example.com".into()),
+            teamai_core::org::Role::Viewer,
+        )
+        .unwrap();
+    let member = s
+        .team
+        .create_member(
+            "成员",
+            Some("member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let admin = s
+        .team
+        .create_member(
+            "管理员",
+            Some("admin@example.com".into()),
+            teamai_core::org::Role::Admin,
+        )
+        .unwrap();
+
+    let mut tokens = Vec::new();
+    for m in [&viewer, &member, &admin] {
+        let res = s
+            .post("/api/tokens")
+            .json(&json!({"member_id": m.id.to_string(), "name": "test"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+        let payload: Value = res.json().await.unwrap();
+        assert!(payload.get("token_hash").is_none());
+        tokens.push((
+            payload["id"].as_str().unwrap().to_string(),
+            payload["token"].as_str().unwrap().to_string(),
+        ));
+    }
+    let viewer_token = &tokens[0].1;
+    let member_token = &tokens[1].1;
+    let admin_token = &tokens[2].1;
+
+    let req = |method: reqwest::Method, path: &str, token: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {token}"))
+    };
+
+    // viewer 只读
+    assert_eq!(
+        req(reqwest::Method::GET, "/api/issues", viewer_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/issues", viewer_token)
+            .json(&json!({"title": "不该能建"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // member 可写任务，但不能管理对象或令牌
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/issues", member_token)
+            .json(&json!({"title": "成员建的任务"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/agents", member_token)
+            .json(&json!({"name": "不该能建"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/tokens", member_token)
+            .json(&json!({"member_id": viewer.id.to_string(), "name": "x"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // admin 可以管理智能体与令牌
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/agents", admin_token)
+            .json(&json!({"name": "管理员建的"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
+    assert_eq!(
+        req(reqwest::Method::GET, "/api/tokens", admin_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // 无效令牌 401；撤销后原令牌 401
+    assert_eq!(
+        req(reqwest::Method::GET, "/api/issues", "tmt_not-a-token")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let res = s
+        .client
+        .delete(format!("{}/api/tokens/{}", s.base, tokens[0].0))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        req(reqwest::Method::GET, "/api/issues", viewer_token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
 }
 
 #[tokio::test]

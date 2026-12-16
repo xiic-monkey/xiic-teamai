@@ -159,7 +159,7 @@ impl Team {
         )?;
         self.store().set_agent_status(agent_id, AgentStatus::Busy)?;
 
-        let (handoff, skills) = self.prompt_context(&issue)?;
+        let (handoff, skills, docs) = self.prompt_context(&issue)?;
         Ok(RunRequest {
             run_id: run.id,
             workspace_id: self.workspace().id,
@@ -170,6 +170,7 @@ impl Team {
             body: issue.body.clone(),
             handoff,
             skills,
+            docs,
             squad: self.squad_context(&issue),
             system_prompt: Some(agent.system_prompt.clone()).filter(|s| !s.trim().is_empty()),
             provider: agent.provider.clone(),
@@ -236,8 +237,11 @@ impl Team {
 
     // ------------------------------------------------------------ 提示词素材
 
-    /// 交接评论 + 启用技能。本机与远程派发拼提示词时要的同一份素材。
-    pub(crate) fn prompt_context(&self, issue: &Issue) -> ServiceResult<(Option<String>, Vec<String>)> {
+    /// 交接评论 + 启用技能 + 项目文档。本机与远程派发拼提示词时要的同一份素材。
+    pub(crate) fn prompt_context(
+        &self,
+        issue: &Issue,
+    ) -> ServiceResult<(Option<String>, Vec<String>, Vec<String>)> {
         let handoff = self
             .store()
             .list_comments(issue.id, 3)
@@ -258,12 +262,20 @@ impl Team {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        Ok(
-            (
-                Some(handoff).filter(|s| !s.is_empty()),
-                self.render_skills()?,
-            ),
-        )
+        let docs = match issue.project_id {
+            Some(project_id) => self
+                .project_docs(project_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| format!("## {}\n\n{}", d.title.trim(), d.body.trim()))
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok((
+            Some(handoff).filter(|s| !s.is_empty()),
+            self.render_skills()?,
+            docs,
+        ))
     }
 
     /// 交付分支名：有项目短码就用 `短码-编号`，否则 `T-编号`。
@@ -315,5 +327,46 @@ impl Team {
             .ok()
             .flatten()
             .and_then(|r| r.runtime_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NewIssue, TeamConfig};
+
+    #[test]
+    fn prompt_context_包含项目文档() {
+        let dir = std::env::temp_dir().join(format!(
+            "teamai-prompt-docs-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let team = Team::bootstrap(
+            dir.join("t.db"),
+            TeamConfig {
+                repo: dir.clone(),
+                worktree_root: dir.join("worktrees"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let project = team.projects().unwrap().into_iter().next().unwrap();
+        team.create_project_doc(teamai_core::project::ProjectDoc::new(
+            project.id,
+            "架构说明",
+            "前端只读 SQLite",
+        ))
+        .unwrap();
+        let issue = team
+            .create_issue(NewIssue::new("任务").project(project.id))
+            .unwrap();
+
+        let (_handoff, _skills, docs) = team.prompt_context(&issue).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert!(docs[0].contains("架构说明"));
+        assert!(docs[0].contains("前端只读 SQLite"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind};
-use teamai_core::ids::LabelId;
-use teamai_core::issue::{Issue, IssuePriority};
+use teamai_core::ids::{ChannelId, IntegrationId, LabelId, MemberId, RuntimeId};
+use teamai_core::issue::{Issue, IssuePriority, RelationKind};
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
 use teamai_store::IssueFilter;
@@ -102,7 +102,10 @@ fn main() -> CliResult {
         "ws" | "workspace" => cmd_workspace(ctx.team("workspace")?),
         "agent" => cmd_agent(&ctx, args),
         "project" => cmd_project(&ctx, args),
-        "member" => cmd_member(&ctx),
+        "member" => cmd_member(&ctx, args),
+        "token" => cmd_token(&ctx, args),
+        "integration" => cmd_integration(&ctx, args),
+        "channel" => cmd_channel(&ctx, args),
         "label" => cmd_label(&ctx, args),
         "skill" => cmd_skill(&ctx, args),
         "squad" => cmd_squad(&ctx, &rt, args),
@@ -111,7 +114,7 @@ fn main() -> CliResult {
         "serve" => cmd_serve(ctx.team("serve")?, &rt, args),
         "run" => cmd_run(&ctx, &rt, args),
         "logs" => cmd_logs(&ctx, args),
-        "usage" => cmd_usage(&ctx),
+        "usage" => cmd_usage(&ctx, args),
         other => return Err(format!("未知命令：{other}（用 --help 看用法）").into()),
     }
 }
@@ -395,7 +398,404 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             Ok(())
         }
+        "prs" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args.pos(0).ok_or("用法：teamai issue prs <KEY>")?,
+            )?;
+            let prs = ctx.pull_requests(issue.id)?;
+            if prs.is_empty() {
+                println!("（这个任务还没有 PR）");
+            }
+            for pr in prs {
+                println!(
+                    "{}  {} #{}  {}  {}",
+                    pr.id,
+                    pr.provider,
+                    pr.number,
+                    pr.status.label(),
+                    pr.url
+                );
+            }
+            Ok(())
+        }
+        "pr-add" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue pr-add <KEY> <provider> <number> <url> [--integration id]")?,
+            )?;
+            let provider = args.pos(1).ok_or("缺少 provider")?;
+            let number: i64 = args
+                .pos(2)
+                .ok_or("缺少 PR 编号")?
+                .parse()
+                .map_err(|_| "PR 编号必须是数字".to_string())?;
+            let url = args.pos(3).ok_or("缺少 PR 链接")?;
+            let integration_id = match args.opt("--integration") {
+                Some(raw) => Some(
+                    raw.parse::<IntegrationId>()
+                        .map_err(|_| format!("无法解析的集成编号：{raw}"))?,
+                ),
+                None => None,
+            };
+            let pr = ctx.link_pull_request(
+                issue.id,
+                &provider,
+                number,
+                &url,
+                integration_id,
+                args.opt("--head"),
+                args.opt("--base"),
+            )?;
+            println!(
+                "{}  {} #{}  {}",
+                pr.id,
+                pr.provider,
+                pr.number,
+                pr.status.label()
+            );
+            Ok(())
+        }
+        "pr-status" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue pr-status <KEY> <pr_id> <open|merged|closed|draft>")?,
+            )?;
+            let pr_id: teamai_core::ids::PullRequestId = args
+                .pos(1)
+                .ok_or("缺少 PR 编号")?
+                .parse()
+                .map_err(|_| "无法解析的 PR 编号".to_string())?;
+            let status = parse_pr_status(&args.pos(2).ok_or("缺少 PR 状态")?)?;
+            let pr = ctx.update_pull_request_status(issue.id, pr_id, status)?;
+            println!("{} #{} → {}", pr.provider, pr.number, pr.status.label());
+            Ok(())
+        }
+        "pr-rm" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue pr-rm <KEY> <pr_id>")?,
+            )?;
+            let pr_id: teamai_core::ids::PullRequestId = args
+                .pos(1)
+                .ok_or("缺少 PR 编号")?
+                .parse()
+                .map_err(|_| "无法解析的 PR 编号".to_string())?;
+            ctx.unlink_pull_request(issue.id, pr_id)?;
+            println!("已解绑 PR {}", pr_id);
+            Ok(())
+        }
+        "rel-add" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue rel-add <KEY> <目标KEY> [--kind blocks|blocked_by|relates|duplicates]")?,
+            )?;
+            let to = backend::find_issue(ctx, &args.pos(1).ok_or("缺少目标 KEY")?)?;
+            let kind: RelationKind = args
+                .opt("--kind")
+                .unwrap_or_else(|| "relates".into())
+                .parse()
+                .map_err(|e: String| e)?;
+            let _ = ctx.add_issue_relation(issue.id, to.id, kind)?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "{}  {}  {}",
+                lookup.issue_key(&issue),
+                kind.label(),
+                lookup.issue_key(&to)
+            );
+            Ok(())
+        }
+        "rels" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args.pos(0).ok_or("用法：teamai issue rels <KEY>")?,
+            )?;
+            let rels = ctx.issue_relations(issue.id)?;
+            let lookup = ctx.lookup()?;
+            if rels.is_empty() {
+                println!("（没有关联任务）");
+            }
+            for r in rels {
+                if let Ok(target) = ctx.issue(r.to) {
+                    println!(
+                        "{}  {}  {}",
+                        r.kind.label(),
+                        lookup.issue_key(&target),
+                        target.title
+                    );
+                }
+            }
+            Ok(())
+        }
+        "rel-rm" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue rel-rm <KEY> <目标KEY> [--kind ...]")?,
+            )?;
+            let to = backend::find_issue(ctx, &args.pos(1).ok_or("缺少目标 KEY")?)?;
+            let kind: RelationKind = args
+                .opt("--kind")
+                .unwrap_or_else(|| "relates".into())
+                .parse()
+                .map_err(|e: String| e)?;
+            ctx.remove_issue_relation(issue.id, to.id, kind)?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "已移除 {} → {} ({})",
+                lookup.issue_key(&issue),
+                lookup.issue_key(&to),
+                kind.label()
+            );
+            Ok(())
+        }
+        "blockers" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args.pos(0).ok_or("用法：teamai issue blockers <KEY>")?,
+            )?;
+            let blockers = ctx.open_blockers(issue.id)?;
+            let lookup = ctx.lookup()?;
+            if blockers.is_empty() {
+                println!("{} 没有被未完成任务阻塞", lookup.issue_key(&issue));
+            }
+            for id in blockers {
+                if let Ok(blocker) = ctx.issue(id) {
+                    println!(
+                        "{}  {}",
+                        lookup.issue_key(&blocker),
+                        blocker.title
+                    );
+                }
+            }
+            Ok(())
+        }
         other => Err(format!("未知子命令：issue {other}").into()),
+    }
+}
+
+fn parse_integration_kind(raw: &str) -> CliResult<teamai_core::integration::IntegrationKind> {
+    use teamai_core::integration::IntegrationKind as K;
+    Ok(match raw.trim().to_lowercase().as_str() {
+        "github" => K::GitHub,
+        "gitlab" => K::GitLab,
+        "gitea" => K::Gitea,
+        "forgejo" => K::Forgejo,
+        other => return Err(format!("未知集成类型：{other}（github/gitlab/gitea/forgejo）").into()),
+    })
+}
+
+fn parse_channel_kind(raw: &str) -> CliResult<teamai_core::integration::ChannelKind> {
+    use teamai_core::integration::ChannelKind as K;
+    Ok(match raw.trim().to_lowercase().as_str() {
+        "slack" => K::Slack,
+        "feishu" | "lark" => K::Feishu,
+        "dingtalk" => K::DingTalk,
+        "wecom" | "wechatwork" => K::WeCom,
+        "telegram" => K::Telegram,
+        "wechat" => K::WeChat,
+        other => {
+            return Err(
+                format!("未知渠道类型：{other}（slack/feishu/dingtalk/wecom/telegram/wechat）").into(),
+            );
+        }
+    })
+}
+
+fn parse_pr_status(raw: &str) -> CliResult<teamai_core::integration::PullRequestStatus> {
+    use teamai_core::integration::PullRequestStatus as S;
+    Ok(match raw.trim().to_lowercase().as_str() {
+        "draft" | "草稿" => S::Draft,
+        "open" | "待合并" => S::Open,
+        "merged" | "已合并" => S::Merged,
+        "closed" | "已关闭" => S::Closed,
+        other => return Err(format!("未知 PR 状态：{other}（draft/open/merged/closed）").into()),
+    })
+}
+
+fn cmd_integration(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    match sub {
+        "new" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai integration new <名字> <github|gitlab|gitea|forgejo> [--base-url URL]")?;
+            let kind = parse_integration_kind(&args.pos(1).ok_or("缺少集成类型")?)?;
+            let i = ctx.create_integration(&name, kind, args.opt("--base-url"))?;
+            println!(
+                "{}  {}  {}  {}{}",
+                i.id,
+                i.name,
+                i.kind.label(),
+                if i.enabled { "已启用" } else { "已停用" },
+                i.base_url
+                    .as_deref()
+                    .map(|u| format!("  {u}"))
+                    .unwrap_or_default()
+            );
+            Ok(())
+        }
+        "ls" | "list" => {
+            let list = ctx.integrations()?;
+            if list.is_empty() {
+                println!("（没有集成）");
+            }
+            for i in list {
+                println!(
+                    "{}  {}  {}  {}{}",
+                    i.id,
+                    i.name,
+                    i.kind.label(),
+                    if i.enabled { "已启用" } else { "已停用" },
+                    i.base_url
+                        .as_deref()
+                        .map(|u| format!("  {u}"))
+                        .unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
+        "edit" => {
+            let id: IntegrationId = args
+                .pos(0)
+                .ok_or("用法：teamai integration edit <id> [--name 名字] [--kind 类型] [--base-url URL] [--enable|--disable]")?
+                .parse()
+                .map_err(|_| "无法解析的集成编号".to_string())?;
+            let mut i = ctx
+                .integrations()?
+                .into_iter()
+                .find(|x| x.id == id)
+                .ok_or("找不到这个集成")?;
+            if let Some(name) = args.opt("--name") {
+                i.name = name;
+            }
+            if let Some(kind) = args.opt("--kind") {
+                i.kind = parse_integration_kind(&kind)?;
+            }
+            if let Some(url) = args.opt("--base-url") {
+                i.base_url = if url.trim().is_empty() {
+                    None
+                } else {
+                    Some(url)
+                };
+            }
+            if args.has("--enable") {
+                i.enabled = true;
+            }
+            if args.has("--disable") {
+                i.enabled = false;
+            }
+            let i = ctx.update_integration(i)?;
+            println!("{}  {}  {}", i.id, i.name, i.kind.label());
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let id: IntegrationId = args
+                .pos(0)
+                .ok_or("用法：teamai integration rm <id>")?
+                .parse()
+                .map_err(|_| "无法解析的集成编号".to_string())?;
+            ctx.delete_integration(id)?;
+            println!("已删除集成 {id}");
+            Ok(())
+        }
+        other => Err(format!("未知子命令：integration {other}").into()),
+    }
+}
+
+fn cmd_channel(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    match sub {
+        "new" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat> [--room 群] [--enable]")?;
+            let kind = parse_channel_kind(&args.pos(1).ok_or("缺少渠道类型")?)?;
+            let c = ctx.create_channel(&name, kind, args.opt("--room"), args.has("--enable"))?;
+            println!(
+                "{}  {}  {}  {}{}",
+                c.id,
+                c.name,
+                c.kind.label(),
+                if c.enabled { "已启用" } else { "已停用" },
+                c.room.as_deref().map(|r| format!("  {r}")).unwrap_or_default()
+            );
+            Ok(())
+        }
+        "ls" | "list" => {
+            let list = ctx.channels()?;
+            if list.is_empty() {
+                println!("（没有渠道）");
+            }
+            for c in list {
+                println!(
+                    "{}  {}  {}  {}{}",
+                    c.id,
+                    c.name,
+                    c.kind.label(),
+                    if c.enabled { "已启用" } else { "已停用" },
+                    c.room.as_deref().map(|r| format!("  {r}")).unwrap_or_default()
+                );
+            }
+            Ok(())
+        }
+        "edit" => {
+            let id: ChannelId = args
+                .pos(0)
+                .ok_or("用法：teamai channel edit <id> [--name 名字] [--kind 类型] [--room 群] [--enable|--disable]")?
+                .parse()
+                .map_err(|_| "无法解析的渠道编号".to_string())?;
+            let mut c = ctx
+                .channels()?
+                .into_iter()
+                .find(|x| x.id == id)
+                .ok_or("找不到这个渠道")?;
+            if let Some(name) = args.opt("--name") {
+                c.name = name;
+            }
+            if let Some(kind) = args.opt("--kind") {
+                c.kind = parse_channel_kind(&kind)?;
+            }
+            if let Some(room) = args.opt("--room") {
+                c.room = if room.trim().is_empty() {
+                    None
+                } else {
+                    Some(room)
+                };
+            }
+            if args.has("--enable") {
+                c.enabled = true;
+            }
+            if args.has("--disable") {
+                c.enabled = false;
+            }
+            let c = ctx.update_channel(c)?;
+            println!("{}  {}  {}", c.id, c.name, c.kind.label());
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let id: ChannelId = args
+                .pos(0)
+                .ok_or("用法：teamai channel rm <id>")?
+                .parse()
+                .map_err(|_| "无法解析的渠道编号".to_string())?;
+            ctx.delete_channel(id)?;
+            println!("已删除渠道 {id}");
+            Ok(())
+        }
+        other => Err(format!("未知子命令：channel {other}").into()),
     }
 }
 
@@ -408,16 +808,28 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
         "new" => {
             let name = args
                 .pos(0)
-                .ok_or("用法：teamai agent new <名字> [--provider mcode]")?;
+                .ok_or("用法：teamai agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]")?;
             let provider = args.opt("--provider").unwrap_or_else(|| "mcode".into());
+            let runtime_id = match args.opt("--runtime").as_deref() {
+                None | Some("" | "local" | "本机" | "none" | "-") => None,
+                Some(raw) => Some(
+                    raw.parse::<RuntimeId>()
+                        .map_err(|_| format!("无法解析的运行时编号：{raw}"))?,
+                ),
+            };
             let agent = ctx.create_agent(
                 &name,
                 &provider,
                 args.opt("--model"),
                 args.opt("--prompt"),
                 args.opt("--concurrency").map(|n| n.parse().unwrap_or(1)),
+                runtime_id,
             )?;
-            println!("{}  {}（{}）", agent.id, agent.name, agent.provider);
+            let runtime = agent
+                .runtime_id
+                .map(|id| format!("  runtime {id}"))
+                .unwrap_or_default();
+            println!("{}  {}（{}）{}", agent.id, agent.name, agent.provider, runtime);
             Ok(())
         }
         "ls" | "list" => {
@@ -430,14 +842,19 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
             let runs = ctx.active_runs()?;
             for a in &agents {
                 let active = runs.iter().filter(|r| r.agent_id == a.id).count();
+                let runtime = a
+                    .runtime_id
+                    .map(|id| format!("  runtime {id}"))
+                    .unwrap_or_default();
                 println!(
-                    "{}  {}  {}  {}/{}  {}",
+                    "{}  {}  {}  {}/{}  {}{}",
                     a.id,
                     a.status.dot(),
                     a.name,
                     active,
                     a.max_concurrency,
-                    a.provider
+                    a.provider,
+                    runtime
                 );
             }
             Ok(())
@@ -472,36 +889,263 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             }
             Ok(())
         }
+        "docs" => {
+            let which = args.pos(0).ok_or("用法：teamai project docs <项目>")?;
+            let project = backend::find_project(ctx, &which)?;
+            let docs = ctx.project_docs(project.id)?;
+            if docs.is_empty() {
+                println!("（项目 {} 还没有文档）", project.key);
+            }
+            for d in docs {
+                println!("{}  {}", d.id, d.title);
+                if !d.body.trim().is_empty() {
+                    println!("  {}", truncate(d.body.trim(), 120));
+                }
+            }
+            Ok(())
+        }
+        "doc-new" => {
+            let which = args.pos(0).ok_or(
+                "用法：teamai project doc-new <项目> <标题> --body <正文>",
+            )?;
+            let title = args.pos(1).ok_or("缺少文档标题")?;
+            let body = args
+                .opt("--body")
+                .ok_or("缺少文档正文：加 --body <正文>")?;
+            let project = backend::find_project(ctx, &which)?;
+            let doc = ctx.create_project_doc(project.id, &title, &body)?;
+            println!("{}  {}  {}", doc.id, project.key, doc.title);
+            Ok(())
+        }
+        "doc-edit" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-edit <文档id> [--title 标题] [--body 正文]")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let mut doc = ctx.find_project_doc(id)?;
+            if let Some(title) = args.opt("--title") {
+                doc.title = title;
+            }
+            if let Some(body) = args.opt("--body") {
+                doc.body = body;
+            }
+            let doc = ctx.update_project_doc(doc)?;
+            println!("已更新：{}  {}", doc.id, doc.title);
+            Ok(())
+        }
+        "doc-rm" => {
+            let id = args.pos(0).ok_or("用法：teamai project doc-rm <文档id>")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let doc = ctx.find_project_doc(id)?;
+            ctx.delete_project_doc(doc.project_id, doc.id)?;
+            println!("已删除：{}  {}", doc.id, doc.title);
+            Ok(())
+        }
         other => Err(format!("未知子命令：project {other}").into()),
     }
 }
 
 // ---------------------------------------------------------------- 成员 / 标签 / 技能 / 小队
 
-fn cmd_member(ctx: &Ctx) -> CliResult {
-    let squads = ctx.squads()?;
-    for m in ctx.members()? {
-        let in_squads: Vec<String> = ctx
-            .squads_of_member(m.id)?
-            .into_iter()
-            .filter_map(|id| squads.iter().find(|s| s.id == id))
-            .map(|s| s.name.clone())
-            .collect();
-        let squad = if in_squads.is_empty() {
-            String::new()
-        } else {
-            format!(" · 小队 {}", in_squads.join("、"))
-        };
-        println!(
-            "{}  {}  {}{}{}",
-            m.id,
-            m.name,
-            m.role.label(),
-            if m.is_agent() { " · 智能体" } else { "" },
-            squad
-        );
+fn parse_role(raw: &str) -> CliResult<teamai_core::org::Role> {
+    use teamai_core::org::Role;
+    Ok(match raw.trim().to_lowercase().as_str() {
+        "owner" | "所有者" => Role::Owner,
+        "admin" | "管理员" => Role::Admin,
+        "member" | "成员" => Role::Member,
+        "viewer" | "只读" => Role::Viewer,
+        other => return Err(format!("未知角色：{other}（owner/admin/member/viewer）").into()),
+    })
+}
+
+fn find_member(ctx: &Ctx, which: &str) -> CliResult<teamai_core::org::Member> {
+    let members = ctx.members()?;
+    if let Ok(id) = which.parse::<MemberId>()
+        && let Some(m) = members.iter().find(|m| m.id == id)
+    {
+        return Ok(m.clone());
     }
-    Ok(())
+    members
+        .into_iter()
+        .find(|m| m.name == which)
+        .ok_or_else(|| format!("找不到成员 {which}").into())
+}
+
+fn cmd_member(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    match sub {
+        "ls" | "list" | "" => {
+            let squads = ctx.squads()?;
+            for m in ctx.members()? {
+                let in_squads: Vec<String> = ctx
+                    .squads_of_member(m.id)?
+                    .into_iter()
+                    .filter_map(|id| squads.iter().find(|s| s.id == id))
+                    .map(|s| s.name.clone())
+                    .collect();
+                let squad = if in_squads.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · 小队 {}", in_squads.join("、"))
+                };
+                println!(
+                    "{}  {}  {}{}{}{}",
+                    m.id,
+                    m.name,
+                    m.role.label(),
+                    m.email.as_deref().map(|e| format!(" · {e}")).unwrap_or_default(),
+                    if m.is_agent() { " · 智能体" } else { "" },
+                    squad
+                );
+            }
+            Ok(())
+        }
+        "new" => {
+            let name = args.pos(0).ok_or(
+                "用法：teamai member new <名字> [--email 邮箱] [--role owner|admin|member|viewer]",
+            )?;
+            let role = parse_role(args.opt("--role").as_deref().unwrap_or("member"))?;
+            let email = args.opt("--email");
+            let member = ctx.create_member(&name, email, role)?;
+            println!(
+                "{}  {}  {}{}",
+                member.id,
+                member.name,
+                member.role.label(),
+                member.email.as_deref().map(|e| format!(" · {e}")).unwrap_or_default()
+            );
+            Ok(())
+        }
+        "edit" => {
+            let which = args
+                .pos(0)
+                .ok_or("用法：teamai member edit <成员id|名字> [--name 名字] [--email 邮箱] [--role 角色]")?;
+            let mut member = find_member(ctx, &which)?;
+            if let Some(name) = args.opt("--name") {
+                member.name = name;
+            }
+            if let Some(email) = args.opt("--email") {
+                member.email = if email.trim().is_empty() {
+                    None
+                } else {
+                    Some(email)
+                };
+            }
+            if let Some(role) = args.opt("--role") {
+                member.role = parse_role(&role)?;
+            }
+            let member = ctx.update_member(member)?;
+            println!("已更新：{}  {}  {}", member.id, member.name, member.role.label());
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let which = args.pos(0).ok_or("用法：teamai member rm <成员id|名字>")?;
+            let member = find_member(ctx, &which)?;
+            ctx.delete_member(member.id)?;
+            println!("已删除：{}  {}", member.id, member.name);
+            Ok(())
+        }
+        "invite" => {
+            let email = args
+                .pos(0)
+                .ok_or("用法：teamai member invite <邮箱> [--role 角色]")?;
+            let role = parse_role(args.opt("--role").as_deref().unwrap_or("member"))?;
+            let invitation = ctx.invite(&email, role)?;
+            println!(
+                "{}  {}  {}  {}",
+                invitation.id,
+                invitation.email,
+                invitation.role.label(),
+                invitation.status.label()
+            );
+            Ok(())
+        }
+        "invitations" | "invs" => {
+            let invitations = ctx.invitations()?;
+            if invitations.is_empty() {
+                println!("（没有邀请）");
+            }
+            for i in invitations {
+                println!(
+                    "{}  {}  {}  {}",
+                    i.id,
+                    i.email,
+                    i.role.label(),
+                    i.status.label()
+                );
+            }
+            Ok(())
+        }
+        "accept" => {
+            let id = args.pos(0).ok_or("用法：teamai member accept <邀请id> <名字>")?;
+            let name = args.pos(1).ok_or("缺少成员名字")?;
+            let id: teamai_core::ids::InvitationId = id
+                .parse()
+                .map_err(|_| format!("无法解析的邀请编号：{id}"))?;
+            let member = ctx.accept_invitation(id, &name)?;
+            println!("{}  {}  {}", member.id, member.name, member.role.label());
+            Ok(())
+        }
+        "revoke" => {
+            let id = args.pos(0).ok_or("用法：teamai member revoke <邀请id>")?;
+            let id: teamai_core::ids::InvitationId = id
+                .parse()
+                .map_err(|_| format!("无法解析的邀请编号：{id}"))?;
+            let invitation = ctx.revoke_invitation(id)?;
+            println!("已撤销：{}  {}", invitation.id, invitation.email);
+            Ok(())
+        }
+        other => Err(format!("未知子命令：member {other}").into()),
+    }
+}
+
+fn cmd_token(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    match sub {
+        "new" => {
+            let which = args
+                .pos(0)
+                .ok_or("用法：teamai token new <成员id|名字> [--name 说明]")?;
+            let member = find_member(ctx, &which)?;
+            let name = args.opt("--name").unwrap_or_else(|| "访问令牌".into());
+            let (info, raw) = ctx.create_member_token(member.id, &name)?;
+            println!("{}  {}  {}", info.id, info.member_id, info.name);
+            println!("令牌：{raw}");
+            println!("明文只显示这一次，请立即保存。");
+            Ok(())
+        }
+        "ls" | "list" => {
+            let tokens = ctx.member_tokens()?;
+            if tokens.is_empty() {
+                println!("（没有访问令牌）");
+            }
+            for t in tokens {
+                let used = t
+                    .last_used_at
+                    .map(|at| teamai_core::time::format_datetime(at))
+                    .unwrap_or_else(|| "从未使用".into());
+                println!("{}  {}  {}  最近使用 {}", t.id, t.member_id, t.name, used);
+            }
+            Ok(())
+        }
+        "rm" | "revoke" | "delete" => {
+            let id: teamai_core::ids::TokenId = args
+                .pos(0)
+                .ok_or("用法：teamai token rm <令牌id>")?
+                .parse()
+                .map_err(|_| "无法解析的令牌编号".to_string())?;
+            ctx.revoke_member_token(id)?;
+            println!("已撤销令牌 {id}");
+            Ok(())
+        }
+        other => Err(format!("未知子命令：token {other}").into()),
+    }
 }
 
 fn cmd_label(ctx: &Ctx, raw: &[String]) -> CliResult {
@@ -729,6 +1373,10 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
             )?;
             let prompt = args.opt("--prompt").ok_or("缺少 --prompt")?;
             let cron = args.opt("--cron");
+            let webhook = args.has("--webhook");
+            if cron.is_some() && webhook {
+                return Err("--cron 与 --webhook 只能选一个".into());
+            }
             let project = match args.opt("--project") {
                 Some(key) => Some(backend::find_project(ctx, &key)?.id),
                 None => None,
@@ -741,7 +1389,7 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
                 Some(key) => Some(backend::find_squad(ctx, &key)?.id),
                 None => None,
             };
-            let auto = ctx.create_autopilot(&name, &prompt, cron, project, agent, squad)?;
+            let auto = ctx.create_autopilot(&name, &prompt, cron, webhook, project, agent, squad)?;
             println!(
                 "{}  {}  {}{}",
                 auto.id,
@@ -751,6 +1399,14 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
                     .map(|t| format!("  下次 {}", teamai_core::time::format_datetime(t)))
                     .unwrap_or_default()
             );
+            if auto.trigger == teamai_core::automation::TriggerKind::Webhook {
+                if let Some(secret) = &auto.webhook_secret {
+                    println!(
+                        "webhook: POST /webhooks/autopilots/{}  (请求头 X-Teamai-Secret: {secret})",
+                        auto.id
+                    );
+                }
+            }
             Ok(())
         }
         "ls" | "list" => {
@@ -1043,7 +1699,44 @@ fn cmd_logs(ctx: &Ctx, raw: &[String]) -> CliResult {
     Ok(())
 }
 
-fn cmd_usage(ctx: &Ctx) -> CliResult {
+fn cmd_usage(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let args = Args::new(raw);
+    if args.has("--by-agent") {
+        let rows = ctx.usage_by_agent()?;
+        if rows.is_empty() {
+            println!("（还没有智能体）");
+        }
+        for row in rows {
+            println!(
+                "{}  {}  {} tok  ${:.4}",
+                row.agent_id,
+                row.name,
+                row.usage.total_tokens(),
+                row.usage.cost_usd()
+            );
+        }
+        return Ok(());
+    }
+    if args.has("--by-issue") {
+        let limit = args
+            .opt("--limit")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(10);
+        let rows = ctx.usage_by_issue(limit)?;
+        if rows.is_empty() {
+            println!("（还没有运行用量）");
+        }
+        for row in rows {
+            println!(
+                "{}  {}  {} tok  ${:.4}",
+                row.key,
+                row.title,
+                row.usage.total_tokens(),
+                row.usage.cost_usd()
+            );
+        }
+        return Ok(());
+    }
     let usage = ctx.usage()?;
     println!("输入 token   {}", usage.input_tokens);
     println!("输出 token   {}", usage.output_tokens);
@@ -1150,13 +1843,35 @@ fn print_help() {
   issue review <KEY> approve|changes|comment [--body 正文]
   issue dispatch <KEY> [--agent 名字]
   issue cancel <KEY>
+  issue prs <KEY> | issue pr-add <KEY> <provider> <number> <url> [--integration id]
+  issue pr-status <KEY> <pr_id> <draft|open|merged|closed>
+  issue pr-rm <KEY> <pr_id>
+  issue rel-add <KEY> <目标KEY> [--kind blocks|blocked_by|relates|duplicates]
+  issue rels <KEY> | issue rel-rm <KEY> <目标KEY> [--kind ...] | issue blockers <KEY>
 
-  agent new <名字> [--provider mcode] [--model M] [--prompt P] [--concurrency N]
+  agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
+                                   [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
   agent ls
 
   project new <名字> <短码> [--repo URL]
   project ls
-  member                          成员列表
+  project docs <项目>
+  project doc-new <项目> <标题> --body <正文>
+  project doc-edit <文档id> [--title 标题] [--body 正文]
+  project doc-rm <文档id>
+  member [ls]                     成员列表
+  member new <名字> [--email 邮箱] [--role member]
+  member edit <成员id|名字> [--name 名字] [--email 邮箱] [--role 角色]
+  member rm <成员id|名字>
+  member invite <邮箱> [--role 角色] | member invitations
+  member accept <邀请id> <名字> | member revoke <邀请id>
+  token new <成员id|名字> [--name 说明] | token ls | token rm <令牌id>
+  integration new <名字> <github|gitlab|gitea|forgejo> [--base-url URL]
+  integration ls | integration edit <id> [--name] [--kind] [--base-url] [--enable|--disable]
+  integration rm <id>
+  channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat> [--room 群] [--enable]
+  channel ls | channel edit <id> [--name] [--kind] [--room] [--enable|--disable]
+  channel rm <id>
   label new|ls|rm
   skill new <名字> --body <正文> | skill ls
   squad new <名字> [--desc 描述] [--leader 成员]
@@ -1165,7 +1880,7 @@ fn print_help() {
   squad rm <小队>
   squad add-member <小队> <成员> | squad rm-member <小队> <成员>
   squad dispatch <小队> <KEY>      把任务交给小队（队长是智能体则立刻派活）
-  autopilot new <名字> --prompt P [--cron "0 9 * * *"] [--agent 名字] [--project 短码] [--squad 小队]
+  autopilot new <名字> --prompt P [--cron "0 9 * * *" | --webhook] [--agent 名字] [--project 短码] [--squad 小队]
   autopilot ls | autopilot fire <id>
   chat new <标题>
   chat ls
@@ -1175,7 +1890,8 @@ fn print_help() {
   inbox [--unread] [--read-all]
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY>                      打印最近一次运行的日志
-  usage                           累计用量
+  usage [--by-agent | --by-issue [--limit N]]
+                                  累计用量 / 按智能体 / 按任务分析
   mcp                             MCP 服务端（stdio），给 mcode/codex 等直接操作工作台
   serve [--addr 127.0.0.1:8787] [--token T]
                                   HTTP + WebSocket 服务端，给其他机器和 GUI 用

@@ -56,6 +56,8 @@ pub struct RunSpec {
     pub handoff: Option<String>,
     /// 已渲染好的技能正文，按顺序注入提示词。
     pub skills: Vec<String>,
+    /// 项目文档正文（带标题），按顺序注入提示词。
+    pub docs: Vec<String>,
     /// 小队上下文：任务挂了小队时由服务端拼好（小队名、队长、成员）。
     pub squad: Option<String>,
     pub system_prompt: Option<String>,
@@ -582,6 +584,13 @@ fn build_prompt(spec: &RunSpec) -> String {
             p.push_str("\n\n---\n\n");
         }
     }
+    if !spec.docs.is_empty() {
+        p.push_str("# 项目文档\n\n");
+        for doc in &spec.docs {
+            p.push_str(doc.trim());
+            p.push_str("\n\n---\n\n");
+        }
+    }
     if let Some(s) = spec.system_prompt.as_deref() {
         let s = s.trim();
         if !s.is_empty() {
@@ -633,6 +642,7 @@ mod tests {
             body: "复现步骤".into(),
             handoff: None,
             skills: vec!["先写测试".into()],
+            docs: Vec::new(),
             squad: None,
             system_prompt: Some("你是 Rust 工程师".into()),
             provider: ProviderSpec::new("fake", "true"),
@@ -674,11 +684,23 @@ mod tests {
     fn prompt_skips_empty_parts() {
         let mut s = spec();
         s.skills.clear();
+        s.docs.clear();
         s.system_prompt = Some("   ".into());
         let p = build_prompt(&s);
         assert!(!p.contains("# 技能"));
         // 只有任务段
         assert!(p.starts_with("# 任务"));
+    }
+
+    #[test]
+    fn prompt_包含项目文档() {
+        let mut s = spec();
+        s.docs = vec!["## 架构\n\n前端只读 SQLite".into()];
+        let p = build_prompt(&s);
+        assert!(p.contains("# 项目文档"), "{p}");
+        assert!(p.contains("## 架构\n\n前端只读 SQLite"), "{p}");
+        // 文档在任务正文之前，技能/系统提示之后
+        assert!(p.find("# 项目文档").unwrap() < p.find("# 任务").unwrap());
     }
 
     #[test]

@@ -52,6 +52,9 @@ pub struct Agent {
     pub model: Option<String>,
     /// 追加在技能之后的系统提示词。
     pub system_prompt: String,
+    /// 绑定的运行时；`None` / 本机 runtime 走本机执行，远程 runtime 会把运行推过去。
+    #[serde(default)]
+    pub runtime_id: Option<RuntimeId>,
     pub avatar: Option<String>,
     pub status: AgentStatus,
     /// 同一个人可同时跑几个任务，默认 1。
@@ -70,6 +73,7 @@ impl Agent {
             provider: provider.into(),
             model: None,
             system_prompt: String::new(),
+            runtime_id: None,
             avatar: None,
             status: AgentStatus::Idle,
             max_concurrency: 1,

@@ -133,6 +133,13 @@ impl Store {
         collect(rows)
     }
 
+    pub fn delete_pull_request(&self, id: PullRequestId) -> StoreResult<bool> {
+        let n = self
+            .db()
+            .execute("DELETE FROM pull_requests WHERE id=?1", [id.to_string()])?;
+        Ok(n > 0)
+    }
+
     // ------------------------------------------------------------ 渠道
 
     pub fn insert_channel(&self, c: &Channel) -> StoreResult<()> {

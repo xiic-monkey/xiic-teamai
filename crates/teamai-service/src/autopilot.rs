@@ -18,6 +18,7 @@ use tokio::sync::watch;
 impl Team {
     pub fn create_autopilot(&self, mut autopilot: Autopilot) -> ServiceResult<Autopilot> {
         autopilot.workspace_id = self.workspace().id;
+        normalize_webhook(&mut autopilot)?;
         autopilot.validate()?;
         if let Some(squad) = autopilot.squad_id {
             let _ = self.squad(squad)?;
@@ -28,6 +29,7 @@ impl Team {
     }
 
     pub fn update_autopilot(&self, mut autopilot: Autopilot) -> ServiceResult<Autopilot> {
+        normalize_webhook(&mut autopilot)?;
         autopilot.validate()?;
         if let Some(squad) = autopilot.squad_id {
             let _ = self.squad(squad)?;
@@ -100,6 +102,33 @@ impl Team {
         Ok(Some(issue.id))
     }
 
+    /// 按 webhook 方式触发一次：校验触发类型与每台 Autopilot 的密钥。
+    /// 外部系统 POST 进来时用这条路，不需要主令牌。
+    pub fn fire_autopilot_webhook(
+        self: &Arc<Self>,
+        id: AutopilotId,
+        secret: &str,
+    ) -> ServiceResult<Option<IssueId>> {
+        let autopilot = self
+            .store()
+            .get_autopilot(id)?
+            .ok_or_else(|| ServiceError::not_found("Autopilot", id))?;
+        if autopilot.trigger != TriggerKind::Webhook {
+            return Err(ServiceError::invalid(format!(
+                "{} 不是 webhook 触发的 Autopilot",
+                autopilot.name
+            )));
+        }
+        let want = autopilot.webhook_secret.as_deref().unwrap_or("");
+        if want.is_empty() || !secret_matches(want, secret.trim()) {
+            return Err(ServiceError::Forbidden("webhook 密钥无效".into()));
+        }
+        if !autopilot.enabled {
+            return Err(ServiceError::invalid(format!("{} 已停用", autopilot.name)));
+        }
+        self.fire_autopilot(id)
+    }
+
     /// 调度循环。`stop` 收到 true 或通道关闭时退出。
     ///
     /// 单进程内跑，用轮询而不是精确定时器：cron 精度到分钟，
@@ -152,6 +181,40 @@ impl Team {
             }
         }
     }
+}
+
+/// 校验并规范化 webhook 密钥：webhook 触发器必须有一个；留空自动生成。
+fn normalize_webhook(autopilot: &mut Autopilot) -> ServiceResult<()> {
+    let secret = autopilot
+        .webhook_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(secret) = &secret {
+        if secret.len() < 8 {
+            return Err(ServiceError::invalid("webhook 密钥至少 8 个字符"));
+        }
+    }
+    autopilot.webhook_secret = secret;
+    if autopilot.trigger == TriggerKind::Webhook && autopilot.webhook_secret.is_none() {
+        autopilot.rotate_webhook_secret();
+    }
+    Ok(())
+}
+
+/// 常量时间比较，避免按字节早退泄露密钥前缀。
+fn secret_matches(want: &str, got: &str) -> bool {
+    let want = want.as_bytes();
+    let got = got.as_bytes();
+    if want.len() != got.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in want.iter().zip(got) {
+        diff |= a ^ b;
+    }
+    diff == 0
 }
 
 /// 算出下一次触发时间。undefined 的配置返回 None 而不是报错，
