@@ -3398,7 +3398,12 @@ impl Workbench {
             ("智能体", Some("agents")),
             ("技能", Some("skills")),
         ] {
-            let active = self.search_kind.as_deref() == kind;
+            let active = match kind {
+                None => self.search_kind.is_none(),
+                Some(k) => self.search_kind.as_deref().is_some_and(|raw| {
+                    raw.split(',').any(|p| p.trim() == k)
+                }),
+            };
             let key = kind.unwrap_or("all");
             let kind_owned = kind.map(str::to_string);
             kind_row = kind_row.child(
@@ -3410,8 +3415,7 @@ impl Workbench {
                         label.to_string()
                     })
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.search_kind = kind_owned.clone();
-                        this.run_global_search(cx);
+                        this.toggle_search_kind(kind_owned.as_deref(), cx);
                     })),
             );
         }

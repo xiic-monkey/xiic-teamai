@@ -2207,10 +2207,37 @@ fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
     assert!(filtered.issues.is_empty());
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
-            this.search_kind = None;
-            this.run_global_search(cx);
+            this.toggle_search_kind(Some("issues"), cx);
         });
     });
+    let combined = vcx
+        .update(|_, cx| wb.read(cx).global_search_results.clone())
+        .unwrap();
+    assert_eq!(combined.total, 2);
+    assert_eq!(combined.issues.len(), 1);
+    assert_eq!(combined.comments.len(), 1);
+    assert!(combined.docs.is_empty());
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.toggle_search_kind(Some("comments"), cx);
+        });
+    });
+    let comments_removed = vcx
+        .update(|_, cx| wb.read(cx).global_search_results.clone())
+        .unwrap();
+    assert_eq!(comments_removed.total, 1);
+    assert_eq!(comments_removed.issues.len(), 1);
+    assert!(comments_removed.comments.is_empty());
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.toggle_search_kind(Some("issues"), cx);
+        });
+    });
+    let all_again = vcx
+        .update(|_, cx| wb.read(cx).global_search_results.clone())
+        .unwrap();
+    assert_eq!(all_again.total, 4);
+    assert!(vcx.update(|_, cx| wb.read(cx).search_kind.clone()).is_none());
     重画(&mut vcx);
 
     vcx.update(|_, cx| {

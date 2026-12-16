@@ -1668,6 +1668,37 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 切换全局搜索类型筛选；None 清空，已选类型可多选。
+    pub(crate) fn toggle_search_kind(&mut self, kind: Option<&str>, cx: &mut Context<Self>) {
+        let Some(kind) = kind.map(str::trim).filter(|s| !s.is_empty()) else {
+            self.search_kind = None;
+            self.run_global_search(cx);
+            return;
+        };
+        let mut list: Vec<String> = self
+            .search_kind
+            .as_deref()
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(pos) = list.iter().position(|k| k == kind) {
+            list.remove(pos);
+        } else {
+            list.push(kind.to_string());
+        }
+        self.search_kind = if list.is_empty() {
+            None
+        } else {
+            Some(list.join(","))
+        };
+        self.run_global_search(cx);
+    }
+
     pub(crate) fn open_search_issue(&mut self, id: IssueId, cx: &mut Context<Self>) {
         self.view = View::Board;
         self.selected = Some(id);
