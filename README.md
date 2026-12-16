@@ -6,7 +6,7 @@
 
 | 能力 | 状态 |
 |---|---|
-| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug（CLI/HTTP/MCP `teamai_workspace_create`/桌面端设置页「新建工作区」「编辑工作区」）、启动时通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换（任务/智能体/项目/设置完全隔离）；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
+| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug、删除非当前工作区（CLI/HTTP `/api/workspaces`/MCP `teamai_workspace_create`、`teamai_workspace_delete`/桌面端设置页「新建工作区」「编辑工作区」「删除」二次确认；至少保留一个且当前工作区需先切换）（任务/智能体/项目/设置完全隔离）、启动时通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；桌面端任务卡片显示截止徽标并高亮逾期（Done/Cancelled 不计逾期），侧栏支持「逾期」「未指派」筛选；新建任务可选填截止日期/预估点数/父任务/标签（桌面端新建表单、CLI `issue new`、MCP `teamai_issue_create`）；任务列表支持按项目/状态列/负责人（含只看未指派）/优先级/标签/小队/关键词筛选（HTTP `/api/issues`、CLI `issue ls`、MCP `teamai_issue_list`）；标题/描述/优先级/截止/预估可经桌面端「编辑任务」、CLI `issue edit`、HTTP PATCH、MCP `teamai_issue_update` 修改；负责人可经桌面端任务详情「改负责人」、CLI `issue assign`、HTTP PATCH、MCP `teamai_issue_assign` 指派/清空；任务标签可在详情页/CLI/API/MCP 挂载与移除；桌面端任务详情支持二次确认删除，CLI `issue rm`、HTTP DELETE、MCP `teamai_issue_delete` 同样可删 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |
@@ -24,7 +24,7 @@
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；PR 回链支持外部 Webhook 主动同步状态（`POST /webhooks/pull-requests/{任务KEY}/{PR编号}`，`X-Teamai-Secret` 或 `?secret=` 对比关联集成的 `config.webhook_secret`/`config.secret`，支持 `{"status":"open|draft|merged|closed"}` 与 GitHub `pull_request` 负载）；渠道出站支持通用 Webhook、Slack、飞书、钉钉、企业微信（`room` 存 `http(s)://` Webhook 地址；Webhook 的 `config.secret` 作为 `X-Teamai-Secret` 头，飞书/钉钉的 `config.secret` 自动加签）与 Telegram（`room` 存 chat_id，`config.token` 存 Bot Token，`config.api_base` 可覆盖 API 地址），并按各平台消息结构发送；常驻进程（服务端 / 桌面端 / `teamai mcp`）订阅事件总线，对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；通用 Webhook 渠道支持入站 `POST /webhooks/channels/{id}`（`X-Teamai-Secret` 或 `?secret=` 对比 `config.secret`；`config.project` 指定项目、`config.agent` 指定接手机器人并自动派发；仅启用的 Webhook 渠道）；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；微信个人号无官方群机器人出站接口，PR 状态可在任务详情查看 |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
-| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/指派负责人/评论/改评论/删评论/派活/评审/取消运行）、聊天（会话创建/列表/改名/删除、消息读取/发送/派活）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换）与审计事件、用量 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/指派负责人/评论/改评论/删评论/派活/评审/取消运行）、聊天（会话创建/列表/改名/删除、消息读取/发送/派活）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换/删除）与审计事件、用量 |
 | 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息） |
 | 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 

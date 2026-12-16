@@ -245,7 +245,15 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("{}  {}  {}", ws.id, ws.slug, ws.name);
             Ok(())
         }
-        other => Err(format!("未知子命令：workspace {other}（info/ls/new/edit）").into()),
+        "rm" | "delete" => {
+            let which = args
+                .pos(0)
+                .ok_or("用法：teamai workspace rm <slug|编号>")?;
+            let ws = team.delete_workspace(&which)?;
+            println!("已删除工作区 {}  {}  {}", ws.id, ws.slug, ws.name);
+            Ok(())
+        }
+        other => Err(format!("未知子命令：workspace {other}（info/ls/new/edit/rm）").into()),
     }
 }
 
@@ -2664,6 +2672,7 @@ fn print_help() {
   ws [info]                       当前工作区总览
   ws ls                           列出所有工作区
   ws new <名字> [--slug 短名]     新建独立工作区（用 --workspace 选择）
+  ws rm <slug|编号>               删除非当前工作区（至少保留一个）
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]

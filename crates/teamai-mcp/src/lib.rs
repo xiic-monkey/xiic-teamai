@@ -168,6 +168,7 @@ impl McpServer {
             "teamai_workspace_info" => self.workspace_info(),
             "teamai_workspace_update" => self.workspace_update(args),
             "teamai_workspace_create" => self.workspace_create(args),
+            "teamai_workspace_delete" => self.workspace_delete(args),
             "teamai_workspace_list" => self.workspace_list(),
             "teamai_workspace_switch" => self.workspace_switch(args),
             "teamai_chat_thread_list" => self.chat_thread_list(),
@@ -686,6 +687,23 @@ impl McpServer {
             "slug": ws.slug,
             "switched": false,
             "current": false,
+        }))
+    }
+
+    fn workspace_delete(&self, args: &Value) -> Result<Value, String> {
+        let selector = args
+            .get("workspace")
+            .and_then(Value::as_str)
+            .ok_or("必须给 workspace（slug 或编号）")?;
+        let ws = self
+            .team
+            .delete_workspace(selector)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": ws.id.to_string(),
+            "name": ws.name,
+            "slug": ws.slug,
+            "deleted": true,
         }))
     }
 
@@ -4128,6 +4146,15 @@ fn tool_list() -> Value {
                     "switch": {"type": "boolean", "description": "创建后是否切换（默认 false）"}
                 },
                 "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_workspace_delete",
+            "description": "删除一个非当前工作区（至少保留一个）；当前工作区需先切换。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"workspace": {"type": "string", "description": "slug 或编号"}},
+                "required": ["workspace"]
             }
         },
         {

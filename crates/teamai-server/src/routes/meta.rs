@@ -2,7 +2,8 @@
 
 use axum::Json;
 use axum::Extension;
-use axum::extract::State;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
@@ -13,6 +14,7 @@ use teamai_core::workflow::WorkflowState;
 
 use crate::error::ApiError;
 use crate::auth::CurrentMember;
+use crate::routes::non_empty_str;
 use crate::state::AppState;
 
 /// 免鉴权的健康检查：给探活用，不暴露任何业务数据。
@@ -35,6 +37,36 @@ pub async fn workspace(State(st): State<AppState>) -> Result<Json<Value>, ApiErr
 pub struct UpdateWorkspace {
     pub name: Option<String>,
     pub slug: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewWorkspace {
+    pub name: String,
+    pub slug: Option<String>,
+}
+
+pub async fn workspaces(
+    State(st): State<AppState>,
+) -> Result<Json<Vec<Workspace>>, ApiError> {
+    Ok(Json(st.team.workspaces()?))
+}
+
+pub async fn create_workspace(
+    State(st): State<AppState>,
+    Json(req): Json<NewWorkspace>,
+) -> Result<(StatusCode, Json<Workspace>), ApiError> {
+    let name = non_empty_str(&req.name).ok_or_else(|| ApiError::bad_request("工作区名字不能为空"))?;
+    let slug = req.slug.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let workspace = st.team.create_workspace(name, slug)?;
+    Ok((StatusCode::CREATED, Json(workspace)))
+}
+
+pub async fn delete_workspace(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    st.team.delete_workspace(&id)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// 修改当前工作区的名字或短名；同步更新进程内缓存。

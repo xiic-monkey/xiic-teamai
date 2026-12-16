@@ -316,6 +316,8 @@ pub struct Workbench {
     pub(crate) selected: Option<IssueId>,
     /// 任务详情删除按钮的二次确认目标。
     pub(crate) confirm_delete: Option<IssueId>,
+    /// 工作区删除的二次确认目标。
+    pub(crate) confirm_delete_workspace: Option<teamai_core::ids::WorkspaceId>,
     pub(crate) latest_run: Option<Run>,
     pub(crate) logs: Vec<RunLogEntry>,
     pub(crate) last_log_seq: i64,
@@ -420,6 +422,7 @@ impl Workbench {
             pending: Vec::new(),
             selected: None,
             confirm_delete: None,
+            confirm_delete_workspace: None,
             latest_run: None,
             logs: Vec::new(),
             last_log_seq: 0,
@@ -1369,6 +1372,37 @@ impl Workbench {
             Err(e) => self.say(format!("同步技能失败：{e}")),
         }
         self.reload();
+        cx.notify();
+    }
+
+    pub(crate) fn delete_workspace_ui(
+        &mut self,
+        id: teamai_core::ids::WorkspaceId,
+        cx: &mut Context<Self>,
+    ) {
+        if id == self.team.workspace().id {
+            self.confirm_delete_workspace = None;
+            self.say("不能删除当前工作区，请先切换到其他工作区");
+            cx.notify();
+            return;
+        }
+        if self.confirm_delete_workspace != Some(id) {
+            self.confirm_delete_workspace = Some(id);
+            self.say("再点一次「确认删除」才会删除工作区");
+            cx.notify();
+            return;
+        }
+        match self.team.delete_workspace(&id.to_string()) {
+            Ok(ws) => {
+                self.confirm_delete_workspace = None;
+                self.say(format!("已删除工作区：{}（{}）", ws.name, ws.slug));
+                self.reload();
+            }
+            Err(e) => {
+                self.confirm_delete_workspace = None;
+                self.say(format!("删除工作区失败：{e}"));
+            }
+        }
         cx.notify();
     }
 

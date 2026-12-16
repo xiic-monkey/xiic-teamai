@@ -3782,46 +3782,65 @@ impl Workbench {
                     for w in self.workspaces.clone() {
                         let on = w.id == current_id;
                         let slug = w.slug.clone();
+                        let wid = w.id;
+                        let confirming_delete = self.confirm_delete_workspace == Some(wid);
                         let title = format!("{}（{}）", w.name, w.slug);
-                        list = list.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(ui::SP_3))
-                                .px(px(ui::SP_5))
-                                .py(px(ui::SP_3))
-                                .border_b_1()
-                                .border_color(p.line_soft)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.))
-                                        .child(div().text_sm().text_color(p.text).child(title))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(p.text_3)
-                                                .child(w.id.to_string()),
-                                        ),
-                                )
-                                .child(
-                                    Button::new(ElementId::from(format!(
-                                        "switch-workspace-{}",
-                                        w.id
-                                    )))
-                                    .compact()
-                                    .label(if on { "当前" } else { "切换" })
-                                    .on_click(cx.listener(move |this, _e, _w, cx| {
-                                        if !on {
-                                            this.switch_workspace(&slug);
-                                            cx.notify();
-                                        }
-                                    })),
-                                ),
-                        );
+                        let mut row = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .px(px(ui::SP_5))
+                            .py(px(ui::SP_3))
+                            .border_b_1()
+                            .border_color(p.line_soft)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().text_sm().text_color(p.text).child(title))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.text_3)
+                                            .child(w.id.to_string()),
+                                    ),
+                            )
+                            .child(
+                                Button::new(ElementId::from(format!(
+                                    "switch-workspace-{}",
+                                    wid
+                                )))
+                                .compact()
+                                .label(if on { "当前" } else { "切换" })
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    if !on {
+                                        this.switch_workspace(&slug);
+                                        cx.notify();
+                                    }
+                                })),
+                            );
+                        if !on {
+                            row = row.child(
+                                Button::new(ElementId::from(format!(
+                                    "delete-workspace-{}",
+                                    wid
+                                )))
+                                .compact()
+                                .danger()
+                                .label(if confirming_delete {
+                                    "确认删除"
+                                } else {
+                                    "删除"
+                                })
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.delete_workspace_ui(wid, cx);
+                                })),
+                            );
+                        }
+                        list = list.child(row);
                     }
                     blocks.push(list.into_any_element());
                 }

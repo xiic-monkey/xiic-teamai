@@ -140,6 +140,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_workspace_list",
         "teamai_workspace_switch",
         "teamai_workspace_create",
+        "teamai_workspace_delete",
         "teamai_chat_thread_list",
         "teamai_chat_thread_create",
         "teamai_chat_thread_rename",
@@ -1774,6 +1775,31 @@ fn 工作区新建与可选切换工具() {
     let info = call(&server, "teamai_workspace_info", json!({}));
     let info: Value = serde_json::from_str(&text_of(&info)).unwrap();
     assert_eq!(info["slug"], "team-c");
+
+    let extra = call(
+        &server,
+        "teamai_workspace_create",
+        json!({"name": "四队", "slug": "team-d"}),
+    );
+    assert_eq!(extra["isError"], false, "{}", text_of(&extra));
+    let deleted = call(
+        &server,
+        "teamai_workspace_delete",
+        json!({"workspace": "team-d"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let deleted: Value = serde_json::from_str(&text_of(&deleted)).unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let listed = call(&server, "teamai_workspace_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 3);
+
+    let current = call(
+        &server,
+        "teamai_workspace_delete",
+        json!({"workspace": "team-c"}),
+    );
+    assert_eq!(current["isError"], true, "当前工作区不能直接删除");
 }
 
 #[test]

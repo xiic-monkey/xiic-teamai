@@ -68,9 +68,14 @@ impl Store {
     /// 删工作区会级联清掉所有子表（外键 ON DELETE CASCADE）。
     /// 事件表故意不挂外键，审计记录留着。
     pub fn delete_workspace(&self, id: WorkspaceId) -> StoreResult<bool> {
-        let n = self
-            .db()
-            .execute("DELETE FROM workspaces WHERE id=?1", [id.to_string()])?;
+        let mut conn = self.db();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM events WHERE workspace_id=?1",
+            [id.to_string()],
+        )?;
+        let n = tx.execute("DELETE FROM workspaces WHERE id=?1", [id.to_string()])?;
+        tx.commit()?;
         Ok(n > 0)
     }
 

@@ -93,6 +93,28 @@ impl Team {
         Ok(ws)
     }
 
+    /// 删除一个非当前工作区。至少保留一个工作区，且不允许删除当前工作区。
+    pub fn delete_workspace(&self, selector: &str) -> ServiceResult<Workspace> {
+        if !self.me().role.can_manage_workspace() {
+            return Err(ServiceError::Forbidden(
+                "只有所有者或管理员可以删除工作区".into(),
+            ));
+        }
+        let ws = Self::select_workspace(&self.store, selector)?;
+        if ws.id == self.workspace().id {
+            return Err(ServiceError::invalid(
+                "不能删除当前工作区，请先切换到其他工作区",
+            ));
+        }
+        if self.workspaces()?.len() <= 1 {
+            return Err(ServiceError::invalid("至少保留一个工作区"));
+        }
+        if !self.store().delete_workspace(ws.id)? {
+            return Err(ServiceError::not_found("工作区", ws.id));
+        }
+        Ok(ws)
+    }
+
     /// 进程内切换工作区：同步更新工作区缓存与当前登录的 owner 成员。
     pub fn switch_workspace(&self, selector: &str) -> ServiceResult<Workspace> {
         let ws = Self::select_workspace(&self.store, selector)?;

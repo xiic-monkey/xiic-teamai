@@ -2510,6 +2510,46 @@ async fn 技能同步接口从仓库导入() {
 }
 
 #[tokio::test]
+async fn 工作区列表创建与删除接口() {
+    let s = start("workspaces").await;
+    let listed: Vec<Value> = s.json_get("/api/workspaces").await;
+    assert_eq!(listed.len(), 1);
+    let res = s
+        .post("/api/workspaces")
+        .json(&json!({"name": "二队", "slug": "team-b"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let created: Value = res.json().await.unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["slug"], "team-b");
+    let listed: Vec<Value> = s.json_get("/api/workspaces").await;
+    assert_eq!(listed.len(), 2);
+
+    let res = s
+        .client
+        .delete(format!("{}/api/workspaces/{id}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    let listed: Vec<Value> = s.json_get("/api/workspaces").await;
+    assert_eq!(listed.len(), 1);
+
+    let current = s.team.workspace().id.to_string();
+    let res = s
+        .client
+        .delete(format!("{}/api/workspaces/{current}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "当前工作区不能删除");
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

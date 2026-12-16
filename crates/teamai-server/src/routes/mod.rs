@@ -38,6 +38,11 @@ pub fn app(state: AppState) -> Router {
             "/workspace",
             get(meta::workspace).patch(meta::update_workspace),
         )
+        .route(
+            "/workspaces",
+            get(meta::workspaces).post(meta::create_workspace),
+        )
+        .route("/workspaces/{id}", delete(meta::delete_workspace))
         .route("/events", get(audit::list))
         .route("/states", get(meta::states))
         .route("/members", get(meta::members).post(members::create))

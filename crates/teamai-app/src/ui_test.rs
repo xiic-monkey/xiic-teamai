@@ -1805,6 +1805,44 @@ fn 设置页能从仓库同步技能(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 工作区删除需要二次确认且不能删当前工作区(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let second = team.create_workspace("二队", Some("team-b")).unwrap();
+    let current = team.workspace().id;
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.delete_workspace_ui(second.id, cx);
+        });
+    });
+    assert!(team.workspaces().unwrap().iter().any(|w| w.id == second.id));
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).confirm_delete_workspace),
+        Some(second.id)
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_workspace_ui(second.id, cx);
+        });
+    });
+    assert!(team.workspaces().unwrap().iter().all(|w| w.id != second.id));
+    assert!(vcx.update(|_, cx| wb.read(cx).confirm_delete_workspace.is_none()));
+    assert!(team.workspaces().unwrap().iter().any(|w| w.id == current));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_workspace_ui(current, cx);
+        });
+    });
+    assert!(
+        team.workspaces().unwrap().iter().any(|w| w.id == current),
+        "不能删除当前工作区"
+    );
+    assert!(vcx.update(|_, cx| wb.read(cx).confirm_delete_workspace.is_none()));
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();
