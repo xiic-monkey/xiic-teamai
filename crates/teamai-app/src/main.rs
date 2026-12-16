@@ -68,6 +68,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let team = team.clone();
         rt.spawn(async move { team.scheduler_loop(SCHEDULER_INTERVAL, stop_rx).await });
     }
+    // Webhook 事件推送：桌面端常驻本机进程也自动跟随关键事件。
+    {
+        rt.spawn(team.clone().notify_loop());
+    }
 
     teamai_app::run(team, rt.handle().clone())
 }

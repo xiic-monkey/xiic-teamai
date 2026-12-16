@@ -1740,3 +1740,34 @@ fn 任务编辑模态能修改标题优先级与截止日期(cx: &mut TestAppCon
     );
     assert_eq!(updated.estimate, Some(5));
 }
+
+#[gpui_kit::test]
+fn 收件箱单条已读只影响被点条目(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let make = |title: &str| {
+        let item = teamai_core::collab::InboxItem::new(
+            team.workspace().id,
+            team.me().id,
+            teamai_core::collab::InboxKind::Assigned,
+            title,
+        );
+        team.store().insert_inbox(&item).unwrap();
+        item
+    };
+    let first = make("第一条待读");
+    let second = make("第二条待读");
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.mark_item_read(first.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let items = team.inbox(false, 10).unwrap();
+    let first_now = items.iter().find(|i| i.id == first.id).unwrap();
+    let second_now = items.iter().find(|i| i.id == second.id).unwrap();
+    assert!(!first_now.is_unread(), "被点的条目应当已读");
+    assert!(second_now.is_unread(), "其他条目应当保持未读");
+}

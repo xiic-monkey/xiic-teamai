@@ -2093,6 +2093,9 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
 
 /// 以 MCP 服务端身份跑在 stdio 上，让别的 agent 直接操作工作台。
 fn cmd_mcp(team: &Arc<Team>, rt: &tokio::runtime::Runtime) -> CliResult {
+    {
+        rt.spawn(Arc::clone(team).notify_loop());
+    }
     let server = teamai_mcp::McpServer::new(Arc::clone(team), rt.handle().clone());
     teamai_mcp::serve_stdio(&server)?;
     Ok(())

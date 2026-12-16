@@ -1162,6 +1162,14 @@ impl Workbench {
         self.reload();
     }
 
+    /// 只把一条收件箱标记已读，不影响其他未读条目。
+    pub(crate) fn mark_item_read(&mut self, id: teamai_core::ids::InboxItemId) {
+        match self.team.mark_inbox_read(id) {
+            Ok(()) => self.reload(),
+            Err(e) => self.say(format!("标记已读失败：{e}")),
+        }
+    }
+
     // ------------------------------------------------------------ 管理对象
 
     /// 打开管理模态。`target` 为空表示新建。

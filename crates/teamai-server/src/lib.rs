@@ -11,7 +11,6 @@
 //! 业务逻辑一律走 `teamai-service`，这一层只做协议转换，不直接写库。
 
 mod auth;
-mod notify;
 pub mod error;
 pub mod routes;
 pub mod runtime;
@@ -30,7 +29,9 @@ pub const SCHEDULER_INTERVAL: Duration = Duration::from_secs(30);
 
 /// 组装应用但不监听：测试可以直接拿去 `oneshot` 或绑到随机端口。
 pub fn app(team: Arc<Team>, token: impl Into<String>) -> axum::Router {
-    notify::spawn(Arc::clone(&team));
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::spawn(Arc::clone(&team).notify_loop());
+    }
     routes::app(AppState::new(team, token))
 }
 

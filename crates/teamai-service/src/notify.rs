@@ -4,6 +4,7 @@
 //! 仍由外部接入，这里先提供可验证的通用 Webhook 通道。
 
 use std::time::Duration;
+use std::sync::Arc;
 
 use serde_json::json;
 use teamai_core::event::{DomainEvent, EventKind};
@@ -11,8 +12,51 @@ use teamai_core::ids::ChannelId;
 use teamai_core::integration::{Channel, ChannelKind};
 
 use crate::{ServiceError, ServiceResult, Team};
+use tokio::sync::broadcast;
 
 impl Team {
+    /// 长期运行的进程（服务端 / 桌面端 / MCP）订阅事件总线，把关键事件推给 Webhook 渠道。
+    pub fn notify_loop(
+        self: Arc<Self>,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.store().subscribe();
+        async move {
+            loop {
+                match rx.recv().await {
+                    Ok(event) => self.dispatch_channel_event(event).await,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+    }
+
+    /// 处理一条事件：筛选关键类型并推给所有启用的 Webhook 渠道。
+    pub async fn dispatch_channel_event(&self, event: DomainEvent) {
+        if !should_notify(&event.kind) {
+            return;
+        }
+        let channels = match self.channels() {
+            Ok(channels) => channels,
+            Err(error) => {
+                tracing::warn!("读取渠道失败：{error}");
+                return;
+            }
+        };
+        for channel in channels {
+            if !channel.enabled
+                || channel.kind != ChannelKind::Webhook
+                || channel.room.as_deref().is_none_or(str::is_empty)
+            {
+                continue;
+            }
+            let text = event.kind.summary();
+            if let Err(error) = self.send_channel_text(&channel, text, Some(&event)).await {
+                tracing::warn!(channel = %channel.id, "Webhook 推送失败：{error}");
+            }
+        }
+    }
+
     /// 手动向一个 Webhook 渠道推送一段文本（不要求渠道处于启用状态）。
     pub async fn notify_channel(
         &self,
@@ -94,6 +138,20 @@ impl Team {
         }
         Ok(())
     }
+}
+
+fn should_notify(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::IssueCreated { .. }
+            | EventKind::IssueStateChanged { .. }
+            | EventKind::IssueAssigned { .. }
+            | EventKind::CommentAdded { .. }
+            | EventKind::RunFinished { .. }
+            | EventKind::ReviewSubmitted { .. }
+            | EventKind::PermissionRequested { .. }
+            | EventKind::AutopilotFired { .. }
+    )
 }
 
 fn event_type(kind: &EventKind) -> String {

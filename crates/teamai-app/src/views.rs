@@ -2203,7 +2203,7 @@ impl Workbench {
                             this.view = View::Board;
                             this.selected = Some(issue);
                         }
-                        this.mark_all_read();
+                        this.mark_item_read(id);
                         cx.notify();
                     }))
                     .child(
