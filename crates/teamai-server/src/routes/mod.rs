@@ -134,6 +134,10 @@ pub fn app(state: AppState) -> Router {
             axum::routing::patch(admin::update_autopilot).delete(admin::delete_autopilot),
         )
         .route("/autopilots/{id}/fire", post(admin::fire_autopilot))
+        .route(
+            "/autopilots/{id}/rotate-secret",
+            post(admin::rotate_autopilot_secret),
+        )
         .route("/autopilots/{id}/fires", get(admin::autopilot_fires))
         .route(
             "/integrations",

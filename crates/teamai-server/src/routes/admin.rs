@@ -458,6 +458,15 @@ pub async fn update_autopilot(
     Ok(Json(st.team.update_autopilot(auto)?))
 }
 
+/// 为 webhook 触发的 Autopilot 重新生成 webhook 密钥。
+pub async fn rotate_autopilot_secret(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<teamai_core::automation::Autopilot>, ApiError> {
+    let id: AutopilotId = parse_id(&id, "Autopilot")?;
+    Ok(Json(st.team.rotate_autopilot_secret(id)?))
+}
+
 pub async fn delete_autopilot(
     State(st): State<AppState>,
     Path(id): Path<String>,

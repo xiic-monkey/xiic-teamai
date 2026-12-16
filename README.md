@@ -19,7 +19,7 @@
 | 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测（HTTP `/api/runtimes`、`/api/runtimes/detect`，CLI `runtime ls` / `runtime detect`，MCP `teamai_runtime_list` / `teamai_runtime_detect`，桌面端设置页「重新探测本机 CLI」） |
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
 | 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
-| Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |
+| Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`），支持轮换密钥（HTTP `POST /api/autopilots/{id}/rotate-secret`、CLI `autopilot rotate-secret`、MCP `teamai_autopilot_rotate_secret`）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |
 | 聊天与收件箱 | 工作区会话创建/列表/查看消息/发消息/改名/删除（桌面端会话头部「改名」「删除会话」二次确认、HTTP `PATCH`/`DELETE /api/chat/threads/{id}`、CLI `chat rename` / `chat rm`、MCP `teamai_chat_*`）、`@智能体` 从聊天派活；收件箱未读计数、已读处理与逾期提醒（桌面端侧栏可按未读/逾期筛选） |
 | 全局搜索 | 任务标题/正文与评论、项目文档、聊天消息以及项目/智能体/技能统一搜索（HTTP `GET /api/search?q=关键词&limit=N`、CLI `search 关键词 [--limit N]`、MCP `teamai_search`、桌面端「搜索」页），结果按类型分组并返回总数；桌面端任务/评论结果可点击打开任务、聊天结果打开会话、文档结果跳到文档页 |
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |

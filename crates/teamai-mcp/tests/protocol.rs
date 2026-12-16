@@ -156,6 +156,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_autopilot_update",
         "teamai_autopilot_delete",
         "teamai_autopilot_fire",
+        "teamai_autopilot_rotate_secret",
         "teamai_project_create",
         "teamai_project_update",
         "teamai_project_delete",
@@ -1045,6 +1046,29 @@ fn 自动驾驶管理工具() {
     assert_eq!(fired["isError"], false, "{}", text_of(&fired));
     let fired: Value = serde_json::from_str(&text_of(&fired)).unwrap();
     assert_eq!(fired["issue"]["key"], "#1");
+
+    let cron_rotate = call(
+        &server,
+        "teamai_autopilot_rotate_secret",
+        json!({"autopilot": "每日巡检"}),
+    );
+    assert_eq!(cron_rotate["isError"], true, "cron 触发没有 webhook 密钥");
+    let webhook = call(
+        &server,
+        "teamai_autopilot_update",
+        json!({"autopilot": "每日巡检", "trigger": "webhook"}),
+    );
+    assert_eq!(webhook["isError"], false, "{}", text_of(&webhook));
+    let webhook: Value = serde_json::from_str(&text_of(&webhook)).unwrap();
+    let old_secret = webhook["webhook_secret"].as_str().unwrap().to_string();
+    let rotated = call(
+        &server,
+        "teamai_autopilot_rotate_secret",
+        json!({"autopilot": "每日巡检"}),
+    );
+    assert_eq!(rotated["isError"], false, "{}", text_of(&rotated));
+    let rotated: Value = serde_json::from_str(&text_of(&rotated)).unwrap();
+    assert_ne!(rotated["webhook_secret"].as_str().unwrap(), old_secret);
 
     let deleted = call(
         &server,

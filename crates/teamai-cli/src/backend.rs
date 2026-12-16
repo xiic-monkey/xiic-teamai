@@ -788,6 +788,16 @@ impl Ctx {
         }
     }
 
+    pub fn rotate_autopilot_secret(
+        &self,
+        id: teamai_core::ids::AutopilotId,
+    ) -> CliResult<teamai_core::automation::Autopilot> {
+        match self {
+            Self::Local(t) => Ok(t.rotate_autopilot_secret(id)?),
+            Self::Remote(r) => r.rotate_autopilot_secret(id),
+        }
+    }
+
     pub fn add_squad_member(&self, id: SquadId, member: MemberId) -> CliResult<()> {
         match self {
             Self::Local(t) => Ok(t.add_squad_member(id, member)?),

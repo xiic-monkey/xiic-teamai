@@ -2277,6 +2277,20 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
             }
             Ok(())
         }
+        "rotate-secret" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai autopilot rotate-secret <id|名字>")?;
+            let auto = backend::find_autopilot(ctx, &key)?;
+            let rotated = ctx.rotate_autopilot_secret(auto.id)?;
+            println!(
+                "{}  {}  webhook 密钥已轮换：{}",
+                rotated.id,
+                rotated.name,
+                rotated.webhook_secret.unwrap_or_default()
+            );
+            Ok(())
+        }
         "fires" => {
             let id = args.pos(0).ok_or("用法：teamai autopilot fires <id> [--limit N]")?;
             let id = id
@@ -2832,6 +2846,7 @@ fn print_help() {
   squad dispatch <小队> <KEY>      把任务交给小队（队长是智能体则立刻派活）
   autopilot new <名字> --prompt P [--cron "0 9 * * *" | --webhook] [--agent 名字] [--project 短码] [--squad 小队]
   autopilot edit <id|名字> [--name N] [--prompt P] [--cron C|none] [--webhook|--manual] [--project 短码|none] [--agent 名字|none] [--squad 小队|none] [--enable|--disable]
+  autopilot rotate-secret <id|名字>   重新生成 webhook 触发密钥
   autopilot ls | autopilot enable|disable <id|名字> | autopilot rm <id|名字> | autopilot fire <id> | autopilot fires <id> [--limit N]
   chat new <标题>
   chat ls

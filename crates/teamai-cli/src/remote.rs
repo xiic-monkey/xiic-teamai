@@ -800,6 +800,13 @@ impl Remote {
         self.block(self.get(&format!("/api/autopilots/{id}/fires?limit={limit}")))
     }
 
+    pub fn rotate_autopilot_secret(
+        &self,
+        id: teamai_core::ids::AutopilotId,
+    ) -> CliResult<teamai_core::automation::Autopilot> {
+        self.block(self.post(&format!("/api/autopilots/{id}/rotate-secret"), json!({})))
+    }
+
     pub fn create_squad(
         &self,
         name: &str,

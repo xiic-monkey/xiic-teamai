@@ -40,6 +40,24 @@ impl Team {
         Ok(autopilot)
     }
 
+    /// 为 webhook 触发的 Autopilot 生成并保存一个新的 webhook 密钥。
+    pub fn rotate_autopilot_secret(&self, id: AutopilotId) -> ServiceResult<Autopilot> {
+        let mut autopilot = self
+            .store()
+            .get_autopilot(id)?
+            .ok_or_else(|| ServiceError::not_found("Autopilot", id))?;
+        if autopilot.workspace_id != self.workspace().id {
+            return Err(ServiceError::not_found("Autopilot", id));
+        }
+        if autopilot.trigger != TriggerKind::Webhook {
+            return Err(ServiceError::invalid("只有 webhook 触发的 Autopilot 才有密钥"));
+        }
+        autopilot.rotate_webhook_secret();
+        autopilot.updated_at = teamai_core::time::now_ms();
+        self.store().update_autopilot(&autopilot)?;
+        Ok(autopilot)
+    }
+
     pub fn delete_autopilot(&self, id: AutopilotId) -> ServiceResult<()> {
         if !self.store().delete_autopilot(id)? {
             return Err(ServiceError::not_found("Autopilot", id));

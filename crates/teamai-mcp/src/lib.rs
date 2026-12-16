@@ -164,6 +164,7 @@ impl McpServer {
             "teamai_autopilot_update" => self.autopilot_update(args),
             "teamai_autopilot_delete" => self.autopilot_delete(args),
             "teamai_autopilot_fire" => self.autopilot_fire(args),
+            "teamai_autopilot_rotate_secret" => self.autopilot_rotate_secret(args),
             "teamai_project_create" => self.project_create(args),
             "teamai_project_update" => self.project_update(args),
             "teamai_project_delete" => self.project_delete(args),
@@ -2354,6 +2355,20 @@ impl McpServer {
         }))
     }
 
+    fn autopilot_rotate_secret(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("autopilot")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 autopilot（编号或名字）")?;
+        let auto = self.find_autopilot(raw)?;
+        let auto = self
+            .team
+            .rotate_autopilot_secret(auto.id)
+            .map_err(|e| e.to_string())?;
+        Ok(self.autopilot_json(&auto))
+    }
+
     fn project_create(&self, args: &Value) -> Result<Value, String> {
         let name = args
             .get("name")
@@ -4227,6 +4242,15 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {"autopilot": {"type": "string"}},
+                "required": ["autopilot"]
+            }
+        },
+        {
+            "name": "teamai_autopilot_rotate_secret",
+            "description": "为 webhook 触发的 Autopilot 轮换 webhook 密钥，返回新密钥。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"autopilot": {"type": "string", "description": "Autopilot 编号或名字"}},
                 "required": ["autopilot"]
             }
         },

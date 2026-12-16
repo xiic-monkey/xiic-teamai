@@ -3633,6 +3633,57 @@ async fn 任务列表支持分页() {
 }
 
 #[tokio::test]
+async fn autopilot能轮换webhook密钥() {
+    use teamai_core::automation::{Autopilot, TriggerKind};
+
+    let s = start("autopilot-rotate-secret").await;
+    let mut auto = Autopilot::new(s.team.workspace().id, "轮换密钥", "检查构建");
+    auto.trigger = TriggerKind::Webhook;
+    let auto = s.team.create_autopilot(auto).unwrap();
+    let old = auto.webhook_secret.clone().unwrap();
+    let res = s
+        .client
+        .post(format!(
+            "{}/api/autopilots/{}/rotate-secret",
+            s.base, auto.id
+        ))
+        .bearer_auth(TOKEN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let new = body["webhook_secret"].as_str().unwrap();
+    assert_ne!(new, old);
+    let saved = s
+        .team
+        .autopilots()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == auto.id)
+        .unwrap();
+    assert_eq!(saved.webhook_secret.as_deref(), Some(new));
+
+    let mut cron = Autopilot::new(s.team.workspace().id, "定时任务", "检查");
+    cron.trigger = TriggerKind::Cron;
+    cron.cron_expr = Some("0 9 * * *".into());
+    let cron = s.team.create_autopilot(cron).unwrap();
+    let res = s
+        .client
+        .post(format!(
+            "{}/api/autopilots/{}/rotate-secret",
+            s.base, cron.id
+        ))
+        .bearer_auth(TOKEN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s
