@@ -1241,6 +1241,52 @@ fn cmd_member(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("已撤销：{}  {}", invitation.id, invitation.email);
             Ok(())
         }
+        "agent-access" => {
+            let member = find_member(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai member agent-access <成员>")?,
+            )?;
+            let access = ctx.member_agent_access(member.id)?;
+            let agents = ctx.agents()?;
+            if access.is_empty() {
+                println!("{} 未配置访问范围（默认可运行所有智能体）", member.name);
+            }
+            for a in access {
+                let name = agents
+                    .iter()
+                    .find(|x| x.id == a.agent_id)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_else(|| a.agent_id.to_string());
+                println!("{}  {}", member.name, name);
+            }
+            Ok(())
+        }
+        "allow-agent" => {
+            let member = find_member(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai member allow-agent <成员> <智能体>")?,
+            )?;
+            let agent = backend::find_agent(ctx, &args.pos(1).ok_or("缺少智能体名字/编号")?)?;
+            let _ = ctx.set_agent_access(member.id, agent.id)?;
+            println!("已允许 {} 运行 {}", member.name, agent.name);
+            Ok(())
+        }
+        "deny-agent" => {
+            let member = find_member(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai member deny-agent <成员> <智能体>")?,
+            )?;
+            let agent = backend::find_agent(ctx, &args.pos(1).ok_or("缺少智能体名字/编号")?)?;
+            ctx.remove_agent_access(member.id, agent.id)?;
+            println!("已移除 {} 运行 {} 的授权", member.name, agent.name);
+            Ok(())
+        }
         other => Err(format!("未知子命令：member {other}").into()),
     }
 }
@@ -2010,6 +2056,7 @@ fn print_help() {
   member invite <邮箱> [--role 角色] | member invitations
   member accept <邀请id> <名字> | member revoke <邀请id>
   token new <成员id|名字> [--name 说明] | token ls | token rm <令牌id>
+  member agent-access <成员> | member allow-agent <成员> <智能体> | member deny-agent <成员> <智能体>
   integration new <名字> <github|gitlab|gitea|forgejo> [--base-url URL]
   integration ls | integration edit <id> [--name] [--kind] [--base-url] [--enable|--disable]
   integration rm <id>

@@ -16,14 +16,14 @@ use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId,
+    AgentId, ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId,
     RuntimeId, SquadId, StateId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
-use teamai_core::org::{Invitation, Member, MemberToken, Role, Squad};
+use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -158,6 +158,35 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.revoke_member_token(id)?),
             Self::Remote(r) => r.revoke_member_token(id),
+        }
+    }
+
+    pub fn member_agent_access(&self, member_id: MemberId) -> CliResult<Vec<AgentAccess>> {
+        match self {
+            Self::Local(t) => Ok(t.member_agent_access(member_id)?),
+            Self::Remote(r) => r.member_agent_access(member_id),
+        }
+    }
+
+    pub fn set_agent_access(
+        &self,
+        member_id: MemberId,
+        agent_id: AgentId,
+    ) -> CliResult<AgentAccess> {
+        match self {
+            Self::Local(t) => Ok(t.set_agent_access(member_id, agent_id)?),
+            Self::Remote(r) => r.set_agent_access(member_id, agent_id),
+        }
+    }
+
+    pub fn remove_agent_access(
+        &self,
+        member_id: MemberId,
+        agent_id: AgentId,
+    ) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.remove_agent_access(member_id, agent_id)?),
+            Self::Remote(r) => r.remove_agent_access(member_id, agent_id),
         }
     }
 

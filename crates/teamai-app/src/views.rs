@@ -128,6 +128,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Skill => "skill",
         ManageKind::Squad => "squad",
         ManageKind::Autopilot => "autopilot",
+        ManageKind::AgentAccess => "agent-access",
     }
 }
 
@@ -2683,6 +2684,7 @@ impl Workbench {
             let name_label = match kind {
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",
+                ManageKind::AgentAccess => "成员",
                 _ => "名字",
             };
             body = body.child(field_label(name_label, p)).child(
@@ -2709,6 +2711,7 @@ impl Workbench {
             ManageKind::Label => ("颜色", ""),
             ManageKind::Agent => ("provider", ""),
             ManageKind::Squad => ("描述", ""),
+            ManageKind::AgentAccess => ("智能体", ""),
             _ => ("", ""),
         };
         if !sub_label.is_empty()
@@ -3425,6 +3428,33 @@ impl Workbench {
                                 i.id.to_string(),
                                 i.email.clone(),
                                 format!("{} · {}", i.role.label(), i.status.label()),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::AgentAccess,
+                    self.agent_access
+                        .iter()
+                        .map(|a| {
+                            let mname = self
+                                .members
+                                .iter()
+                                .find(|m| m.id == a.member_id)
+                                .map(|m| m.name.clone())
+                                .unwrap_or_else(|| a.member_id.to_string());
+                            let aname = self
+                                .agents
+                                .iter()
+                                .find(|x| x.id == a.agent_id)
+                                .map(|x| x.name.clone())
+                                .unwrap_or_else(|| a.agent_id.to_string());
+                            (
+                                format!("{}|{}", a.member_id, a.agent_id),
+                                format!("{mname} → {aname}"),
+                                "可运行".into(),
                             )
                         })
                         .collect(),

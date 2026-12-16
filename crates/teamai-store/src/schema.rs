@@ -419,3 +419,14 @@ CREATE TABLE member_tokens (
 );
 CREATE INDEX idx_member_tokens_member ON member_tokens(member_id);
 "#;
+
+/// v6：成员可运行智能体的访问范围白名单。
+pub const V6: &str = r#"
+CREATE TABLE agent_access (
+    member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    agent_id   TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (member_id, agent_id)
+);
+CREATE INDEX idx_agent_access_agent ON agent_access(agent_id);
+"#;

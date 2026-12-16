@@ -30,6 +30,7 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 
 mod admin;
+mod agent_access;
 mod autopilot;
 mod chat;
 mod detect;

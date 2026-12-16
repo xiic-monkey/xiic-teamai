@@ -1,6 +1,7 @@
 //! 运行：把任务派给智能体（本机或远程 runtime）、读日志、取消。
 
 use axum::Json;
+use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use teamai_core::ids::{AgentId, IssueId, RunId, RuntimeId};
 use teamai_core::wire::ServerToRuntime;
 
 use crate::error::{ApiError, parse_id};
+use crate::auth::CurrentMember;
 use crate::routes::{clamp_limit, non_empty, non_empty_str};
 use crate::state::AppState;
 
@@ -26,12 +28,19 @@ pub struct DispatchReq {
 /// 过程与结果都从 `/ws` 事件流推给客户端。
 pub async fn dispatch(
     State(st): State<AppState>,
+    Extension(actor): Extension<CurrentMember>,
     Path(id): Path<String>,
     Json(req): Json<DispatchReq>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let issue_id: IssueId = parse_id(&id, "任务")?;
     let raw = non_empty_str(&req.agent_id).ok_or_else(|| ApiError::bad_request("需要 agent_id"))?;
     let agent_id: AgentId = parse_id(raw, "智能体")?;
+    if !st.team.member_can_run_agent(&actor.0, agent_id)? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            format!("该成员没有被授予运行智能体 {agent_id} 的权限"),
+        ));
+    }
 
     if let Some(rt_raw) = non_empty(&req.runtime_id) {
         return remote(&st, issue_id, agent_id, rt_raw);

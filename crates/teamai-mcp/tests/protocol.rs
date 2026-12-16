@@ -128,6 +128,9 @@ fn 工具清单覆盖读写与排障() {
         "teamai_project_access_list",
         "teamai_project_access_set",
         "teamai_project_access_remove",
+        "teamai_member_agent_access_list",
+        "teamai_member_agent_access_set",
+        "teamai_member_agent_access_remove",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -669,4 +672,67 @@ fn 项目访问白名单工具() {
     );
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 成员可运行智能体范围工具() {
+    let (team, server) = fixture("agent-access");
+    let _wang = team
+        .create_member(
+            "小王",
+            Some("wang@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    team.create_agent(teamai_core::agent::Agent::new(
+        team.workspace().id,
+        "小码",
+        "mcode",
+    ))
+    .unwrap();
+    team.create_agent(teamai_core::agent::Agent::new(
+        team.workspace().id,
+        "小测",
+        "mcode",
+    ))
+    .unwrap();
+
+    let empty = call(
+        &server,
+        "teamai_member_agent_access_list",
+        json!({"member": "小王"}),
+    );
+    let empty: Value = serde_json::from_str(&text_of(&empty)).unwrap();
+    assert_eq!(empty["configured"], false);
+    assert_eq!(empty["count"], 0);
+
+    let set = call(
+        &server,
+        "teamai_member_agent_access_set",
+        json!({"member": "小王", "agent": "小码"}),
+    );
+    assert_eq!(set["isError"], false, "{}", text_of(&set));
+    let listed = call(
+        &server,
+        "teamai_member_agent_access_list",
+        json!({"member": "小王"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["configured"], true);
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["agents"][0]["agent_name"], "小码");
+
+    let removed = call(
+        &server,
+        "teamai_member_agent_access_remove",
+        json!({"member": "小王", "agent": "小码"}),
+    );
+    assert_eq!(removed["isError"], false, "{}", text_of(&removed));
+    let listed = call(
+        &server,
+        "teamai_member_agent_access_list",
+        json!({"member": "小王"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["configured"], false);
 }

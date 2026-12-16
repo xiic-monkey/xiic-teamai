@@ -1662,6 +1662,124 @@ async fn 项目访问白名单与接口权限() {
 }
 
 #[tokio::test]
+async fn 成员智能体访问范围与派发权限() {
+    let s = start("agent_access").await;
+    let member = s
+        .team
+        .create_member(
+            "受限成员",
+            Some("member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let now = teamai_core::time::now_ms();
+    let rt = teamai_core::agent::Runtime {
+        id: teamai_core::ids::RuntimeId::new(),
+        workspace_id: s.team.workspace().id,
+        name: "离线远程".into(),
+        kind: teamai_core::agent::RuntimeKind::Remote,
+        host: "remote.test".into(),
+        status: teamai_core::agent::RuntimeStatus::Offline,
+        last_seen_at: now,
+        created_at: now,
+    };
+    s.team.store().insert_runtime(&rt).unwrap();
+    let mut selected = Agent::new(s.team.workspace().id, "小码", "mcode");
+    selected.runtime_id = Some(rt.id);
+    let selected = s.team.create_agent(selected).unwrap();
+    let mut other = Agent::new(s.team.workspace().id, "小测", "mcode");
+    other.runtime_id = Some(rt.id);
+    let other = s.team.create_agent(other).unwrap();
+    let issue = s.team.create_issue(NewIssue::new("派发测试")).unwrap();
+
+    let res = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": member.id.to_string(), "name": "test"}))
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    let token = payload["token"].as_str().unwrap().to_string();
+    let req = |method: reqwest::Method, path: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {token}"))
+    };
+
+    // owner 授权受限成员只能运行 selected
+    let res = s
+        .post(&format!("/api/members/{}/agent-access", member.id))
+        .json(&json!({"agent_id": selected.id.to_string()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let listed: Vec<Value> = s
+        .json_get(&format!("/api/members/{}/agent-access", member.id))
+        .await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["agent_id"], selected.id.to_string());
+    // 白名单管理只对管理员开放
+    let res = req(
+        reqwest::Method::GET,
+        &format!("/api/members/{}/agent-access", member.id),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 403);
+
+    // 不在白名单内的智能体：403
+    let res = req(
+        reqwest::Method::POST,
+        &format!("/api/issues/{}/dispatch", issue.id),
+    )
+    .json(&json!({"agent_id": other.id.to_string()}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 403);
+
+    // 白名单内的智能体通过权限门禁，落到远程运行时未连接的业务错误（400）
+    let res = req(
+        reqwest::Method::POST,
+        &format!("/api/issues/{}/dispatch", issue.id),
+    )
+    .json(&json!({"agent_id": selected.id.to_string()}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 400);
+    let body: Value = res.json().await.unwrap();
+    assert!(
+        body["error"].as_str().unwrap_or("").contains("运行时"),
+        "应当已经通过角色门禁：{body}"
+    );
+
+    // 移除授权后恢复兜底：非白名单内的 other 也不再被 403
+    let res = s
+        .client
+        .delete(format!(
+            "{}/api/members/{}/agent-access/{}",
+            s.base, member.id, selected.id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    let res = req(
+        reqwest::Method::POST,
+        &format!("/api/issues/{}/dispatch", issue.id),
+    )
+    .json(&json!({"agent_id": other.id.to_string()}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

@@ -6,7 +6,7 @@
 
 | 能力 | 状态 |
 |---|---|
-| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌，HTTP 层按角色限制读/写/管理操作 |
+| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌，HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
@@ -30,7 +30,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | Crate | 职责 |
 |---|---|
 | `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
-| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v5） |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v6） |
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
@@ -92,6 +92,9 @@ teamai member invite guest@example.com --role viewer
 teamai member invitations
 teamai member accept <邀请id> 访客
 teamai member revoke <邀请id>
+teamai member agent-access 小王
+teamai member allow-agent 小王 小码
+teamai member deny-agent 小王 小码
 teamai token new 小王 --name "个人 CLI"
 teamai token ls
 teamai token rm <令牌id>
@@ -170,7 +173,7 @@ export TEAMAI_PROVIDER_MYAGENT="my-agent --acp"
 
 - 集成 / 渠道目前是配置对象、PR 手动回链与 CRUD，不包含真实 OAuth 授权、拉取 PR 或向外部群推送消息。
 - ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
-- 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务（项目列表/新建任务等入口暂未做逐项目过滤）。尚未实现每成员可运行 agent 的细粒度访问范围。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
+- 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务（项目列表/新建任务等入口暂未做逐项目过滤）；成员可配置可运行智能体白名单，配置后通过 HTTP 派发时只能选择名单内智能体（未配置时按角色兜底）。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
 - 多工作区表结构已具备，但 CLI/服务端/桌面端当前固定使用默认工作区。
 
 ## License

@@ -126,6 +126,9 @@ impl McpServer {
             "teamai_usage_by_issue" => self.usage_by_issue(args),
             "teamai_member_list" => self.member_list(),
             "teamai_member_create" => self.member_create(args),
+            "teamai_member_agent_access_list" => self.member_agent_access_list(args),
+            "teamai_member_agent_access_set" => self.member_agent_access_set(args),
+            "teamai_member_agent_access_remove" => self.member_agent_access_remove(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_channel_list" => self.channel_list(),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
@@ -744,6 +747,82 @@ impl McpServer {
         }))
     }
 
+    fn member_agent_access_list(&self, args: &Value) -> Result<Value, String> {
+        let member = self.find_member(
+            args.get("member")
+                .and_then(Value::as_str)
+                .ok_or("必须给 member（成员名字或编号）")?,
+        )?;
+        let access = self
+            .team
+            .member_agent_access(member.id)
+            .map_err(|e| e.to_string())?;
+        let agents = self.team.agents().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = access
+            .iter()
+            .map(|a| {
+                json!({
+                    "agent_id": a.agent_id.to_string(),
+                    "agent_name": agents.iter().find(|x| x.id == a.agent_id).map(|x| x.name.clone()),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "member_id": member.id.to_string(),
+            "member_name": member.name,
+            "configured": !access.is_empty(),
+            "count": rows.len(),
+            "agents": rows,
+        }))
+    }
+
+    fn member_agent_access_set(&self, args: &Value) -> Result<Value, String> {
+        let member = self.find_member(
+            args.get("member")
+                .and_then(Value::as_str)
+                .ok_or("必须给 member（成员名字或编号）")?,
+        )?;
+        let agent = self.find_agent(
+            args.get("agent")
+                .and_then(Value::as_str)
+                .ok_or("必须给 agent（智能体名字或编号）")?,
+        )?;
+        let _ = self
+            .team
+            .set_agent_access(member.id, agent.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "member_id": member.id.to_string(),
+            "member_name": member.name,
+            "agent_id": agent.id.to_string(),
+            "agent_name": agent.name,
+            "allowed": true,
+        }))
+    }
+
+    fn member_agent_access_remove(&self, args: &Value) -> Result<Value, String> {
+        let member = self.find_member(
+            args.get("member")
+                .and_then(Value::as_str)
+                .ok_or("必须给 member（成员名字或编号）")?,
+        )?;
+        let agent = self.find_agent(
+            args.get("agent")
+                .and_then(Value::as_str)
+                .ok_or("必须给 agent（智能体名字或编号）")?,
+        )?;
+        self.team
+            .remove_agent_access(member.id, agent.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "member_id": member.id.to_string(),
+            "member_name": member.name,
+            "agent_id": agent.id.to_string(),
+            "agent_name": agent.name,
+            "removed": true,
+        }))
+    }
+
     fn issue_pr_add(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let provider = args
@@ -1281,6 +1360,20 @@ impl McpServer {
             .ok_or_else(|| format!("找不到成员「{text}」，现有：{}", names.join(" / ")))
     }
 
+    fn find_agent(&self, text: &str) -> Result<teamai_core::agent::Agent, String> {
+        let agents = self.team.agents().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::AgentId>()
+            && let Some(a) = agents.iter().find(|a| a.id == id)
+        {
+            return Ok(a.clone());
+        }
+        let names: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
+        agents
+            .into_iter()
+            .find(|a| a.name == text || a.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到智能体「{text}」，现有：{}", names.join(" / ")))
+    }
+
     fn find_squad(&self, text: &str) -> Result<teamai_core::org::Squad, String> {
         let squads = self.team.squads().map_err(|e| e.to_string())?;
         if let Ok(id) = text.parse::<teamai_core::ids::SquadId>()
@@ -1772,6 +1865,39 @@ fn tool_list() -> Value {
                     "role": {"type": "string", "description": "owner/admin/member/viewer，默认 member"}
                 },
                 "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_member_agent_access_list",
+            "description": "查看成员可运行的智能体访问范围；未配置时按角色兜底可运行所有智能体。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"member": {"type": "string", "description": "成员名字或编号"}},
+                "required": ["member"]
+            }
+        },
+        {
+            "name": "teamai_member_agent_access_set",
+            "description": "允许成员运行某个智能体（配置后成员只能运行白名单里的智能体）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "member": {"type": "string"},
+                    "agent": {"type": "string"}
+                },
+                "required": ["member", "agent"]
+            }
+        },
+        {
+            "name": "teamai_member_agent_access_remove",
+            "description": "移除成员的某个可运行智能体授权。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "member": {"type": "string"},
+                    "agent": {"type": "string"}
+                },
+                "required": ["member", "agent"]
             }
         },
         {

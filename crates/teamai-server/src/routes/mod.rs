@@ -4,6 +4,7 @@
 //! （`move`、`dispatch`、`cancel`、`decide`）。所有接口都过 [`crate::auth`]。
 
 pub mod admin;
+pub mod agent_access;
 pub mod chat;
 pub mod docs;
 pub mod inbox;
@@ -48,6 +49,14 @@ pub fn app(state: AppState) -> Router {
         .route("/invitations/{id}/accept", post(members::accept_invitation))
         .route("/invitations/{id}/revoke", post(members::revoke_invitation))
         .route("/members/{id}/squads", get(squads::member_squads))
+        .route(
+            "/members/{id}/agent-access",
+            get(agent_access::list).post(agent_access::set),
+        )
+        .route(
+            "/members/{id}/agent-access/{agent}",
+            delete(agent_access::remove),
+        )
         .route("/agents", get(meta::agents).post(admin::create_agent))
         .route(
             "/agents/{id}",

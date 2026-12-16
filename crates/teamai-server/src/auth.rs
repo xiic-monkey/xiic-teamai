@@ -13,8 +13,12 @@ use teamai_core::project::AccessLevel;
 
 use crate::state::AppState;
 
+/// 已认证的当前成员，路由处理函数可通过 `Extension<CurrentMember>` 取用。
+#[derive(Clone, Debug)]
+pub struct CurrentMember(pub Member);
+
 /// 中间件：没带令牌或令牌不对一律 401；有效令牌再按成员角色做粗粒度授权。
-pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
+pub async fn guard(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let Some(token) = bearer(&req) else {
         return unauthorized();
     };
@@ -27,6 +31,7 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
     if let Some(reason) = project_gate(&state, &member, req.method(), req.uri().path()) {
         return forbidden(reason);
     }
+    req.extensions_mut().insert(CurrentMember(member));
     next.run(req).await
 }
 
@@ -62,7 +67,8 @@ fn authorize(member: &teamai_core::org::Member, method: &Method, path: &str) -> 
     let path = path.strip_prefix("/api").unwrap_or(path);
     let sensitive = path == "/tokens"
         || path.starts_with("/tokens/")
-        || (path.starts_with("/projects/") && path.split('/').nth(3) == Some("access"));
+        || (path.starts_with("/projects/") && path.split('/').nth(3) == Some("access"))
+        || path.split('/').any(|s| s == "agent-access");
     let admin_path = write && admin_prefix(path);
     if (sensitive || admin_path) && !member.role.can_manage_workspace() {
         return Some("需要管理员权限");

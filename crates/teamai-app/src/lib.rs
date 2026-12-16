@@ -27,7 +27,7 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
-use teamai_core::org::{Invitation, Member, Role, Skill, Squad};
+use teamai_core::org::{AgentAccess, Invitation, Member, Role, Skill, Squad};
 use teamai_core::project::{Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
@@ -156,6 +156,7 @@ pub enum ManageKind {
     Skill,
     Squad,
     Autopilot,
+    AgentAccess,
 }
 
 impl ManageKind {
@@ -172,6 +173,7 @@ impl ManageKind {
             Self::Skill => "技能",
             Self::Squad => "小队",
             Self::Autopilot => "Autopilot",
+            Self::AgentAccess => "智能体访问范围",
         }
     }
 
@@ -189,6 +191,7 @@ impl ManageKind {
             Self::Skill => "新建技能",
             Self::Squad => "新建小队",
             Self::Autopilot => "新建 Autopilot",
+            Self::AgentAccess => "授权智能体",
         }
     }
 }
@@ -317,6 +320,8 @@ pub struct Workbench {
     pub(crate) project_docs: Vec<ProjectDoc>,
     /// 所有项目的访问白名单（设置页只读展示，管理走 API/CLI/MCP）。
     pub(crate) project_access: Vec<ProjectAccess>,
+    /// 成员可运行智能体的访问范围白名单。
+    pub(crate) agent_access: Vec<AgentAccess>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -417,6 +422,7 @@ impl Workbench {
             invitations: Vec::new(),
             project_docs: Vec::new(),
             project_access: Vec::new(),
+            agent_access: Vec::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -477,6 +483,16 @@ impl Workbench {
         self.project_access = project_ids
             .into_iter()
             .flat_map(|id| self.team.project_access(id).unwrap_or_default())
+            .collect();
+        let human_ids: Vec<_> = self
+            .members
+            .iter()
+            .filter(|m| !m.is_agent())
+            .map(|m| m.id)
+            .collect();
+        self.agent_access = human_ids
+            .into_iter()
+            .flat_map(|id| self.team.member_agent_access(id).unwrap_or_default())
             .collect();
         self.thread_counts = self
             .threads
@@ -697,7 +713,9 @@ impl Workbench {
                 "cron，留空则看 webhook 开关",
                 "webhook 密钥，留空自动生成",
             ),
+            ManageKind::AgentAccess => ("成员名字/编号", "智能体名字/编号", "", "", ""),
         };
+        let _ = &form;
         if form.name.is_none() {
             form.name = Some(cx.new(|cx| InputState::new(window, cx).placeholder(name_ph)));
         }
@@ -1222,6 +1240,26 @@ impl Workbench {
                     None => ManagePrefill::default(),
                 }
             }
+            (ManageKind::AgentAccess, Some(id)) => {
+                let (mid, aid) = id.split_once('|').unwrap_or((id.as_str(), ""));
+                let name = self
+                    .members
+                    .iter()
+                    .find(|m| m.id.to_string() == mid)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default();
+                let sub = self
+                    .agents
+                    .iter()
+                    .find(|a| a.id.to_string() == aid)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default();
+                ManagePrefill {
+                    name,
+                    sub,
+                    ..Default::default()
+                }
+            }
             _ => ManagePrefill::default(),
         };
         // 小队额外带出队长与成员
@@ -1363,6 +1401,7 @@ impl Workbench {
             ManageKind::Autopilot => {
                 self.save_autopilot(&form, &name, &text, &extra_a, &extra_b)
             }
+            ManageKind::AgentAccess => self.save_agent_access(&form, &name, &sub),
         };
 
         match result {
@@ -1526,6 +1565,36 @@ impl Workbench {
             invitation.email,
             invitation.role.label()
         ))
+    }
+
+    fn save_agent_access(
+        &self,
+        _form: &ManageForm,
+        member_text: &str,
+        agent_text: &str,
+    ) -> Result<String, String> {
+        if agent_text.trim().is_empty() {
+            return Err("请填写智能体名字或编号".into());
+        }
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let member = members
+            .into_iter()
+            .find(|m| {
+                !m.is_agent()
+                    && (m.id.to_string() == member_text
+                        || m.name == member_text
+                        || m.email.as_deref() == Some(member_text))
+            })
+            .ok_or_else(|| format!("找不到成员 {member_text}"))?;
+        let agents = self.team.agents().map_err(|e| e.to_string())?;
+        let agent = agents
+            .into_iter()
+            .find(|a| a.id.to_string() == agent_text || a.name == agent_text)
+            .ok_or_else(|| format!("找不到智能体 {agent_text}"))?;
+        self.team
+            .set_agent_access(member.id, agent.id)
+            .map_err(|e| format!("授权失败：{e}"))?;
+        Ok(format!("已允许 {} 运行 {}", member.name, agent.name))
     }
 
     /// 接受一条待处理邀请：单令牌本地模式没有受邀人登录，直接用邮箱前缀当成员名；
@@ -1944,6 +2013,19 @@ impl Workbench {
             ManageKind::Autopilot => match id.parse::<teamai_core::ids::AutopilotId>() {
                 Ok(id) => self.team.delete_autopilot(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::AgentAccess => match id.split_once('|') {
+                Some((m, a)) => match (
+                    m.parse::<teamai_core::ids::MemberId>(),
+                    a.parse::<teamai_core::ids::AgentId>(),
+                ) {
+                    (Ok(member_id), Ok(agent_id)) => self
+                        .team
+                        .remove_agent_access(member_id, agent_id)
+                        .map_err(|e| e.to_string()),
+                    _ => Err("id 无效".into()),
+                },
+                None => Err("id 无效".into()),
             },
         };
         match result {

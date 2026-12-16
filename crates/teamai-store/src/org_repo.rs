@@ -6,8 +6,8 @@ use teamai_core::ids::{
     AgentId, InvitationId, MemberId, SkillId, SquadId, TokenId, WorkspaceId,
 };
 use teamai_core::org::{
-    Invitation, InvitationStatus, Member, MemberKind, MemberToken, Role, Skill, SkillSource,
-    Squad, Workspace,
+    AgentAccess, Invitation, InvitationStatus, Member, MemberKind, MemberToken, Role, Skill,
+    SkillSource, Squad, Workspace,
 };
 
 const WS_COLS: &str = "id,name,slug,created_at,updated_at";
@@ -219,6 +219,49 @@ impl Store {
         let n = self
             .db()
             .execute("DELETE FROM member_tokens WHERE id=?1", [id.to_string()])?;
+        Ok(n > 0)
+    }
+
+    // ------------------------------------------------------------ 智能体访问范围
+
+    pub fn insert_agent_access(&self, a: &AgentAccess) -> StoreResult<()> {
+        self.db().execute(
+            "INSERT OR IGNORE INTO agent_access (member_id, agent_id, created_at)
+             VALUES (?1,?2,?3)",
+            params![
+                a.member_id.to_string(),
+                a.agent_id.to_string(),
+                a.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_agent_access(&self, member_id: MemberId) -> StoreResult<Vec<AgentAccess>> {
+        let conn = self.db();
+        let mut stmt = conn.prepare(
+            "SELECT member_id, agent_id, created_at FROM agent_access
+             WHERE member_id=?1 ORDER BY created_at, agent_id",
+        )?;
+        let rows = stmt.query_map([member_id.to_string()], |row| {
+            Ok(AgentAccess {
+                member_id: read_id(&row.get::<_, String>(0)?, 0)?,
+                agent_id: read_id(&row.get::<_, String>(1)?, 1)?,
+                created_at: row.get(2)?,
+            })
+        })?;
+        collect(rows)
+    }
+
+    pub fn delete_agent_access(
+        &self,
+        member_id: MemberId,
+        agent_id: AgentId,
+    ) -> StoreResult<bool> {
+        let n = self.db().execute(
+            "DELETE FROM agent_access WHERE member_id=?1 AND agent_id=?2",
+            params![member_id.to_string(), agent_id.to_string()],
+        )?;
         Ok(n > 0)
     }
 

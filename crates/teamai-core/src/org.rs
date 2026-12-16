@@ -187,6 +187,15 @@ pub struct MemberToken {
     pub last_used_at: Option<i64>,
 }
 
+/// 成员可运行的智能体白名单。某个成员没有任何记录时按工作区角色兜底；
+/// 一旦有记录，该成员只能运行白名单内的智能体（owner/admin 不受限）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentAccess {
+    pub member_id: MemberId,
+    pub agent_id: AgentId,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Invitation {
     pub id: InvitationId,

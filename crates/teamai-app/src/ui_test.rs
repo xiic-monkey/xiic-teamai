@@ -1399,3 +1399,53 @@ fn 项目访问白名单能在设置里展示(cx: &mut TestAppContext) {
     assert_eq!(access.len(), 1);
     assert_eq!(access[0].member_id, wang.id);
 }
+
+#[gpui_kit::test]
+fn 智能体访问范围能在设置里管理(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .unwrap();
+    let wang = team
+        .create_member(
+            "小王",
+            Some("wang@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::AgentAccess, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "小王".into();
+            form.prefill.sub = "小码".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let access = team.member_agent_access(wang.id).unwrap();
+    assert_eq!(access.len(), 1);
+    assert_eq!(access[0].agent_id, agent.id);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).agent_access.len()), 1);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_manage(
+                ManageKind::AgentAccess,
+                &format!("{}|{}", wang.id, agent.id),
+            );
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.member_agent_access(wang.id).unwrap().is_empty());
+    assert!(vcx.update(|_, cx| wb.read(cx).agent_access.is_empty()));
+}

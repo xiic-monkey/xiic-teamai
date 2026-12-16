@@ -23,7 +23,7 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
-use teamai_core::org::{Invitation, Member, MemberToken, Role, Squad};
+use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -225,6 +225,35 @@ impl Remote {
         let fut = async {
             let res = self
                 .auth(self.client.delete(self.url(&format!("/api/tokens/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn member_agent_access(&self, member_id: MemberId) -> CliResult<Vec<AgentAccess>> {
+        self.block(self.get(&format!("/api/members/{member_id}/agent-access")))
+    }
+
+    pub fn set_agent_access(
+        &self,
+        member_id: MemberId,
+        agent_id: AgentId,
+    ) -> CliResult<AgentAccess> {
+        self.block(self.post(
+            &format!("/api/members/{member_id}/agent-access"),
+            json!({ "agent_id": agent_id.to_string() }),
+        ))
+    }
+
+    pub fn remove_agent_access(&self, member_id: MemberId, agent_id: AgentId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/members/{member_id}/agent-access/{agent_id}"
+                ))))
                 .send()
                 .await?;
             let _ = Self::text_of(res).await?;
