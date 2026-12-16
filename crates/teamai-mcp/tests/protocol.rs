@@ -2379,6 +2379,20 @@ fn 任务列表支持按父任务筛选工具() {
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["issues"][0]["title"], "子任务");
+    let multi = call(
+        &server,
+        "teamai_issue_list",
+        json!({"state": "todo,in_progress"}),
+    );
+    assert_eq!(multi["isError"], false, "{}", text_of(&multi));
+    let multi: Value = serde_json::from_str(&text_of(&multi)).unwrap();
+    assert!(multi["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["title"] == "子任务"));
+    let bad_state = call(&server, "teamai_issue_list", json!({"state": "不存在的列"}));
+    assert_eq!(bad_state["isError"], true);
     let bad = call(&server, "teamai_issue_list", json!({"parent": "不存在"}));
     assert_eq!(bad["isError"], true);
 }

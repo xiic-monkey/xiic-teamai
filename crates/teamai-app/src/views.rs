@@ -4740,9 +4740,16 @@ impl Workbench {
                 for (label, kind) in [
                     ("全部", None),
                     ("任务创建", Some("issue_created")),
+                    ("任务状态", Some("issue_state_changed")),
+                    ("任务指派", Some("issue_assigned")),
+                    ("任务更新", Some("issue_updated")),
                     ("评论", Some("comment_added")),
                     ("运行结束", Some("run_finished")),
+                    ("评审", Some("review_submitted")),
                     ("逾期提醒", Some("overdue_reminder")),
+                    ("Autopilot", Some("autopilot_fired")),
+                    ("聊天消息", Some("chat_message_added")),
+                    ("收件箱", Some("inbox_received")),
                 ] {
                     let active = self.audit_kind.as_deref() == kind;
                     let key = kind.unwrap_or("all");
