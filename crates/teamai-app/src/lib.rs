@@ -1276,6 +1276,21 @@ impl Workbench {
         self.reload();
     }
 
+    /// 改任务所属项目；目标项目内会重新分配编号，任务 key 随之变化。
+    pub(crate) fn assign_project(&mut self, issue_id: IssueId, project_id: Option<ProjectId>) {
+        match self.team.set_project(issue_id, project_id) {
+            Ok(updated) => {
+                let label = project_id
+                    .and_then(|id| self.projects.iter().find(|p| p.id == id))
+                    .map(|p| format!("{}（{}）", p.name, p.key))
+                    .unwrap_or_else(|| "无项目".into());
+                self.say(format!("任务已移到项目：{label}，当前编号 #{}", updated.number));
+            }
+            Err(e) => self.say(format!("改项目失败：{e}")),
+        }
+        self.reload();
+    }
+
     fn toggle_issue_label(&mut self, issue_id: IssueId, label_id: LabelId) {
         let Some(issue) = self.issues.iter().find(|i| i.id == issue_id) else {
             return;

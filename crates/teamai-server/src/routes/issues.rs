@@ -320,6 +320,8 @@ pub struct PatchIssue {
     pub estimate: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
     pub parent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub project_id: Option<Option<String>>,
 }
 
 /// `due_at` 接受毫秒时间戳、`YYYY-MM-DD` 字符串或 `null`（清空）。
@@ -395,6 +397,14 @@ pub async fn patch(
             None => None,
         };
         team.set_parent(id, parent)?;
+    }
+    if let Some(project) = req.project_id {
+        let project = match project.as_deref().and_then(non_empty_str) {
+            Some(raw) if raw == "none" || raw == "-" || raw == "0" => None,
+            Some(raw) => Some(resolve_project(team, raw)?),
+            None => None,
+        };
+        team.set_project(id, project)?;
     }
     Ok(Json(team.issue(id)?))
 }

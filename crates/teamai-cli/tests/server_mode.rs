@@ -591,6 +591,22 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["runtime", "detect"], &mut runs, &mut ids);
     take(backend, &["workspace", "ls"], &mut runs, &mut ids);
     take(backend, &["workspace", "info"], &mut runs, &mut ids);
+    let created = backend.run(&["issue", "new", "移动项目任务"]);
+    let from_key = created
+        .output
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .to_string();
+    runs.push(created);
+    take(
+        backend,
+        &["issue", "project", from_key.as_str(), "PJ"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "PJ-1"], &mut runs, &mut ids);
 
     (runs, ids)
 }

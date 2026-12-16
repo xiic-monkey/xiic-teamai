@@ -1087,6 +1087,17 @@ impl Ctx {
         }
     }
 
+    pub fn set_issue_project(
+        &self,
+        id: IssueId,
+        project: Option<ProjectId>,
+    ) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_project(id, project)?),
+            Self::Remote(r) => r.set_issue_project(id, project),
+        }
+    }
+
     pub fn issue_children(&self, parent: IssueId) -> CliResult<Vec<Issue>> {
         match self {
             Self::Local(t) => Ok(t.issue_children(parent)?),

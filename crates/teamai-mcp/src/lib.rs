@@ -107,6 +107,7 @@ impl McpServer {
             "teamai_issue_get" => self.issue_get(args),
             "teamai_issue_create" => self.issue_create(args),
             "teamai_issue_assign" => self.issue_assign(args),
+            "teamai_issue_set_project" => self.issue_set_project(args),
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
             "teamai_comment_delete" => self.comment_delete(args),
@@ -2818,6 +2819,31 @@ impl McpServer {
         }))
     }
 
+    fn issue_set_project(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let raw = args
+            .get("project")
+            .and_then(Value::as_str)
+            .ok_or("必须给 project（项目短码/名字/编号或 none）")?;
+        let raw = raw.trim();
+        let (project_id, project_key) =
+            if raw.is_empty() || raw == "none" || raw == "-" || raw == "0" {
+                (None, None)
+            } else {
+                let project = self.find_project(raw)?;
+                (Some(project.id), Some(project.key))
+            };
+        let updated = self
+            .team
+            .set_project(issue.id, project_id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "project": project_key,
+            "number": updated.number,
+        }))
+    }
+
     fn issue_comment(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let body = args
@@ -3508,6 +3534,18 @@ fn tool_list() -> Value {
                     "assignee": {"type": "string", "description": "成员名字；none 表示清空负责人"}
                 },
                 "required": ["key", "assignee"]
+            }
+        },
+        {
+            "name": "teamai_issue_set_project",
+            "description": "把任务移到另一个项目（按目标项目重新编号，KEY 会变化）或 none 移出项目。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "project": {"type": "string", "description": "项目短码、名字或编号；none 移出项目"}
+                },
+                "required": ["key", "project"]
             }
         },
         {

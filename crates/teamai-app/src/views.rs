@@ -1889,6 +1889,43 @@ impl Workbench {
                     );
                 }
                 let _ = prio_c;
+                if !self.projects.is_empty() {
+                    let issue_id = issue.id;
+                    let current = issue.project_id;
+                    let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                    for project in self.projects.clone() {
+                        let on = current == Some(project.id);
+                        let pid = project.id;
+                        row = row.child(
+                            div()
+                                .id(ElementId::from(format!("issue-project-{}", pid)))
+                                .flex()
+                                .items_center()
+                                .px(px(ui::SP_3))
+                                .py(px(3.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if on { p.accent } else { p.line })
+                                .bg(if on { p.accent_soft } else { p.panel_2 })
+                                .text_xs()
+                                .text_color(if on { p.accent } else { p.text_2 })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    let next = if current == Some(pid) {
+                                        None
+                                    } else {
+                                        Some(pid)
+                                    };
+                                    this.assign_project(issue_id, next);
+                                    cx.notify();
+                                }))
+                                .child(format!("{} {}", project.key, project.name)),
+                        );
+                    }
+                    col = col
+                        .child(section_label("改项目（再点一次移出）", p))
+                        .child(row);
+                }
                 if !self.squads.is_empty() {
                     let issue_id = issue.id;
                     let current = issue.squad_id;

@@ -2459,6 +2459,34 @@ async fn 任务创建与更新支持易读值() {
     assert_eq!(res.status(), 200);
     let cleared: Value = res.json().await.unwrap();
     assert!(cleared["squad_id"].is_null());
+
+    let dest = s
+        .team
+        .create_project(teamai_core::project::Project::new(
+            s.team.workspace().id,
+            "目标项目",
+            "DST",
+        ))
+        .unwrap();
+    let res = s
+        .patch(&format!("/api/issues/{child_id}"))
+        .json(&json!({"project_id": "DST"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let moved: Value = res.json().await.unwrap();
+    assert_eq!(moved["project_id"], dest.id.to_string());
+    assert_eq!(moved["number"], 1, "目标项目内重新编号");
+    let res = s
+        .patch(&format!("/api/issues/{child_id}"))
+        .json(&json!({"project_id": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let cleared: Value = res.json().await.unwrap();
+    assert!(cleared["project_id"].is_null());
     let _ = label;
 }
 

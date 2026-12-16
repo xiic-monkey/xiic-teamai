@@ -193,6 +193,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_runtime_list",
         "teamai_runtime_detect",
         "teamai_issue_assign",
+        "teamai_issue_set_project",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1930,4 +1931,43 @@ fn 仓库技能同步工具() {
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["skills"][0]["name"], "local");
+}
+
+#[test]
+fn 任务移动项目工具() {
+    let (team, server) = fixture("issue-set-project");
+    team.create_project(teamai_core::project::Project::new(
+        team.workspace().id,
+        "新项目",
+        "NEW",
+    ))
+    .unwrap();
+    let created = call(&server, "teamai_issue_create", json!({"title": "换项目任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["created"], "MAIN-1");
+
+    let moved = call(
+        &server,
+        "teamai_issue_set_project",
+        json!({"key": "MAIN-1", "project": "NEW"}),
+    );
+    assert_eq!(moved["isError"], false, "{}", text_of(&moved));
+    let moved: Value = serde_json::from_str(&text_of(&moved)).unwrap();
+    assert_eq!(moved["key"], "NEW-1");
+    assert_eq!(moved["project"], "NEW");
+    assert_eq!(moved["number"], 1);
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "NEW-1"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["title"], "换项目任务");
+
+    let cleared = call(
+        &server,
+        "teamai_issue_set_project",
+        json!({"key": "NEW-1", "project": "none"}),
+    );
+    assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
+    let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
+    assert_eq!(cleared["key"], "#1");
+    assert!(cleared["project"].is_null());
 }

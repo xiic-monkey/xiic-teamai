@@ -405,6 +405,10 @@ pub enum ActivityKind {
     SquadChanged {
         squad: Option<SquadId>,
     },
+    /// 换到另一个项目或移出项目（编号会按目标项目重新分配）。
+    ProjectChanged {
+        project: Option<ProjectId>,
+    },
     RunStarted {
         run: RunId,
     },
@@ -442,6 +446,8 @@ impl ActivityKind {
             Self::ParentChanged { .. } => "变更了父任务".into(),
             Self::SquadChanged { squad: Some(_) } => "挂到了小队".into(),
             Self::SquadChanged { squad: None } => "移出了小队".into(),
+            Self::ProjectChanged { project: Some(_) } => "变更了项目".into(),
+            Self::ProjectChanged { project: None } => "移出了项目".into(),
             Self::RunStarted { .. } => "开始执行".into(),
             Self::RunFinished { ok, .. } => {
                 if *ok {

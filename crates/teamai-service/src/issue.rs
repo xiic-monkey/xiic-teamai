@@ -223,6 +223,28 @@ impl Team {
         Ok(self.store().list_child_issues(parent)?)
     }
 
+    /// 把任务移到另一个项目（或移出项目）。目标项目内重新分配编号，key 随之变化。
+    pub fn set_project(&self, id: IssueId, project_id: Option<ProjectId>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        if let Some(pid) = project_id {
+            let _ = self.project(pid)?;
+        }
+        if issue.project_id == project_id {
+            return Ok(issue);
+        }
+        let number = self
+            .store()
+            .next_issue_number(issue.workspace_id, project_id)?;
+        issue.project_id = project_id;
+        issue.number = number;
+        issue.position = number as f64;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        self.record(id, ActivityKind::ProjectChanged { project: project_id })?;
+        self.publish_updated(id)?;
+        self.issue(id)
+    }
+
     fn validate_parent(
         &self,
         child: Option<IssueId>,

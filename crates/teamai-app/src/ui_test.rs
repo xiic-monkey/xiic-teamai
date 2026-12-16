@@ -1843,6 +1843,44 @@ fn 工作区删除需要二次确认且不能删当前工作区(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn 任务详情能改项目并重新编号(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "目标项目",
+            "DST",
+        ))
+        .unwrap();
+    let issue = team.create_issue(NewIssue::new("待换项目")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.reload_detail();
+            this.assign_project(issue.id, Some(project.id));
+        });
+    });
+    重画(&mut vcx);
+    let moved = team.issue(issue.id).unwrap();
+    assert_eq!(moved.project_id, Some(project.id));
+    assert_eq!(moved.number, 1, "目标项目内应从 1 开始重新编号");
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).selected),
+        Some(issue.id),
+        "改项目后仍选中原任务"
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.assign_project(issue.id, None);
+        });
+    });
+    let cleared = team.issue(issue.id).unwrap();
+    assert!(cleared.project_id.is_none());
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();

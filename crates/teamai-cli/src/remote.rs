@@ -959,6 +959,15 @@ impl Remote {
         self.block(self.patch(&format!("/api/issues/{id}"), body))
     }
 
+    pub fn set_issue_project(
+        &self,
+        id: IssueId,
+        project: Option<ProjectId>,
+    ) -> CliResult<Issue> {
+        let body = json!({ "project_id": project.map(|p| p.to_string()) });
+        self.block(self.patch(&format!("/api/issues/{id}"), body))
+    }
+
     pub fn issue_children(&self, parent: IssueId) -> CliResult<Vec<Issue>> {
         self.block(self.get(&format!("/api/issues/{parent}/subtasks")))
     }

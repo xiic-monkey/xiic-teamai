@@ -534,6 +534,30 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             println!("{}  父任务：{}", lookup.issue_key(&updated), parent_key);
             Ok(())
         }
+        "project" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue project <KEY> <项目短码|名字|编号|none>")?,
+            )?;
+            let raw = args
+                .pos(1)
+                .ok_or("用法：teamai issue project <KEY> <项目短码|名字|编号|none>")?;
+            let project = if raw == "none" || raw == "-" || raw == "0" {
+                None
+            } else {
+                Some(backend::find_project(ctx, &raw)?.id)
+            };
+            let updated = ctx.set_issue_project(issue.id, project)?;
+            let lookup = ctx.lookup()?;
+            let project = updated
+                .project_id
+                .and_then(|id| lookup.projects.get(&id).cloned())
+                .unwrap_or_else(|| "无".into());
+            println!("{}  项目 {}", lookup.issue_key(&updated), project);
+            Ok(())
+        }
         "subtasks" => {
             let issue = backend::find_issue(
                 ctx,
@@ -2685,6 +2709,7 @@ fn print_help() {
   issue rels <KEY> | issue rel-rm <KEY> <目标KEY> [--kind ...] | issue blockers <KEY>
   issue label-add <KEY> <标签id|名字> | issue label-rm <KEY> <标签id|名字>
   issue parent <KEY> <父KEY|none> | issue subtasks <KEY>
+  issue project <KEY> <项目短码|名字|编号|none>
 
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]

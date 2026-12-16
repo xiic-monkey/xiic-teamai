@@ -152,12 +152,13 @@ impl Store {
 
     pub fn update_issue(&self, issue: &Issue) -> StoreResult<()> {
         self.db().execute(
-            "UPDATE issues SET project_id=?2, title=?3, body=?4, state_id=?5, priority=?6,
-                assignee=?7, parent=?8, squad_id=?9, position=?10, due_at=?11, estimate=?12,
-                updated_at=?13, closed_at=?14 WHERE id=?1",
+            "UPDATE issues SET project_id=?2, number=?3, title=?4, body=?5, state_id=?6,
+                priority=?7, assignee=?8, parent=?9, squad_id=?10, position=?11, due_at=?12,
+                estimate=?13, updated_at=?14, closed_at=?15 WHERE id=?1",
             params![
                 issue.id.to_string(),
                 issue.project_id.map(|p| p.to_string()),
+                issue.number,
                 issue.title,
                 issue.body,
                 issue.state_id.to_string(),
@@ -173,6 +174,25 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// 下一个任务编号：按工作区 + 项目分别递增（未挂项目的任务共享一套编号）。
+    pub fn next_issue_number(
+        &self,
+        workspace_id: WorkspaceId,
+        project_id: Option<ProjectId>,
+    ) -> StoreResult<i64> {
+        let conn = self.db();
+        let next = conn.query_row(
+            "SELECT COALESCE(MAX(number),0)+1 FROM issues
+             WHERE workspace_id=?1 AND project_id IS ?2",
+            params![
+                workspace_id.to_string(),
+                project_id.map(|p| p.to_string())
+            ],
+            |r| r.get(0),
+        )?;
+        Ok(next)
     }
 
     pub fn get_issue(&self, id: IssueId) -> StoreResult<Option<Issue>> {
