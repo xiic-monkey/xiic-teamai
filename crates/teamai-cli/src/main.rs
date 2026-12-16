@@ -1520,9 +1520,12 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "docs" => {
-            let which = args.pos(0).ok_or("用法：teamai project docs <项目>")?;
+            let which = args
+                .pos(0)
+                .ok_or("用法：teamai project docs <项目> [--source local|repo]")?;
             let project = backend::find_project(ctx, &which)?;
-            let docs = ctx.project_docs(project.id)?;
+            let source = args.opt("--source");
+            let docs = ctx.project_docs(project.id, source.as_deref())?;
             if docs.is_empty() {
                 println!("（项目 {} 还没有文档）", project.key);
             }
@@ -2947,7 +2950,7 @@ fn print_help() {
   project edit <项目> [--name 名字] [--key 短码] [--desc 描述] [--repo URL] [--branch 分支]
   project rm <项目短码|名字|id>
   project ls
-  project docs <项目>
+  project docs <项目> [--source local|repo]  列出项目文档，可按来源过滤
   project doc-new <项目> <标题> --body <正文>
   project doc-edit <文档id> [--title 标题] [--body 正文]
   project doc-rm <文档id>

@@ -764,6 +764,33 @@ fn 项目访问白名单工具() {
     );
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 0);
+    let local = call(
+        &server,
+        "teamai_project_doc_create",
+        json!({"project": "MAIN", "title": "本地说明", "body": "只在本地"}),
+    );
+    assert_eq!(local["isError"], false, "{}", text_of(&local));
+    let local_list = call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN", "source": "local"}),
+    );
+    let local_list: Value = serde_json::from_str(&text_of(&local_list)).unwrap();
+    assert_eq!(local_list["count"], 1);
+    assert_eq!(local_list["docs"][0]["title"], "本地说明");
+    let repo_list = call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN", "source": "repo"}),
+    );
+    let repo_list: Value = serde_json::from_str(&text_of(&repo_list)).unwrap();
+    assert_eq!(repo_list["count"], 0);
+    let bad = call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN", "source": "bad"}),
+    );
+    assert_eq!(bad["isError"], true);
 }
 
 #[test]

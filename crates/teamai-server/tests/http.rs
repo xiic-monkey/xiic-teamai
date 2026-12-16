@@ -2674,6 +2674,41 @@ async fn 项目文档同步接口从仓库导入() {
     assert_eq!(docs.len(), 1);
     assert_eq!(docs[0].title, "spec");
     assert_eq!(docs[0].source, teamai_core::project::DocSource::Repo);
+
+    s.team
+        .create_project_doc(teamai_core::project::ProjectDoc::new(
+            project.id,
+            "本地说明",
+            "只在本地",
+        ))
+        .unwrap();
+    let repo_docs: Vec<Value> = s
+        .json_get(&format!(
+            "/api/projects/{}/docs?source=repo",
+            project.id
+        ))
+        .await;
+    assert_eq!(repo_docs.len(), 1);
+    assert_eq!(repo_docs[0]["title"], "spec");
+    let local_docs: Vec<Value> = s
+        .json_get(&format!(
+            "/api/projects/{}/docs?source=local",
+            project.id
+        ))
+        .await;
+    assert_eq!(local_docs.len(), 1);
+    assert_eq!(local_docs[0]["title"], "本地说明");
+    let bad = s
+        .client
+        .get(format!(
+            "{}/api/projects/{}/docs?source=bad",
+            s.base, project.id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
 }
 
 #[tokio::test]

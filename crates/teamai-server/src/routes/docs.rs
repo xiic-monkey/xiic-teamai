@@ -4,7 +4,7 @@
 //! 路径挂在 `/api/projects/{id}/docs` 下，和项目配置使用同一套管理语义。
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use teamai_core::ids::{DocId, ProjectId};
@@ -20,12 +20,22 @@ pub struct NewDoc {
     pub body: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct DocsQuery {
+    /// 来源过滤：local / repo / all
+    pub source: Option<String>,
+}
+
 pub async fn list(
     State(st): State<AppState>,
     Path(project_id): Path<String>,
+    Query(q): Query<DocsQuery>,
 ) -> Result<Json<Vec<ProjectDoc>>, ApiError> {
     let project_id: ProjectId = parse_id(&project_id, "项目")?;
-    Ok(Json(st.team.project_docs(project_id)?))
+    Ok(Json(
+        st.team
+            .project_docs_filtered(project_id, q.source.as_deref())?,
+    ))
 }
 
 pub async fn get(

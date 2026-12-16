@@ -524,10 +524,11 @@ impl Ctx {
     pub fn project_docs(
         &self,
         project_id: ProjectId,
+        source: Option<&str>,
     ) -> CliResult<Vec<ProjectDoc>> {
         match self {
-            Self::Local(t) => Ok(t.project_docs(project_id)?),
-            Self::Remote(r) => r.project_docs(project_id),
+            Self::Local(t) => Ok(t.project_docs_filtered(project_id, source)?),
+            Self::Remote(r) => r.project_docs(project_id, source),
         }
     }
 
@@ -560,7 +561,7 @@ impl Ctx {
     ) -> CliResult<ProjectDoc> {
         for project in self.projects()? {
             if let Some(doc) = self
-                .project_docs(project.id)?
+                .project_docs(project.id, None)?
                 .into_iter()
                 .find(|d| d.id == doc_id)
             {

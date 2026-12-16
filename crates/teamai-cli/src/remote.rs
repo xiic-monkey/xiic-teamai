@@ -535,8 +535,23 @@ impl Remote {
 
     // ------------------------------------------------------------ 项目文档
 
-    pub fn project_docs(&self, project_id: ProjectId) -> CliResult<Vec<ProjectDoc>> {
-        self.block(self.get(&format!("/api/projects/{project_id}/docs")))
+    pub fn project_docs(
+        &self,
+        project_id: ProjectId,
+        source: Option<&str>,
+    ) -> CliResult<Vec<ProjectDoc>> {
+        let fut = async {
+            let mut req = self.auth(
+                self.client
+                    .get(self.url(&format!("/api/projects/{project_id}/docs"))),
+            );
+            if let Some(source) = source {
+                req = req.query(&[("source", source)]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn sync_project_docs(

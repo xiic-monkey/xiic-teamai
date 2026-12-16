@@ -128,8 +128,31 @@ impl Team {
 
     /// 项目下挂的长期上下文文档（按创建时间）。
     pub fn project_docs(&self, project_id: ProjectId) -> ServiceResult<Vec<ProjectDoc>> {
+        self.project_docs_filtered(project_id, None)
+    }
+
+    /// 项目文档列表，可按来源过滤：local / repo / all。
+    pub fn project_docs_filtered(
+        &self,
+        project_id: ProjectId,
+        source: Option<&str>,
+    ) -> ServiceResult<Vec<ProjectDoc>> {
         self.project(project_id)?;
-        Ok(self.store().list_project_docs(project_id)?)
+        let docs = self.store().list_project_docs(project_id)?;
+        let Some(raw) = source.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(docs);
+        };
+        let want = match raw.to_ascii_lowercase().as_str() {
+            "all" | "*" | "全部" => return Ok(docs),
+            "local" | "本地" => teamai_core::project::DocSource::Local,
+            "repo" | "仓库" | "仓库同步" => teamai_core::project::DocSource::Repo,
+            other => {
+                return Err(ServiceError::invalid(format!(
+                    "未知文档来源：{other}（支持 local/repo/all）"
+                )));
+            }
+        };
+        Ok(docs.into_iter().filter(|d| d.source == want).collect())
     }
 
     pub fn project_doc(&self, project_id: ProjectId, id: DocId) -> ServiceResult<ProjectDoc> {

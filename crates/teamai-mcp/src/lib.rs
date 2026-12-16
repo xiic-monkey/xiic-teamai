@@ -1100,7 +1100,12 @@ impl McpServer {
         )?;
         let docs = self
             .team
-            .project_docs(project.id)
+            .project_docs_filtered(
+                project.id,
+                args.get("source")
+                    .and_then(Value::as_str)
+                    .map(str::trim),
+            )
             .map_err(|e| e.to_string())?;
         let rows: Vec<Value> = docs
             .iter()
@@ -3980,7 +3985,8 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "project": {"type": "string", "description": "项目短码、名字或 id"}
+                    "project": {"type": "string", "description": "项目短码、名字或 id"},
+                    "source": {"type": "string", "description": "可选来源过滤：local/repo/all"}
                 },
                 "required": ["project"]
             }

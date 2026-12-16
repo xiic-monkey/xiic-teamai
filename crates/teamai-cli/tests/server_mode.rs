@@ -247,6 +247,12 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "docs", "PJ", "--source", "repo"],
+        &mut runs,
+        &mut ids,
+    );
     let doc_id = ids.last().cloned().unwrap_or_default();
     take(
         backend,
