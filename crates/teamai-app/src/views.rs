@@ -732,6 +732,26 @@ impl Workbench {
                 ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
+                if !self.projects.is_empty() {
+                    let mut project_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                    for project in &self.projects {
+                        let n = self
+                            .issues
+                            .iter()
+                            .filter(|i| i.project_id == Some(project.id))
+                            .count() as i64;
+                        project_rows.push(self.side_filter_row(
+                            p,
+                            &format!("{} {}", project.key, project.name),
+                            false,
+                            &format!("pj:{}", project.id),
+                            n,
+                            cx,
+                        ));
+                    }
+                    groups.push(self.side_group(p, "项目", project_rows, cx));
+                }
+
                 if !self.squads.is_empty() {
                     let mut squad_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                     for s in &self.squads {

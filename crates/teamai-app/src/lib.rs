@@ -2901,6 +2901,11 @@ impl Workbench {
                     Some(s) if s.to_string() == sq => {}
                     _ => return false,
                 }
+            } else if let Some(pid) = f.strip_prefix("pj:") {
+                match issue.project_id {
+                    Some(p) if p.to_string() == pid => {}
+                    _ => return false,
+                }
             } else if f == "overdue" {
                 if !self.is_overdue(issue) {
                     return false;

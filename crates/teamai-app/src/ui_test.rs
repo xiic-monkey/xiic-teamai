@@ -2220,6 +2220,40 @@ fn 侧栏能筛选逾期与未指派任务(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 侧栏能按项目筛选任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "筛选项目",
+            "PRJ",
+        ))
+        .unwrap();
+    let mut new = NewIssue::new("项目里的任务");
+    new.project_id = Some(project.id);
+    let in_project = team.create_issue(new).unwrap();
+    let other = team.create_issue(NewIssue::new("无项目任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert(format!("pj:{}", project.id));
+            let issues = this.issues.clone();
+            let visible: Vec<teamai_core::ids::IssueId> = issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .map(|i| i.id)
+                .collect();
+            assert!(visible.contains(&in_project.id));
+            assert!(!visible.contains(&other.id));
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();
