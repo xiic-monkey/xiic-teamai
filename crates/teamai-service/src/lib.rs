@@ -38,6 +38,7 @@ mod detect;
 mod dispatch;
 mod integration;
 mod issue;
+mod inbound;
 mod lease;
 mod member;
 mod notify;

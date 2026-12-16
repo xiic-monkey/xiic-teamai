@@ -2349,6 +2349,129 @@ async fn 多平台渠道出站格式() {
 }
 
 #[tokio::test]
+async fn 渠道入站webhook创建任务() {
+    let s = start("channel-inbound").await;
+    let mut channel = teamai_core::integration::Channel::new(
+        s.team.workspace().id,
+        teamai_core::integration::ChannelKind::Webhook,
+        "入站消息",
+    );
+    channel.room = Some("https://example.com/out".into());
+    channel.enabled = true;
+    channel.config = json!({ "secret": "in-secret", "project": "MAIN" });
+    let channel = s.team.create_channel(channel).unwrap();
+
+    let hook_url = format!("{}/webhooks/channels/{}", s.base, channel.id);
+    let res = s
+        .client
+        .post(&hook_url)
+        .header("X-Teamai-Secret", "in-secret")
+        .json(&json!({"text": "修登录\n复现步骤在这里"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["title"], "修登录");
+    assert_eq!(payload["key"], "MAIN-1");
+    let issue_id: IssueId = payload["issue_id"].as_str().unwrap().parse().unwrap();
+    let issue = s.team.issue(issue_id).unwrap();
+    assert_eq!(issue.title, "修登录");
+    assert_eq!(issue.body, "修登录\n复现步骤在这里");
+    assert!(payload["run_id"].is_null());
+
+    // 错误密钥 / 缺密钥
+    let res = s
+        .client
+        .post(&hook_url)
+        .header("X-Teamai-Secret", "wrong")
+        .json(&json!({"text": "不该创建"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    let res = s
+        .client
+        .post(&hook_url)
+        .json(&json!({"text": "不该创建"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    // 空文本
+    let res = s
+        .client
+        .post(&hook_url)
+        .query(&[("secret", "in-secret")])
+        .json(&json!({"text": "   "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    // 停用渠道
+    let mut disabled = s.team.channel(channel.id).unwrap();
+    disabled.enabled = false;
+    s.team.update_channel(disabled).unwrap();
+    let res = s
+        .client
+        .post(&hook_url)
+        .header("X-Teamai-Secret", "in-secret")
+        .json(&json!({"text": "停用后不该创建"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    // 非 Webhook 渠道拒绝入站
+    let mut slack = teamai_core::integration::Channel::new(
+        s.team.workspace().id,
+        teamai_core::integration::ChannelKind::Slack,
+        "Slack",
+    );
+    slack.enabled = true;
+    slack.config = json!({ "secret": "in-secret" });
+    let slack = s.team.create_channel(slack).unwrap();
+    let res = s
+        .client
+        .post(format!("{}/webhooks/channels/{}", s.base, slack.id))
+        .header("X-Teamai-Secret", "in-secret")
+        .json(&json!({"text": "不支持"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    // 配置了不存在的智能体：报错且不留下任务
+    let mut bad_agent = teamai_core::integration::Channel::new(
+        s.team.workspace().id,
+        teamai_core::integration::ChannelKind::Webhook,
+        "坏机器人配置",
+    );
+    bad_agent.enabled = true;
+    bad_agent.config = json!({ "secret": "in-secret", "agent": "不存在" });
+    let bad_agent = s.team.create_channel(bad_agent).unwrap();
+    let res = s
+        .client
+        .post(format!("{}/webhooks/channels/{}", s.base, bad_agent.id))
+        .header("X-Teamai-Secret", "in-secret")
+        .json(&json!({"text": "不该留下任务"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    assert_eq!(
+        s.team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 
