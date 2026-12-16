@@ -2444,6 +2444,9 @@ impl Workbench {
                     for rel in &self.relations {
                         if let Ok(target) = self.team.issue(rel.to) {
                             let key = self.issue_key(&target);
+                            let from = rel.from;
+                            let to = rel.to;
+                            let kind = rel.kind;
                             col = col.child(
                                 div()
                                     .flex()
@@ -2470,6 +2473,18 @@ impl Workbench {
                                             .text_xs()
                                             .text_color(p.text_2)
                                             .child(target.title),
+                                    )
+                                    .child(
+                                        Button::new(ElementId::from(format!(
+                                            "remove-relation-{}-{}",
+                                            kind.as_str(),
+                                            target.id
+                                        )))
+                                        .compact()
+                                        .label("解除")
+                                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                                            this.remove_relation_ui(from, to, kind, cx);
+                                        })),
                                     ),
                             );
                         }

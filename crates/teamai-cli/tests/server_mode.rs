@@ -606,6 +606,8 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut runs,
         &mut ids,
     );
+    // 让自动触发的运行先收尾，避免本机同步跑完而远程还在跑造成状态对比抖动
+    std::thread::sleep(std::time::Duration::from_millis(300));
     take(backend, &["issue", "show", "PJ-1"], &mut runs, &mut ids);
     take(backend, &["project", "doc-sync", "PJ"], &mut runs, &mut ids);
     take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);

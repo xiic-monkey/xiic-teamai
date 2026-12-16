@@ -1402,6 +1402,24 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 解除一条任务关联并刷新详情。
+    pub(crate) fn remove_relation_ui(
+        &mut self,
+        from: IssueId,
+        to: IssueId,
+        kind: teamai_core::issue::RelationKind,
+        cx: &mut Context<Self>,
+    ) {
+        match self.team.remove_issue_relation(from, to, kind) {
+            Ok(()) => {
+                self.say(format!("已解除{}关系", kind.label()));
+                self.reload();
+            }
+            Err(e) => self.say(format!("解除关联失败：{e}")),
+        }
+        cx.notify();
+    }
+
     /// 进程内切换工作区：清空当前选中与详情缓存，再整体刷新。
     fn switch_workspace(&mut self, selector: &str) {
         match self.team.switch_workspace(selector) {

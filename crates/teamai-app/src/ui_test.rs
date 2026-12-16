@@ -2653,6 +2653,44 @@ fn 任务详情能添加阻塞关联(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情能解除阻塞关联(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let target = team.create_issue(NewIssue::new("解除目标")).unwrap();
+    let issue = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    team.add_issue_relation(
+        issue.id,
+        target.id,
+        teamai_core::issue::RelationKind::Blocks,
+    )
+    .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.remove_relation_ui(
+                issue.id,
+                target.id,
+                teamai_core::issue::RelationKind::Blocks,
+                cx,
+            );
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.issue_relations(issue.id).unwrap().is_empty());
+    assert!(team.open_blockers(target.id).unwrap().is_empty());
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("已解除"), "{notice}");
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();
