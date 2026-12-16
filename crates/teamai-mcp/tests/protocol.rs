@@ -2608,6 +2608,12 @@ fn 任务列表支持按父任务筛选工具() {
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["issues"][0]["title"], "子任务");
+    assert_eq!(listed["issues"][0]["project"], "MAIN");
+    assert_eq!(listed["issues"][0]["project_name"], "默认项目");
+    assert!(listed["issues"][0]["due_at"].is_null());
+    assert!(listed["issues"][0]["creator"].is_string());
+    assert!(listed["issues"][0]["created_at"].is_number());
+    assert!(listed["issues"][0]["updated_at"].is_number());
     let roots = call(&server, "teamai_issue_list", json!({"parent": "none"}));
     let roots: Value = serde_json::from_str(&text_of(&roots)).unwrap();
     assert_eq!(roots["count"], 1);

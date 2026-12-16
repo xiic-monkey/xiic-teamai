@@ -311,15 +311,29 @@ impl McpServer {
                     .and_then(|p| projects.iter().find(|x| x.id == p))
                     .map(|p| p.issue_key(i.number))
                     .unwrap_or_else(|| format!("#{}", i.number));
+                let project = i
+                    .project_id
+                    .and_then(|p| projects.iter().find(|x| x.id == p));
                 json!({
                     "key": key,
                     "title": i.title,
+                    "project": project.map(|p| p.key.clone()),
+                    "project_name": project.map(|p| p.name.clone()),
                     "state": states.iter().find(|s| s.id == i.state_id).map(|s| s.name.clone()),
                     "category": states.iter().find(|s| s.id == i.state_id).map(|s| enum_name(s.category)),
                     "priority": i.priority.label(),
+                    "due_at": i.due_at,
+                    "due_date": i.due_at.map(teamai_core::time::format_date),
+                    "estimate": i.estimate,
                     "assignee": i.assignee
                         .and_then(|m| members.iter().find(|x| x.id == m))
                         .map(|m| m.name.clone()),
+                    "creator": i.creator
+                        .and_then(|m| members.iter().find(|x| x.id == m))
+                        .map(|m| m.name.clone()),
+                    "parent": i.parent
+                        .and_then(|pid| self.team.issue(pid).ok())
+                        .map(|p| self.key_of(p.project_id, p.number)),
                     "squad": i.squad_id
                         .and_then(|s| squads.iter().find(|x| x.id == s))
                         .map(|s| s.name.clone()),
@@ -329,6 +343,8 @@ impl McpServer {
                         .filter_map(|id| labels.iter().find(|l| l.id == *id))
                         .map(|l| l.name.clone())
                         .collect::<Vec<_>>(),
+                    "created_at": i.created_at,
+                    "updated_at": i.updated_at,
                 })
             })
             .collect();
