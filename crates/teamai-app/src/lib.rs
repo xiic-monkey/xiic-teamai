@@ -363,6 +363,8 @@ pub struct Workbench {
     pub(crate) workspaces: Vec<Workspace>,
     /// 最近审计事件（设置页展示用）。
     pub(crate) audit_events: Vec<DomainEvent>,
+    /// 设置页审计事件类型过滤；None 为全部。
+    pub(crate) audit_kind: Option<String>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -486,6 +488,7 @@ impl Workbench {
             member_tokens: Vec::new(),
             workspaces: Vec::new(),
             audit_events: Vec::new(),
+            audit_kind: None,
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -564,7 +567,10 @@ impl Workbench {
             .collect();
         self.member_tokens = self.team.member_tokens().unwrap_or_default();
         self.workspaces = self.team.workspaces().unwrap_or_default();
-        self.audit_events = self.team.recent_events(20).unwrap_or_default();
+        self.audit_events = self
+            .team
+            .recent_events_kind(20, self.audit_kind.as_deref())
+            .unwrap_or_default();
         self.thread_counts = self
             .threads
             .iter()
@@ -594,6 +600,12 @@ impl Workbench {
         }
 
         self.reload_detail();
+    }
+
+    pub(crate) fn set_audit_kind(&mut self, kind: Option<&str>, cx: &mut Context<Self>) {
+        self.audit_kind = kind.map(str::to_string);
+        self.reload();
+        cx.notify();
     }
 
     fn reload_detail(&mut self) {

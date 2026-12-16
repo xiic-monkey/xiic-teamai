@@ -4454,6 +4454,42 @@ impl Workbench {
                 if audit_rows.is_empty() {
                     audit_rows.push(("（还没有事件）".into(), "".into()));
                 }
+                let mut audit_filter = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .mb(px(ui::SP_3))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child("事件过滤："),
+                    );
+                for (label, kind) in [
+                    ("全部", None),
+                    ("任务创建", Some("issue_created")),
+                    ("评论", Some("comment_added")),
+                    ("运行结束", Some("run_finished")),
+                    ("逾期提醒", Some("overdue_reminder")),
+                ] {
+                    let active = self.audit_kind.as_deref() == kind;
+                    let key = kind.unwrap_or("all");
+                    let kind_owned = kind.map(str::to_string);
+                    audit_filter = audit_filter.child(
+                        Button::new(ElementId::from(format!("audit-kind-{}", key)))
+                            .compact()
+                            .label(if active {
+                                format!("● {label}")
+                            } else {
+                                label.to_string()
+                            })
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.set_audit_kind(kind_owned.as_deref(), cx);
+                            })),
+                    );
+                }
+                blocks.push(audit_filter.into_any_element());
                 blocks.push(push_block("审计事件（最近 20 条）", audit_rows, p));
                 blocks.push(push_block(
                     "状态列",

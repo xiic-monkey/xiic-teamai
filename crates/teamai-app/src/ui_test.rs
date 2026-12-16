@@ -2389,6 +2389,41 @@ fn 看板能按优先级和截止日期排序(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页审计事件能按类型过滤(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("审计任务")).unwrap();
+    team.comment(issue.id, "审计评论").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            assert!(this
+                .audit_events
+                .iter()
+                .any(|e| e.kind.type_name() == "issue_created"));
+            assert!(this
+                .audit_events
+                .iter()
+                .any(|e| e.kind.type_name() == "comment_added"));
+
+            this.set_audit_kind(Some("comment_added"), cx);
+            assert!(!this.audit_events.is_empty());
+            assert!(this
+                .audit_events
+                .iter()
+                .all(|e| e.kind.type_name() == "comment_added"));
+
+            this.set_audit_kind(None, cx);
+            assert!(this
+                .audit_events
+                .iter()
+                .any(|e| e.kind.type_name() == "issue_created"));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();
