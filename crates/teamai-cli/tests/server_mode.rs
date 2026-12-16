@@ -613,6 +613,12 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["project", "doc-sync", "PJ"], &mut runs, &mut ids);
     take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
     take(backend, &["search", "开发指南"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["search", "开发指南", "--kind", "docs"],
+        &mut runs,
+        &mut ids,
+    );
 
     (runs, ids)
 }

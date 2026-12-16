@@ -3968,6 +3968,18 @@ async fn 全局搜索接口() {
         .client
         .get(format!("{}/api/search", s.base))
         .bearer_auth(TOKEN)
+        .query(&[("q", "#1"), ("kind", "issues")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["issues"][0]["key"], "#1");
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
         .query(&[("q", " ")])
         .send()
         .await

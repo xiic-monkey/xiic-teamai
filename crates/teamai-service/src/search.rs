@@ -104,7 +104,8 @@ impl Team {
                 .find(|p| Some(p.id) == issue.project_id)
                 .map(|p| p.issue_key(issue.number))
                 .unwrap_or_else(|| format!("#{}", issue.number));
-            if issues.len() < limit && (hit(&issue.title) || hit(&issue.body)) {
+            let key_hit = hit(&key) || hit(&format!("#{}", issue.number));
+            if issues.len() < limit && (hit(&issue.title) || hit(&issue.body) || key_hit) {
                 issues.push(SearchIssueHit {
                     key: key.clone(),
                     issue: issue.clone(),
