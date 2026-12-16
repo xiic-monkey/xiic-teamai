@@ -808,6 +808,19 @@ impl Workbench {
                     unsquaded,
                     cx,
                 ));
+                let unprojected = self
+                    .issues
+                    .iter()
+                    .filter(|i| i.project_id.is_none())
+                    .count() as i64;
+                view_rows.push(self.side_filter_row(
+                    p,
+                    "未归属项目",
+                    false,
+                    "unprojected",
+                    unprojected,
+                    cx,
+                ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
                 let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();

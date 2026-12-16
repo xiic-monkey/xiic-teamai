@@ -63,6 +63,8 @@ impl IssueSort {
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilter {
     pub project_id: Option<ProjectId>,
+    /// 只看没有归属项目的任务。
+    pub unprojected: bool,
     pub state_ids: Vec<StateId>,
     pub assignee: Option<MemberId>,
     /// 按创建人过滤
@@ -585,6 +587,9 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     let mut sql = String::new();
     if filter.project_id.is_some() {
         sql.push_str(" AND i.project_id = ?");
+    }
+    if filter.unprojected {
+        sql.push_str(" AND i.project_id IS NULL");
     }
     if !filter.state_ids.is_empty() {
         let holes = std::iter::repeat_n("?", filter.state_ids.len())

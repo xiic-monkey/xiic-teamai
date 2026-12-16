@@ -2338,6 +2338,30 @@ fn 状态列可修改名称颜色工具() {
 }
 
 #[test]
+fn 任务列表支持筛选未归属项目工具() {
+    let (team, server) = fixture("issue-project-filter");
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    let mut with_project = teamai_service::NewIssue::new("挂项目任务");
+    with_project.project_id = Some(project.id);
+    team.create_issue(with_project).unwrap();
+    team.create_issue(teamai_service::NewIssue::new("未归属任务"))
+        .unwrap();
+    let listed = call(&server, "teamai_issue_list", json!({"project": "none"}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["title"], "未归属任务");
+    let by_key = call(
+        &server,
+        "teamai_issue_list",
+        json!({"project": project.key.clone()}),
+    );
+    let by_key: Value = serde_json::from_str(&text_of(&by_key)).unwrap();
+    assert_eq!(by_key["count"], 1);
+    assert_eq!(by_key["issues"][0]["title"], "挂项目任务");
+}
+
+#[test]
 fn 任务列表支持筛选未挂小队工具() {
     let (team, server) = fixture("issue-squad-filter");
     let squad = team

@@ -269,7 +269,15 @@ impl McpServer {
             }
         }
         if let Some(project) = args.get("project").and_then(Value::as_str) {
-            filter.project_id = Some(self.find_project(project)?.id);
+            let project = project.trim();
+            if matches!(
+                project.to_ascii_lowercase().as_str(),
+                "none" | "-" | "0" | "null"
+            ) {
+                filter.unprojected = true;
+            } else {
+                filter.project_id = Some(self.find_project(project)?.id);
+            }
         }
         if let Some(assignee) = args.get("assignee").and_then(Value::as_str) {
             let assignee = assignee.trim();
@@ -3879,7 +3887,7 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "project": {"type": "string", "description": "项目短码、名字或编号"},
+                    "project": {"type": "string", "description": "项目短码、名字或编号；none 只看未归属项目的任务"},
                     "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）；可逗号分隔多列"},
                     "assignee": {"type": "string", "description": "按负责人过滤；none 表示只看未指派"},
                     "creator": {"type": "string", "description": "按创建人过滤：成员名字/编号，或「我」"},

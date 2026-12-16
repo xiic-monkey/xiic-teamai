@@ -941,6 +941,9 @@ impl Remote {
         if let Some(p) = filter.project_id {
             pairs.push(("project".into(), p.to_string()));
         }
+        if filter.unprojected {
+            pairs.push(("project".into(), "none".into()));
+        }
         if !filter.state_ids.is_empty() {
             let ids: Vec<String> = filter.state_ids.iter().map(ToString::to_string).collect();
             pairs.push(("state".into(), ids.join(",")));

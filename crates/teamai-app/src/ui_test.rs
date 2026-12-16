@@ -1174,6 +1174,27 @@ fn 看板侧栏可按未挂小队筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按未归属项目筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    let mut with_project_new = NewIssue::new("挂项目任务");
+    with_project_new.project_id = Some(project.id);
+    let with_project = team.create_issue(with_project_new).unwrap();
+    let no_project = team.create_issue(NewIssue::new("未归属任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("unprojected".into());
+            assert!(!this.is_visible(&with_project, cx));
+            assert!(this.is_visible(&no_project, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情加载评审记录(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();

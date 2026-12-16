@@ -22,7 +22,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct IssueQuery {
-    /// 项目短码或编号
+    /// 项目短码或编号；none 表示只看未归属项目的任务
     pub project: Option<String>,
     /// 状态列编号、名字或类别，逗号分隔可传多个
     pub state: Option<String>,
@@ -60,10 +60,15 @@ impl IssueQuery {
     fn resolve(&self, team: Option<&teamai_service::Team>) -> Result<IssueFilter, ApiError> {
         let mut filter = IssueFilter::default();
         if let Some(p) = non_empty(&self.project) {
-            filter.project_id = Some(match team {
-                Some(team) => resolve_project(team, p)?,
-                None => parse_id::<ProjectId>(p, "项目")?,
-            });
+            let lower = p.to_ascii_lowercase();
+            if lower == "none" || lower == "-" || lower == "0" || lower == "null" {
+                filter.unprojected = true;
+            } else {
+                filter.project_id = Some(match team {
+                    Some(team) => resolve_project(team, p)?,
+                    None => parse_id::<ProjectId>(p, "项目")?,
+                });
+            }
         }
         if let Some(s) = non_empty(&self.state) {
             for part in s.split(',') {

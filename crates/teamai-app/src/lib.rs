@@ -3481,6 +3481,10 @@ impl Workbench {
                 if issue.squad_id.is_some() {
                     return false;
                 }
+            } else if f == "unprojected" {
+                if issue.project_id.is_some() {
+                    return false;
+                }
             }
         }
         true

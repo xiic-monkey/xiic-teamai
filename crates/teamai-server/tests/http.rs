@@ -2059,6 +2059,43 @@ async fn 项目仓库配置与推断接口() {
 }
 
 #[tokio::test]
+async fn 任务列表支持筛选未归属项目() {
+    let s = start("issue-project-filter").await;
+    let project = s.team.projects().unwrap().into_iter().next().unwrap();
+    let mut with_project = NewIssue::new("挂项目任务");
+    with_project.project_id = Some(project.id);
+    s.team.create_issue(with_project).unwrap();
+    s.team.create_issue(NewIssue::new("未归属任务")).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("project", "none")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "未归属任务");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("project", project.key.as_str())])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "挂项目任务");
+}
+
+#[tokio::test]
 async fn 任务列表支持筛选未挂小队() {
     let s = start("issue-squad-filter").await;
     let squad = s
