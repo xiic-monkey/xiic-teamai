@@ -3584,6 +3584,40 @@ async fn 任务列表支持排序() {
 }
 
 #[tokio::test]
+async fn 任务列表支持分页() {
+    let s = start("issue-page").await;
+    for title in ["一", "二", "三"] {
+        s.team.create_issue(NewIssue::new(title)).unwrap();
+    }
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("limit", "1"), ("offset", "1")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["title"], "二");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("offset", "2")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["title"], "三");
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

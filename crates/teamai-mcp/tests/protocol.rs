@@ -2137,3 +2137,21 @@ fn 任务列表支持排序工具() {
     let bad = call(&server, "teamai_issue_list", json!({"sort": "bad"}));
     assert_eq!(bad["isError"], true);
 }
+
+#[test]
+fn 任务列表支持分页工具() {
+    let (_team, server) = fixture("issue-page");
+    for title in ["一", "二", "三"] {
+        let created = call(&server, "teamai_issue_create", json!({"title": title}));
+        assert_eq!(created["isError"], false, "{}", text_of(&created));
+    }
+    let listed = call(
+        &server,
+        "teamai_issue_list",
+        json!({"limit": 1, "offset": 1}),
+    );
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["title"], "二");
+}

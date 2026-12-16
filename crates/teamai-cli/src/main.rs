@@ -427,6 +427,12 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                         .ok_or_else(|| format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）"))?,
                     None => teamai_store::IssueSort::Board,
                 },
+                offset: match args.opt("--offset") {
+                    Some(raw) => raw
+                        .parse::<usize>()
+                        .map_err(|_| format!("offset 必须是非负整数：{raw}"))?,
+                    None => 0,
+                },
                 search: args.opt("--search"),
                 assignee,
                 unassigned,
@@ -2761,7 +2767,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
-  issue ls [--open] [--overdue] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--priority P] [--label 标签] [--sort board|priority|due|created|updated]
+  issue ls [--open] [--overdue] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--priority P] [--label 标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>

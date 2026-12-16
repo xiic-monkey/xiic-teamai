@@ -242,6 +242,9 @@ impl McpServer {
                 format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）")
             })?;
         }
+        if let Some(offset) = args.get("offset").and_then(Value::as_u64) {
+            filter.offset = offset.min(100_000) as usize;
+        }
         if let Some(want) = args.get("state").and_then(Value::as_str) {
             let state = self.resolve_state(want)?;
             filter.state_ids = vec![state.id];
@@ -3531,6 +3534,7 @@ fn tool_list() -> Value {
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
                     "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},
                     "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
+                    "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）"},
                     "limit": {"type": "integer", "description": "最多返回多少条，默认 50"}
                 }

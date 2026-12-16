@@ -42,6 +42,7 @@ pub struct IssueQuery {
     /// 排序：board（默认）/ priority / due / created / updated
     pub sort: Option<String>,
     pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 impl IssueQuery {
@@ -108,6 +109,9 @@ impl IssueQuery {
             })?;
         }
         filter.limit = self.limit;
+        if let Some(offset) = self.offset {
+            filter.offset = offset.min(100_000);
+        }
         Ok(filter)
     }
 }

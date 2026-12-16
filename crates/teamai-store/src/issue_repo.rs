@@ -79,6 +79,8 @@ pub struct IssueFilter {
     /// 列表排序方式，默认看板顺序
     pub sort: IssueSort,
     pub limit: Option<usize>,
+    /// 跳过前多少条（配合 limit 分页）
+    pub offset: usize,
 }
 
 impl Store {
@@ -665,9 +667,15 @@ fn build_issue_query(workspace_id: WorkspaceId, filter: &IssueFilter) -> (String
     sql.push_str(" ORDER BY ");
     sql.push_str(&order);
     let mut args = issue_args(workspace_id, filter);
-    if let Some(limit) = filter.limit {
+    if filter.limit.is_some() || filter.offset > 0 {
         sql.push_str(" LIMIT ?");
-        args.push(Value::Integer(limit as i64));
+        args.push(Value::Integer(
+            filter.limit.map(|l| l as i64).unwrap_or(-1),
+        ));
+        if filter.offset > 0 {
+            sql.push_str(" OFFSET ?");
+            args.push(Value::Integer(filter.offset as i64));
+        }
     }
     (sql, args)
 }
