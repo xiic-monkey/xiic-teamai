@@ -65,8 +65,11 @@ impl Team {
                 continue;
             }
             let text = event.kind.summary();
-            if let Err(error) = self.send_channel_text(&channel, text, Some(&event)).await {
-                tracing::warn!(channel = %channel.id, "渠道推送失败：{error}");
+            if let Err(error) = self
+                .send_channel_text_with_retry(&channel, &text, Some(&event))
+                .await
+            {
+                tracing::warn!(channel = %channel.id, "渠道推送失败（已重试）：{error}");
             }
         }
     }
@@ -78,7 +81,39 @@ impl Team {
         text: impl Into<String>,
     ) -> ServiceResult<()> {
         let channel = self.channel(id)?;
-        self.send_channel_text(&channel, text.into(), None).await
+        let text = text.into();
+        self.send_channel_text_with_retry(&channel, &text, None).await
+    }
+
+    /// 推送失败时自动重试；次数取渠道 `config.retry_attempts`（1-5，默认 3）。
+    async fn send_channel_text_with_retry(
+        &self,
+        channel: &Channel,
+        text: &str,
+        event: Option<&DomainEvent>,
+    ) -> ServiceResult<()> {
+        let attempts = channel
+            .config
+            .get("retry_attempts")
+            .and_then(Value::as_u64)
+            .map(|n| n.clamp(1, 5) as usize)
+            .unwrap_or(3);
+        let mut last_error = None;
+        for attempt in 1..=attempts {
+            match self
+                .send_channel_text(channel, text.to_string(), event)
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    if attempt < attempts {
+                        tokio::time::sleep(Duration::from_millis(100 * attempt as u64)).await;
+                    }
+                    last_error = Some(error);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| ServiceError::invalid("渠道推送失败")))
     }
 
     /// 发送一条渠道消息。自动通知器会在事件触发时调用。
