@@ -127,6 +127,7 @@ impl McpServer {
             "teamai_project_doc_create" => self.project_doc_create(args),
             "teamai_project_doc_update" => self.project_doc_update(args),
             "teamai_project_doc_delete" => self.project_doc_delete(args),
+            "teamai_project_doc_sync" => self.project_doc_sync(args),
             "teamai_project_access_list" => self.project_access_list(args),
             "teamai_project_access_set" => self.project_access_set(args),
             "teamai_project_access_remove" => self.project_access_remove(args),
@@ -981,6 +982,7 @@ impl McpServer {
                     "id": d.id.to_string(),
                     "title": d.title,
                     "body": d.body,
+                    "source": serde_json::to_value(&d.source).unwrap_or(Value::Null),
                 })
             })
             .collect();
@@ -1051,6 +1053,27 @@ impl McpServer {
             .delete_project_doc(doc.project_id, doc.id)
             .map_err(|e| e.to_string())?;
         Ok(json!({ "id": doc.id.to_string(), "deleted": true }))
+    }
+
+    fn project_doc_sync(&self, args: &Value) -> Result<Value, String> {
+        let project = self.find_project(
+            args.get("project")
+                .and_then(Value::as_str)
+                .ok_or("必须给 project（项目短码、名字或 id）")?,
+        )?;
+        let report = self
+            .team
+            .sync_repo_project_docs(project.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "project": project.key,
+            "dir": report.dir,
+            "created": report.created,
+            "updated": report.updated,
+            "unchanged": report.unchanged,
+            "removed": report.removed,
+            "skipped_local": report.skipped_local,
+        }))
     }
 
     fn project_access_list(&self, args: &Value) -> Result<Value, String> {
@@ -3784,6 +3807,15 @@ fn tool_list() -> Value {
                     "id": {"type": "string", "description": "文档编号"}
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_sync",
+            "description": "从服务端仓库的 `.teamai/docs/*.md` 导入/更新/清理项目文档；不覆盖同名本地文档。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"project": {"type": "string", "description": "项目短码、名字或编号"}},
+                "required": ["project"]
             }
         },
         {

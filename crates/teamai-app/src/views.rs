@@ -4143,6 +4143,34 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                if !self.projects.is_empty() {
+                    let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                    for project in self.projects.clone() {
+                        let pid = project.id;
+                        row = row.child(
+                            Button::new(ElementId::from(format!("sync-docs-{}", pid)))
+                                .compact()
+                                .label(format!("同步 {}", project.key))
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.sync_project_docs(pid, cx);
+                                })),
+                        );
+                    }
+                    blocks.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child("从仓库 .teamai/docs/*.md 同步："),
+                            )
+                            .child(row)
+                            .into_any_element(),
+                    );
+                }
             }
             SettingsTab::Labels => {
                 blocks.push(self.manage_list(

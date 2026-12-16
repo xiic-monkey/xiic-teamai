@@ -607,6 +607,8 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["issue", "show", "PJ-1"], &mut runs, &mut ids);
+    take(backend, &["project", "doc-sync", "PJ"], &mut runs, &mut ids);
+    take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
 
     (runs, ids)
 }
@@ -617,6 +619,9 @@ async fn 本地与远程后端给出同样的结果() {
     let _ = std::fs::remove_dir_all(&dir);
     let repo = dir.join("repo");
     make_repo(&repo);
+    let docs_dir = repo.join(".teamai").join("docs");
+    std::fs::create_dir_all(&docs_dir).unwrap();
+    std::fs::write(docs_dir.join("guide.md"), "开发指南\n先跑测试\n").unwrap();
 
     // ---- 本机侧：命令行自己开库
     let local_db = dir.join("local.db");

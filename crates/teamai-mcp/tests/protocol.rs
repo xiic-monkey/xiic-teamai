@@ -107,6 +107,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_project_doc_create",
         "teamai_project_doc_update",
         "teamai_project_doc_delete",
+        "teamai_project_doc_sync",
         "teamai_run_logs",
         "teamai_usage_by_agent",
         "teamai_usage_by_issue",
@@ -1970,4 +1971,53 @@ fn 任务移动项目工具() {
     let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
     assert_eq!(cleared["key"], "#1");
     assert!(cleared["project"].is_null());
+}
+
+#[test]
+fn 项目文档同步工具() {
+    let (team, server) = fixture("project-doc-sync");
+    let dir = team.repo().join(".teamai").join("docs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("spec.md"), "系统架构\n只读 SQLite\n").unwrap();
+    let synced = call(
+        &server,
+        "teamai_project_doc_sync",
+        json!({"project": "MAIN"}),
+    );
+    assert_eq!(synced["isError"], false, "{}", text_of(&synced));
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["created"], 1);
+    let listed = call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["docs"][0]["title"], "spec");
+    assert_eq!(listed["docs"][0]["source"], "repo");
+
+    std::fs::write(dir.join("spec.md"), "新架构\n更新内容\n").unwrap();
+    let synced = call(
+        &server,
+        "teamai_project_doc_sync",
+        json!({"project": "MAIN"}),
+    );
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["updated"], 1);
+    std::fs::remove_file(dir.join("spec.md")).unwrap();
+    let synced = call(
+        &server,
+        "teamai_project_doc_sync",
+        json!({"project": "MAIN"}),
+    );
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["removed"], 1);
+    let listed = call(
+        &server,
+        "teamai_project_doc_list",
+        json!({"project": "MAIN"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
 }

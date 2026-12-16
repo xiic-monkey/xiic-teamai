@@ -534,6 +534,16 @@ impl Remote {
         self.block(self.get(&format!("/api/projects/{project_id}/docs")))
     }
 
+    pub fn sync_project_docs(
+        &self,
+        project_id: ProjectId,
+    ) -> CliResult<teamai_service::ProjectDocSyncReport> {
+        self.block(self.post(
+            &format!("/api/projects/{project_id}/docs/sync"),
+            json!({}),
+        ))
+    }
+
     pub fn create_project_doc(
         &self,
         project_id: ProjectId,

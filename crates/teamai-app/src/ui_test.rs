@@ -1881,6 +1881,36 @@ fn 任务详情能改项目并重新编号(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页能从仓库同步项目文档(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    let dir = team.repo().join(".teamai").join("docs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("spec.md"), "系统架构\n只读 SQLite\n").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.sync_project_docs(project.id, cx);
+        });
+    });
+    重画(&mut vcx);
+    let docs = team.project_docs(project.id).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].title, "spec");
+    assert!(vcx.update(|_, cx| wb
+        .read(cx)
+        .project_docs
+        .iter()
+        .any(|d| d.title == "spec")));
+    assert!(vcx.update(|_, cx| {
+        wb.read(cx)
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.starts_with("项目文档同步完成"))
+    }));
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();

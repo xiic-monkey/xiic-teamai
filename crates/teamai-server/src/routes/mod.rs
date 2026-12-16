@@ -88,6 +88,7 @@ pub fn app(state: AppState) -> Router {
             "/projects/{id}/docs/{doc}",
             get(docs::get).patch(docs::update).delete(docs::delete),
         )
+        .route("/projects/{id}/docs/sync", post(docs::sync))
         .route(
             "/projects/{id}/access",
             get(project_access::list).post(project_access::set),

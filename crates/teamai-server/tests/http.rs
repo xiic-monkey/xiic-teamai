@@ -2595,6 +2595,28 @@ async fn 工作区列表创建与删除接口() {
 }
 
 #[tokio::test]
+async fn 项目文档同步接口从仓库导入() {
+    let s = start("project-doc-sync").await;
+    let project = s.team.projects().unwrap().into_iter().next().unwrap();
+    let dir = s.team.repo().join(".teamai").join("docs");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("spec.md"), "系统架构\n只读 SQLite\n").unwrap();
+    let res = s
+        .post(&format!("/api/projects/{}/docs/sync", project.id))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let report: Value = res.json().await.unwrap();
+    assert_eq!(report["created"], 1);
+    let docs = s.team.project_docs(project.id).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].title, "spec");
+    assert_eq!(docs[0].source, teamai_core::project::DocSource::Repo);
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

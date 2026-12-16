@@ -524,6 +524,16 @@ impl Ctx {
         }
     }
 
+    pub fn sync_project_docs(
+        &self,
+        project_id: ProjectId,
+    ) -> CliResult<teamai_service::ProjectDocSyncReport> {
+        match self {
+            Self::Local(t) => Ok(t.sync_repo_project_docs(project_id)?),
+            Self::Remote(r) => r.sync_project_docs(project_id),
+        }
+    }
+
     /// 按文档编号在所有项目里找一个文档，方便 CLI 直接按 id 操作。
     pub fn find_project_doc(
         &self,

@@ -107,6 +107,16 @@ pub struct ProjectDoc {
     pub body: String,
     pub created_at: i64,
     pub updated_at: i64,
+    pub source: DocSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocSource {
+    /// 在界面 / API / CLI 手写维护的文档。
+    Local,
+    /// 从仓库 `.teamai/docs/*.md` 同步进来的文档。
+    Repo,
 }
 
 impl ProjectDoc {
@@ -119,6 +129,7 @@ impl ProjectDoc {
             body: body.into(),
             created_at: now,
             updated_at: now,
+            source: DocSource::Local,
         }
     }
 

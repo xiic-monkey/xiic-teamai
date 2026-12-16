@@ -36,6 +36,7 @@ mod autopilot;
 mod chat;
 mod detect;
 mod dispatch;
+mod doc_sync;
 mod integration;
 mod issue;
 mod inbound;
@@ -51,6 +52,7 @@ mod skill_sync;
 mod token;
 mod usage;
 mod workspace;
+pub use doc_sync::ProjectDocSyncReport;
 pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;

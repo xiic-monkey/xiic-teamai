@@ -49,6 +49,15 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(doc)))
 }
 
+/// POST /api/projects/{id}/docs/sync：从 .teamai/docs/*.md 同步项目文档。
+pub async fn sync(
+    State(st): State<AppState>,
+    Path(project_id): Path<String>,
+) -> Result<Json<teamai_service::ProjectDocSyncReport>, ApiError> {
+    let project_id: ProjectId = parse_id(&project_id, "项目")?;
+    Ok(Json(st.team.sync_repo_project_docs(project_id)?))
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct PatchDoc {
     pub title: Option<String>,

@@ -430,3 +430,8 @@ CREATE TABLE agent_access (
 );
 CREATE INDEX idx_agent_access_agent ON agent_access(agent_id);
 "#;
+
+/// v7：项目文档区分手写（local）与仓库同步（repo），同步时只更新/清理 repo 来源。
+pub const V7: &str = r#"
+ALTER TABLE project_docs ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
+"#;

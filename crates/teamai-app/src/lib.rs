@@ -1390,6 +1390,26 @@ impl Workbench {
         cx.notify();
     }
 
+    pub(crate) fn sync_project_docs(
+        &mut self,
+        project_id: ProjectId,
+        cx: &mut Context<Self>,
+    ) {
+        match self.team.sync_repo_project_docs(project_id) {
+            Ok(report) => self.say(format!(
+                "项目文档同步完成：新增 {}，更新 {}，未变 {}，移除 {}，跳过本地同名 {}",
+                report.created,
+                report.updated,
+                report.unchanged,
+                report.removed,
+                report.skipped_local
+            )),
+            Err(e) => self.say(format!("同步项目文档失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
     pub(crate) fn delete_workspace_ui(
         &mut self,
         id: teamai_core::ids::WorkspaceId,

@@ -1374,6 +1374,19 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             }
             Ok(())
         }
+        "doc-sync" => {
+            let which = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-sync <项目>")?;
+            let project = backend::find_project(ctx, &which)?;
+            let report = ctx.sync_project_docs(project.id)?;
+            println!(
+                "项目文档已同步：新增 {}，更新 {}，未变 {}，移除 {}，跳过本地同名 {}",
+                report.created, report.updated, report.unchanged, report.removed, report.skipped_local
+            );
+            println!("目录 {}", report.dir);
+            Ok(())
+        }
         "doc-new" => {
             let which = args.pos(0).ok_or(
                 "用法：teamai project doc-new <项目> <标题> --body <正文>",
@@ -2726,6 +2739,7 @@ fn print_help() {
   project doc-new <项目> <标题> --body <正文>
   project doc-edit <文档id> [--title 标题] [--body 正文]
   project doc-rm <文档id>
+  project doc-sync <项目>            从仓库 .teamai/docs/*.md 同步项目文档
   project access <项目> | project grant <项目> <成员> <read|write|admin> | project revoke <项目> <成员>
   member [ls]                     成员列表
   member new <名字> [--email 邮箱] [--role member]
