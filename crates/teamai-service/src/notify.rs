@@ -106,10 +106,19 @@ impl Team {
             }
             ChannelKind::Feishu => {
                 let url = webhook_url(channel, "飞书")?;
-                (url, json!({ "msg_type": "text", "content": { "text": text } }))
+                let mut payload = json!({ "msg_type": "text", "content": { "text": text } });
+                if let Some(secret) = channel_secret(channel) {
+                    let timestamp = (teamai_core::time::now_ms() / 1000).to_string();
+                    payload["timestamp"] = json!(timestamp);
+                    payload["sign"] = json!(feishu_sign(&timestamp, secret));
+                }
+                (url, payload)
             }
             ChannelKind::DingTalk => {
-                let url = webhook_url(channel, "钉钉")?;
+                let mut url = webhook_url(channel, "钉钉")?;
+                if let Some(secret) = channel_secret(channel) {
+                    url = dingtalk_signed_url(&url, secret, teamai_core::time::now_ms());
+                }
                 (url, json!({ "msgtype": "text", "text": { "content": text } }))
             }
             ChannelKind::WeCom => {
@@ -163,12 +172,7 @@ impl Team {
             .map_err(|e| ServiceError::invalid(format!("渠道客户端初始化失败：{e}")))?;
         let mut req = client.post(url).json(&payload);
         if channel.kind == ChannelKind::Webhook
-            && let Some(secret) = channel
-                .config
-                .get("secret")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            && let Some(secret) = channel_secret(channel)
         {
             req = req.header("X-Teamai-Secret", secret);
         }
@@ -188,6 +192,101 @@ impl Team {
 
 fn supports_outbound(kind: ChannelKind) -> bool {
     !matches!(kind, ChannelKind::WeChat)
+}
+
+fn channel_secret(channel: &Channel) -> Option<&str> {
+    channel
+        .config
+        .get("secret")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// 飞书自定义机器人加签：HMAC-SHA256(key = `timestamp + "\n" + secret`, msg = 空)。
+fn feishu_sign(timestamp: &str, secret: &str) -> String {
+    let key = format!("{timestamp}\n{secret}");
+    base64_encode(&hmac_sha256(key.as_bytes(), b""))
+}
+
+/// 钉钉自定义机器人加签：HMAC-SHA256(key = secret, msg = `timestamp + "\n" + secret`)，
+/// 结果 base64 后做 URL 编码，追加到 Webhook 地址查询参数。
+fn dingtalk_signed_url(url: &str, secret: &str, now_ms: i64) -> String {
+    let timestamp = now_ms.to_string();
+    let msg = format!("{timestamp}\n{secret}");
+    let sign = encode_query_component(&base64_encode(&hmac_sha256(
+        secret.as_bytes(),
+        msg.as_bytes(),
+    )));
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}timestamp={timestamp}&sign={sign}")
+}
+
+fn encode_query_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '+' => out.push_str("%2B"),
+            '/' => out.push_str("%2F"),
+            '=' => out.push_str("%3D"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        let digest = Sha256::digest(key);
+        k[..32].copy_from_slice(&digest);
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_pad = [0x36u8; BLOCK];
+    let mut outer_pad = [0x5cu8; BLOCK];
+    for i in 0..BLOCK {
+        inner_pad[i] ^= k[i];
+        outer_pad[i] ^= k[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    inner.update(msg);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner_hash);
+    let result = outer.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&result);
+    out
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | b2 as u32;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 fn webhook_url(channel: &Channel, platform: &str) -> ServiceResult<String> {
@@ -232,4 +331,40 @@ fn event_type(kind: &EventKind) -> String {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "event".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hmac_and_base64_known_vectors() {
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        // RFC 4231 测试用例 2：key="Jefe", data="what do ya want for nothing?"
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn feishu_and_dingtalk_signatures_are_stable() {
+        let sign = feishu_sign("1700000000", "secret");
+        assert_eq!(sign.len(), 44);
+        assert!(sign.ends_with('='));
+
+        let url = dingtalk_signed_url(
+            "https://oapi.dingtalk.com/robot/send?access_token=abc",
+            "secret",
+            1_700_000_000_000,
+        );
+        assert!(url.starts_with("https://oapi.dingtalk.com/robot/send?access_token=abc&"));
+        assert!(url.contains("timestamp=1700000000000&sign="));
+        let bare = dingtalk_signed_url("https://example.com/hook", "secret", 1_700_000_000_000);
+        assert!(bare.contains("hook?timestamp="));
+        assert!(!bare.contains("+"));
+        assert!(!bare.contains("%3D%3D&"));
+    }
 }

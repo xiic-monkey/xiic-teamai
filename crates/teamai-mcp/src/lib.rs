@@ -3688,7 +3688,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_channel_notify",
-            "description": "向渠道推送文本：Webhook/Slack/飞书/钉钉/企微用 room 存 http(s):// Webhook 地址（config.secret 可作为 Webhook 的 X-Teamai-Secret 头）；Telegram 用 room 存 chat_id、config.token 存 Bot Token，config.api_base 可覆盖 API 地址。",
+            "description": "向渠道推送文本：Webhook/Slack/飞书/钉钉/企微用 room 存 http(s):// Webhook 地址；Webhook 的 config.secret 作为 X-Teamai-Secret 头，飞书/钉钉的 config.secret 用于平台加签；Telegram 用 room 存 chat_id、config.token 存 Bot Token，config.api_base 可覆盖 API 地址。",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -2274,7 +2274,7 @@ async fn 多平台渠道出站格式() {
         K::Feishu,
         "飞书",
         Some(format!("{feishu_base}/feishu")),
-        json!({}),
+        json!({ "secret": "feishu-secret" }),
     )
     .await;
     let res = notify(&s, &feishu, "飞书消息").await;
@@ -2285,6 +2285,8 @@ async fn 多平台渠道出站格式() {
         .unwrap();
     assert_eq!(payload["msg_type"], "text");
     assert_eq!(payload["content"]["text"], "飞书消息");
+    assert!(payload["timestamp"].is_string());
+    assert!(payload["sign"].is_string());
 
     let (dd_base, mut dd_rx) = start_hook_at("/dingtalk").await;
     let dingtalk = create_channel(
@@ -2292,7 +2294,7 @@ async fn 多平台渠道出站格式() {
         K::DingTalk,
         "钉钉",
         Some(format!("{dd_base}/dingtalk")),
-        json!({}),
+        json!({ "secret": "dingtalk-secret" }),
     )
     .await;
     let res = notify(&s, &dingtalk, "钉钉消息").await;
