@@ -262,7 +262,7 @@ impl Team {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        let docs = match issue.project_id {
+        let mut docs = match issue.project_id {
             Some(project_id) => {
                 let mut out = Vec::new();
                 if let Ok(project) = self.project(project_id) {
@@ -302,6 +302,91 @@ impl Team {
             }
             None => Vec::new(),
         };
+        let projects = self.projects().unwrap_or_default();
+        let states = self.states().unwrap_or_default();
+        let issue_key = |i: &Issue| {
+            projects
+                .iter()
+                .find(|p| Some(p.id) == i.project_id)
+                .map(|p| p.issue_key(i.number))
+                .unwrap_or_else(|| format!("#{}", i.number))
+        };
+        let state_name = |i: &Issue| {
+            states
+                .iter()
+                .find(|s| s.id == i.state_id)
+                .map(|s| s.name.clone())
+                .unwrap_or_default()
+        };
+        if let Some(parent_id) = issue.parent
+            && let Ok(parent) = self.issue(parent_id)
+        {
+            let body = parent.body.trim();
+            docs.push(format!(
+                "## 父任务 {}：{}\n\n状态：{}\n\n{}",
+                issue_key(&parent),
+                parent.title.trim(),
+                state_name(&parent),
+                if body.is_empty() { "（无描述）" } else { body }
+            ));
+            let siblings: Vec<Issue> = self
+                .issues(&teamai_store::IssueFilter::default())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| i.parent == Some(parent.id) && i.id != issue.id)
+                .collect();
+            if !siblings.is_empty() {
+                let lines: Vec<String> = siblings
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "- {} {}（{}）",
+                            issue_key(s),
+                            s.title.trim(),
+                            state_name(s)
+                        )
+                    })
+                    .collect();
+                docs.push(format!("## 父任务下的其他子任务\n\n{}", lines.join("\n")));
+            }
+        }
+        let children: Vec<Issue> = self
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| i.parent == Some(issue.id))
+            .collect();
+        if !children.is_empty() {
+            let lines: Vec<String> = children
+                .iter()
+                .map(|c| {
+                    format!(
+                        "- {} {}（{}）",
+                        issue_key(c),
+                        c.title.trim(),
+                        state_name(c)
+                    )
+                })
+                .collect();
+            docs.push(format!("## 子任务\n\n{}", lines.join("\n")));
+        }
+        if let Ok(relations) = self.issue_relations(issue.id) {
+            let mut lines = Vec::new();
+            for relation in relations {
+                if let Ok(other) = self.issue(relation.to) {
+                    lines.push(format!(
+                        "- {} {} {}（{}）",
+                        relation.kind.label(),
+                        issue_key(&other),
+                        other.title.trim(),
+                        state_name(&other)
+                    ));
+                }
+            }
+            if !lines.is_empty() {
+                docs.push(format!("## 关联任务\n\n{}", lines.join("\n")));
+            }
+        }
         Ok((
             Some(handoff).filter(|s| !s.is_empty()),
             self.render_skills()?,
@@ -444,6 +529,60 @@ mod tests {
         assert!(project_ctx.contains("版本控制：GitHub"), "{project_ctx}");
         assert!(project_ctx.contains("默认分支：main"), "{project_ctx}");
         assert!(docs[1].contains("架构说明"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prompt_context_包含父子任务与关联任务() {
+        let dir = std::env::temp_dir().join(format!(
+            "teamai-prompt-hierarchy-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let team = Team::bootstrap(
+            dir.join("t.db"),
+            TeamConfig {
+                repo: dir.clone(),
+                worktree_root: dir.join("worktrees"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let parent = team
+            .create_issue(NewIssue::new("父任务").body("父任务背景说明"))
+            .unwrap();
+        let mut child_new = NewIssue::new("子任务").body("子任务描述");
+        child_new.parent = Some(parent.id);
+        let child = team.create_issue(child_new).unwrap();
+        let mut sibling_new = NewIssue::new("姐妹任务");
+        sibling_new.parent = Some(parent.id);
+        team.create_issue(sibling_new).unwrap();
+        let blocker = team.create_issue(NewIssue::new("前置任务")).unwrap();
+        team.add_issue_relation(
+            child.id,
+            blocker.id,
+            teamai_core::issue::RelationKind::BlockedBy,
+        )
+        .unwrap();
+
+        let (_handoff, _skills, child_docs) = team.prompt_context(&child).unwrap();
+        let joined = child_docs.join("\n");
+        assert!(joined.contains("## 父任务"), "{joined}");
+        assert!(joined.contains("父任务背景说明"), "{joined}");
+        assert!(joined.contains("## 父任务下的其他子任务"), "{joined}");
+        assert!(joined.contains("姐妹任务"), "{joined}");
+        assert!(joined.contains("## 关联任务"), "{joined}");
+        assert!(joined.contains("被阻塞"), "{joined}");
+        assert!(joined.contains("前置任务"), "{joined}");
+
+        let (_handoff, _skills, parent_docs) = team.prompt_context(&parent).unwrap();
+        let parent_joined = parent_docs.join("\n");
+        assert!(parent_joined.contains("## 子任务"), "{parent_joined}");
+        assert!(parent_joined.contains("子任务"), "{parent_joined}");
+        assert!(parent_joined.contains("姐妹任务"), "{parent_joined}");
+        assert!(!parent_joined.contains("## 父任务"), "{parent_joined}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

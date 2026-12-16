@@ -14,6 +14,7 @@
 | 删除与收件箱操作 | CLI `issue rm`、`project rm`、`inbox read <收件箱id>`（收件箱列表带编号）与 MCP `teamai_issue_delete`、`teamai_inbox_read`、`teamai_inbox_read_all`；均支持本机与 `--server`；桌面端点击单条收件箱只标记该条已读（「全部已读」按钮仍可一次清空） |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见；作者本人或管理员可编辑/删除评论（桌面端评论页编辑弹窗/删除并显示「已编辑」、CLI `issue comment-edit` / `comment-rm`、HTTP `PATCH/DELETE /api/issues/{id}/comments/{comment}`、MCP `teamai_comment_update` / `teamai_comment_delete`） |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
+| Agent 上下文注入 | 派发时提示词自动拼接：最近交接评论、启用技能、项目说明/仓库地址/文档，以及父任务详情、父任务下其他子任务、当前子任务列表与关联任务（阻塞/被阻塞/相关/重复） |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
 | 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测 |
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
