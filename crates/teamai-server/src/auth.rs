@@ -138,6 +138,7 @@ fn admin_prefix(path: &str) -> bool {
         "/labels",
         "/skills",
         "/squads",
+        "/states",
         "/autopilots",
         "/integrations",
         "/channels",

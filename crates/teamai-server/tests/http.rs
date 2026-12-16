@@ -1305,6 +1305,13 @@ async fn 成员令牌与角色权限() {
     let viewer_token = &tokens[0].1;
     let member_token = &tokens[1].1;
     let admin_token = &tokens[2].1;
+    let todo_state = s
+        .team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|st| st.category == teamai_core::workflow::StateCategory::Todo)
+        .unwrap();
 
     let req = |method: reqwest::Method, path: &str, token: &str| {
         s.client
@@ -1359,6 +1366,19 @@ async fn 成员令牌与角色权限() {
             .status(),
         403
     );
+    assert_eq!(
+        req(
+            reqwest::Method::PATCH,
+            &format!("/api/states/{}", todo_state.id),
+            member_token,
+        )
+        .json(&json!({"name": "成员改名"}))
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        403
+    );
 
     // admin 可以管理智能体与令牌
     assert_eq!(
@@ -1369,6 +1389,19 @@ async fn 成员令牌与角色权限() {
             .unwrap()
             .status(),
         201
+    );
+    assert_eq!(
+        req(
+            reqwest::Method::PATCH,
+            &format!("/api/states/{}", todo_state.id),
+            admin_token,
+        )
+        .json(&json!({"name": "待处理"}))
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        200
     );
     assert_eq!(
         req(reqwest::Method::GET, "/api/tokens", admin_token)
