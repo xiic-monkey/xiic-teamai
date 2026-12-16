@@ -21,7 +21,7 @@ impl Team {
             .events_for_issue(issue_id, limit.clamp(1, 1000))?)
     }
 
-    /// 工作区最近事件，可按事件类型名过滤（如 `issue_created`）。
+    /// 工作区最近事件，可按事件类型名过滤（如 `issue_created`，可逗号分隔多个）。
     pub fn recent_events_kind(
         &self,
         limit: usize,
@@ -35,7 +35,7 @@ impl Team {
         Ok(filter_events(events, Some(kind), limit))
     }
 
-    /// 单任务事件流，可按事件类型名过滤。
+    /// 单任务事件流，可按事件类型名过滤（可逗号分隔多个）。
     pub fn issue_events_kind(
         &self,
         issue_id: IssueId,
@@ -62,7 +62,18 @@ fn filter_events(
 ) -> Vec<DomainEvent> {
     let mut out = events;
     if let Some(kind) = kind {
-        out.retain(|e| e.kind.type_name().eq_ignore_ascii_case(kind));
+        let wants: Vec<&str> = kind
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !wants.is_empty() {
+            out.retain(|e| {
+                wants
+                    .iter()
+                    .any(|w| e.kind.type_name().eq_ignore_ascii_case(w))
+            });
+        }
     }
     out.truncate(limit);
     out

@@ -1032,6 +1032,21 @@ fn 审计事件工具() {
         .unwrap()
         .iter()
         .all(|e| e["kind"]["type"] == "issue_created"));
+    let multi_kind = call(
+        &server,
+        "teamai_events",
+        json!({"limit": 20, "kind": "issue_created,comment_added"}),
+    );
+    assert_eq!(multi_kind["isError"], false, "{}", text_of(&multi_kind));
+    let multi_kind: Value = serde_json::from_str(&text_of(&multi_kind)).unwrap();
+    assert!(multi_kind["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| {
+            let kind = e["kind"]["type"].as_str().unwrap_or("");
+            kind == "issue_created" || kind == "comment_added"
+        }));
     let empty = call(
         &server,
         "teamai_events",

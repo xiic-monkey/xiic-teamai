@@ -15,7 +15,7 @@ pub struct EventQuery {
     pub limit: Option<usize>,
     /// 传任务编号时只看该任务的事件流。
     pub issue: Option<String>,
-    /// 只看指定事件类型（如 issue_created / run_finished）
+    /// 只看指定事件类型（如 issue_created / run_finished；可逗号分隔多个）
     pub kind: Option<String>,
 }
 

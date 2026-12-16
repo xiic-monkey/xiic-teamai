@@ -2072,6 +2072,14 @@ async fn 审计事件接口() {
     assert!(created_events
         .iter()
         .all(|e| e["kind"]["type"] == "issue_created"));
+    let multi_kind: Vec<Value> = s
+        .json_get("/api/events?limit=50&kind=issue_created,comment_added")
+        .await;
+    assert!(!multi_kind.is_empty());
+    assert!(multi_kind.iter().all(|e| {
+        let kind = e["kind"]["type"].as_str().unwrap_or("");
+        kind == "issue_created" || kind == "comment_added"
+    }));
     let by_kind: Vec<Value> = s
         .json_get(&format!(
             "/api/events?issue={}&kind=comment_added",

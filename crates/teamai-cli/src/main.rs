@@ -3017,7 +3017,7 @@ fn print_help() {
   logs <KEY>                      打印最近一次运行的日志
   usage [--by-agent | --by-issue [--limit N]]
                                   累计用量 / 按智能体 / 按任务分析
-  events [--limit N] [--issue KEY] [--kind issue_created] 审计事件流（可按任务/事件类型过滤）
+  events [--limit N] [--issue KEY] [--kind issue_created,comment_added] 审计事件流（可按任务/事件类型过滤）
   mcp                             MCP 服务端（stdio），给 mcode/codex 等直接操作工作台
   serve [--addr 127.0.0.1:8787] [--token T]
                                   HTTP + WebSocket 服务端，给其他机器和 GUI 用

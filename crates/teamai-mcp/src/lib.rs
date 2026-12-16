@@ -4622,7 +4622,7 @@ fn tool_list() -> Value {
                 "properties": {
                     "limit": {"type": "integer", "description": "默认 30"},
                     "issue": {"type": "string", "description": "任务 KEY，可选"},
-                    "kind": {"type": "string", "description": "按事件类型过滤，如 issue_created / comment_added / run_finished"}
+                    "kind": {"type": "string", "description": "按事件类型过滤，如 issue_created / comment_added / run_finished；可逗号分隔多个"}
                 }
             }
         },
