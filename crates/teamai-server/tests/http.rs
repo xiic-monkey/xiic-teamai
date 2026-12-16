@@ -3684,6 +3684,44 @@ async fn autopilot能轮换webhook密钥() {
 }
 
 #[tokio::test]
+async fn 收件箱支持按类型筛选() {
+    use teamai_core::collab::{InboxItem, InboxKind};
+
+    let s = start("inbox-kind").await;
+    let ws = s.team.workspace().id;
+    let me = s.team.me().id;
+    let normal = InboxItem::new(ws, me, InboxKind::Assigned, "普通通知");
+    let overdue = InboxItem::new(ws, me, InboxKind::Overdue, "逾期通知");
+    s.team.store().insert_inbox(&normal).unwrap();
+    s.team.store().insert_inbox(&overdue).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/inbox", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "overdue")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let items = body.as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["title"], "逾期通知");
+    assert_eq!(items[0]["kind"], "overdue");
+
+    let res = s
+        .client
+        .get(format!("{}/api/inbox", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "bad-kind")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

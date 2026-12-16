@@ -2200,3 +2200,34 @@ fn 任务列表支持分页工具() {
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["issues"][0]["title"], "二");
 }
+
+#[test]
+fn 收件箱支持按类型筛选工具() {
+    let (team, server) = fixture("inbox-kind");
+    let ws = team.workspace().id;
+    let me = team.me().id;
+    let normal = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Assigned,
+        "普通通知",
+    );
+    let overdue = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Overdue,
+        "逾期通知",
+    );
+    team.store().insert_inbox(&normal).unwrap();
+    team.store().insert_inbox(&overdue).unwrap();
+
+    let listed = call(&server, "teamai_inbox_list", json!({"kind": "overdue"}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["items"][0]["title"], "逾期通知");
+    assert_eq!(listed["items"][0]["kind_key"], "overdue");
+
+    let bad = call(&server, "teamai_inbox_list", json!({"kind": "bad-kind"}));
+    assert_eq!(bad["isError"], true);
+}

@@ -1135,12 +1135,20 @@ impl Remote {
 
     // ------------------------------------------------------------ 收件箱
 
-    pub fn inbox(&self, unread_only: bool, limit: usize) -> CliResult<Vec<InboxItem>> {
-        let path = if unread_only {
-            format!("/api/inbox?unread_only=1&limit={limit}")
-        } else {
-            format!("/api/inbox?limit={limit}")
-        };
+    pub fn inbox_filtered(
+        &self,
+        unread_only: bool,
+        kind: Option<teamai_core::collab::InboxKind>,
+        limit: usize,
+    ) -> CliResult<Vec<InboxItem>> {
+        let mut path = format!("/api/inbox?limit={limit}");
+        if unread_only {
+            path.push_str("&unread_only=1");
+        }
+        if let Some(kind) = kind {
+            path.push_str("&kind=");
+            path.push_str(kind.as_str());
+        }
         self.block(self.get(&path))
     }
 

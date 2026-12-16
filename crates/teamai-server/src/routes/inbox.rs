@@ -5,17 +5,19 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use teamai_core::collab::InboxItem;
+use teamai_core::collab::{InboxItem, InboxKind};
 use teamai_core::ids::InboxItemId;
 use teamai_core::usage::Usage;
 
 use crate::error::{ApiError, parse_id};
-use crate::routes::{clamp_limit, flag};
+use crate::routes::{clamp_limit, flag, non_empty};
 use crate::state::AppState;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct InboxQuery {
     pub unread_only: Option<String>,
+    /// 通知类型：assigned / mentioned / review_requested / run_finished / permission_needed / autopilot_fired / overdue
+    pub kind: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -24,9 +26,17 @@ pub async fn list(
     Query(q): Query<InboxQuery>,
 ) -> Result<Json<Vec<InboxItem>>, ApiError> {
     let limit = clamp_limit(q.limit, 50, 500);
-    Ok(Json(
-        st.team.inbox(flag(q.unread_only.as_deref()), limit)?,
-    ))
+    let kind = match non_empty(&q.kind) {
+        Some(raw) => Some(InboxKind::parse(raw).ok_or_else(|| {
+            ApiError::bad_request(format!("未知通知类型：{raw}"))
+        })?),
+        None => None,
+    };
+    Ok(Json(st.team.inbox_filtered(
+        flag(q.unread_only.as_deref()),
+        kind,
+        limit,
+    )?))
 }
 
 pub async fn unread_count(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {

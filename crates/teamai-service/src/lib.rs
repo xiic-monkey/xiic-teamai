@@ -455,6 +455,25 @@ impl Team {
         Ok(self.store.list_inbox(self.me().id, unread_only, limit)?)
     }
 
+    /// 收件箱列表，可按通知类型过滤（如 overdue / review_requested）。
+    pub fn inbox_filtered(
+        &self,
+        unread_only: bool,
+        kind: Option<teamai_core::collab::InboxKind>,
+        limit: usize,
+    ) -> ServiceResult<Vec<InboxItem>> {
+        let limit = limit.clamp(1, 500);
+        let Some(kind) = kind else {
+            return self.inbox(unread_only, limit);
+        };
+        let items = self.store().list_inbox(self.me().id, unread_only, 500)?;
+        Ok(items
+            .into_iter()
+            .filter(|i| i.kind == kind)
+            .take(limit)
+            .collect())
+    }
+
     pub fn unread_count(&self) -> ServiceResult<i64> {
         Ok(self.store.unread_count(self.me().id)?)
     }

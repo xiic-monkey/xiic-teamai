@@ -24,6 +24,35 @@ pub enum InboxKind {
 }
 
 impl InboxKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Assigned => "assigned",
+            Self::Mentioned => "mentioned",
+            Self::ReviewRequested => "review_requested",
+            Self::RunFinished => "run_finished",
+            Self::PermissionNeeded => "permission_needed",
+            Self::AutopilotFired => "autopilot_fired",
+            Self::Overdue => "overdue",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "assigned" | "派给你的任务" => Some(Self::Assigned),
+            "mentioned" | "mention" | "有人提到了你" => Some(Self::Mentioned),
+            "review_requested" | "review" | "等你评审" => Some(Self::ReviewRequested),
+            "run_finished" | "run" | "执行有结果了" => Some(Self::RunFinished),
+            "permission_needed" | "permission" | "需要你确认权限" => {
+                Some(Self::PermissionNeeded)
+            }
+            "autopilot_fired" | "autopilot" | "自动驾驶创建了任务" => {
+                Some(Self::AutopilotFired)
+            }
+            "overdue" | "逾期" | "任务已逾期" => Some(Self::Overdue),
+            _ => None,
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Assigned => "派给你的任务",

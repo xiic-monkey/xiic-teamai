@@ -1230,9 +1230,26 @@ impl McpServer {
 
     fn inbox_list(&self, args: &Value) -> Result<Value, String> {
         let unread_only = args.get("unread_only").and_then(Value::as_bool) == Some(true);
+        let kind = match args
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => Some(
+                teamai_core::collab::InboxKind::parse(raw)
+                    .ok_or_else(|| format!("未知通知类型：{raw}"))?,
+            ),
+            None => None,
+        };
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .clamp(1, 500) as usize;
         let items = self
             .team
-            .inbox(unread_only, 50)
+            .inbox_filtered(unread_only, kind, limit)
             .map_err(|e| e.to_string())?;
         let rows: Vec<Value> = items
             .iter()
@@ -1240,6 +1257,7 @@ impl McpServer {
                 json!({
                     "id": i.id.to_string(),
                     "kind": i.kind.label(),
+                    "kind_key": i.kind.as_str(),
                     "title": i.title,
                     "unread": i.is_unread(),
                 })
@@ -3980,7 +3998,11 @@ fn tool_list() -> Value {
             "description": "看收件箱：谁在等你拍板、哪些运行结束了。",
             "inputSchema": {
                 "type": "object",
-                "properties": {"unread_only": {"type": "boolean"}}
+                "properties": {
+                    "unread_only": {"type": "boolean"},
+                    "kind": {"type": "string", "description": "通知类型：assigned/mentioned/review_requested/run_finished/permission_needed/autopilot_fired/overdue"},
+                    "limit": {"type": "integer", "description": "默认 50，上限 500"}
+                }
             }
         },
         {

@@ -2486,7 +2486,20 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
         println!("已读 {n} 条");
         return Ok(());
     }
-    let items = ctx.inbox(args.has("--unread"), 50)?;
+    let kind = match args.opt("--kind") {
+        Some(raw) => Some(
+            teamai_core::collab::InboxKind::parse(&raw)
+                .ok_or_else(|| format!("未知通知类型：{raw}"))?,
+        ),
+        None => None,
+    };
+    let limit = match args.opt("--limit") {
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| format!("limit 必须是正整数：{raw}"))?,
+        None => 50,
+    };
+    let items = ctx.inbox_filtered(args.has("--unread"), kind, limit)?;
     if items.is_empty() {
         println!("（收件箱是空的）");
         return Ok(());
@@ -2855,7 +2868,7 @@ fn print_help() {
   chat rename <会话id> <新标题>
   chat rm <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
-  inbox [--unread] | inbox read <收件箱id> | inbox --read-all
+  inbox [--unread] [--kind overdue] [--limit N] | inbox read <收件箱id> | inbox --read-all
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY>                      打印最近一次运行的日志
   usage [--by-agent | --by-issue [--limit N]]

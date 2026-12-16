@@ -1273,10 +1273,15 @@ impl Ctx {
 
     // ------------------------------------------------------------ 收件箱
 
-    pub fn inbox(&self, unread_only: bool, limit: usize) -> CliResult<Vec<InboxItem>> {
+    pub fn inbox_filtered(
+        &self,
+        unread_only: bool,
+        kind: Option<teamai_core::collab::InboxKind>,
+        limit: usize,
+    ) -> CliResult<Vec<InboxItem>> {
         match self {
-            Self::Local(t) => Ok(t.inbox(unread_only, limit)?),
-            Self::Remote(r) => r.inbox(unread_only, limit),
+            Self::Local(t) => Ok(t.inbox_filtered(unread_only, kind, limit)?),
+            Self::Remote(r) => r.inbox_filtered(unread_only, kind, limit),
         }
     }
 
