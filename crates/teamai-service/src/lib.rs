@@ -125,7 +125,7 @@ impl Default for TeamConfig {
 pub struct Team {
     store: SharedStore,
     workspace: RwLock<Workspace>,
-    me: Member,
+    me: RwLock<Member>,
     repo: PathBuf,
     worktree_root: PathBuf,
     permission_timeout: Duration,
@@ -189,7 +189,7 @@ impl Team {
         let team = Arc::new(Self {
             store,
             workspace: RwLock::new(workspace),
-            me,
+            me: RwLock::new(me),
             repo: config.repo,
             worktree_root: config.worktree_root,
             permission_timeout: config.permission_timeout,
@@ -218,8 +218,8 @@ impl Team {
             .clone()
     }
 
-    pub fn me(&self) -> &Member {
-        &self.me
+    pub fn me(&self) -> Member {
+        self.me.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn repo(&self) -> &Path {
@@ -431,11 +431,11 @@ impl Team {
     // ------------------------------------------------------------ 收件箱
 
     pub fn inbox(&self, unread_only: bool, limit: usize) -> ServiceResult<Vec<InboxItem>> {
-        Ok(self.store.list_inbox(self.me.id, unread_only, limit)?)
+        Ok(self.store.list_inbox(self.me().id, unread_only, limit)?)
     }
 
     pub fn unread_count(&self) -> ServiceResult<i64> {
-        Ok(self.store.unread_count(self.me.id)?)
+        Ok(self.store.unread_count(self.me().id)?)
     }
 
     pub fn mark_inbox_read(&self, id: InboxItemId) -> ServiceResult<()> {
@@ -444,7 +444,7 @@ impl Team {
     }
 
     pub fn mark_all_inbox_read(&self) -> ServiceResult<usize> {
-        Ok(self.store.mark_all_inbox_read(self.me.id)?)
+        Ok(self.store.mark_all_inbox_read(self.me().id)?)
     }
 
     /// 投递一条收件箱，同时广播。

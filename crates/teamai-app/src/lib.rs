@@ -27,7 +27,9 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
-use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Skill, Squad};
+use teamai_core::org::{
+    AgentAccess, Invitation, Member, MemberToken, Role, Skill, Squad, Workspace,
+};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
@@ -338,6 +340,8 @@ pub struct Workbench {
         std::collections::HashMap<teamai_core::ids::AutopilotId, Vec<AutopilotFire>>,
     /// 成员个人访问令牌（只含元数据，不含明文）。
     pub(crate) member_tokens: Vec<MemberToken>,
+    /// 数据库内的全部工作区（设置页切换用）。
+    pub(crate) workspaces: Vec<Workspace>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -441,6 +445,7 @@ impl Workbench {
             agent_access: Vec::new(),
             autopilot_fires: std::collections::HashMap::new(),
             member_tokens: Vec::new(),
+            workspaces: Vec::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -518,6 +523,7 @@ impl Workbench {
             .flat_map(|id| self.team.member_agent_access(id).unwrap_or_default())
             .collect();
         self.member_tokens = self.team.member_tokens().unwrap_or_default();
+        self.workspaces = self.team.workspaces().unwrap_or_default();
         self.thread_counts = self
             .threads
             .iter()
@@ -1098,6 +1104,23 @@ impl Workbench {
                 name
             )),
             Err(e) => self.say(format!("标签操作失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 进程内切换工作区：清空当前选中与详情缓存，再整体刷新。
+    fn switch_workspace(&mut self, selector: &str) {
+        match self.team.switch_workspace(selector) {
+            Ok(ws) => {
+                self.selected = None;
+                self.comments.clear();
+                self.logs.clear();
+                self.latest_run = None;
+                self.active_thread = None;
+                self.manage = None;
+                self.say(format!("已切换到工作区 {}（{}）", ws.name, ws.slug));
+            }
+            Err(e) => self.say(format!("切换工作区失败：{e}")),
         }
         self.reload();
     }

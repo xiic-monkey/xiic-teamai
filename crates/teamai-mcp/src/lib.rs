@@ -135,6 +135,8 @@ impl McpServer {
             "teamai_autopilot_fires" => self.autopilot_fires(args),
             "teamai_workspace_info" => self.workspace_info(),
             "teamai_workspace_update" => self.workspace_update(args),
+            "teamai_workspace_list" => self.workspace_list(),
+            "teamai_workspace_switch" => self.workspace_switch(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_channel_list" => self.channel_list(),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
@@ -406,6 +408,42 @@ impl McpServer {
             "name": ws.name,
             "slug": ws.slug,
             "updated": true,
+        }))
+    }
+
+    fn workspace_list(&self) -> Result<Value, String> {
+        let current = self.team.workspace().id;
+        let rows: Vec<Value> = self
+            .team
+            .workspaces()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|w| {
+                json!({
+                    "id": w.id.to_string(),
+                    "name": w.name,
+                    "slug": w.slug,
+                    "current": w.id == current,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "workspaces": rows }))
+    }
+
+    fn workspace_switch(&self, args: &Value) -> Result<Value, String> {
+        let selector = args
+            .get("workspace")
+            .and_then(Value::as_str)
+            .ok_or("必须给 workspace（slug 或编号）")?;
+        let ws = self
+            .team
+            .switch_workspace(selector)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": ws.id.to_string(),
+            "name": ws.name,
+            "slug": ws.slug,
+            "switched": true,
         }))
     }
 
@@ -2098,6 +2136,20 @@ fn tool_list() -> Value {
                     "name": {"type": "string"},
                     "slug": {"type": "string"}
                 }
+            }
+        },
+        {
+            "name": "teamai_workspace_list",
+            "description": "列出数据库内的全部工作区并标记当前工作区。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_workspace_switch",
+            "description": "切换 MCP 进程当前使用的工作区（slug 或编号）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"workspace": {"type": "string"}},
+                "required": ["workspace"]
             }
         },
         {

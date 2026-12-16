@@ -137,6 +137,8 @@ fn 工具清单覆盖读写与排障() {
         "teamai_member_token_remove",
         "teamai_workspace_info",
         "teamai_workspace_update",
+        "teamai_workspace_list",
+        "teamai_workspace_switch",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -829,5 +831,40 @@ fn 工作区信息与更新工具() {
     assert_eq!(team.workspace().name, "新团队");
 
     let bad = call(&server, "teamai_workspace_update", json!({}));
+    assert_eq!(bad["isError"], true);
+}
+
+#[test]
+fn 工作区列表与切换工具() {
+    let (team, server) = fixture("workspace-switch");
+    team.create_workspace("二队", Some("team-b")).unwrap();
+    let listed = call(&server, "teamai_workspace_list", json!({}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 2);
+    assert!(
+        listed["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["slug"] == "team-b" && w["current"] == false)
+    );
+
+    let switched = call(
+        &server,
+        "teamai_workspace_switch",
+        json!({"workspace": "team-b"}),
+    );
+    assert_eq!(switched["isError"], false, "{}", text_of(&switched));
+    let switched: Value = serde_json::from_str(&text_of(&switched)).unwrap();
+    assert_eq!(switched["slug"], "team-b");
+    assert_eq!(team.workspace().slug, "team-b");
+    assert_eq!(team.me().workspace_id, team.workspace().id);
+
+    let bad = call(
+        &server,
+        "teamai_workspace_switch",
+        json!({"workspace": "nope"}),
+    );
     assert_eq!(bad["isError"], true);
 }

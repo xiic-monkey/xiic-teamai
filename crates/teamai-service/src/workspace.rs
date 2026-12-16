@@ -46,8 +46,8 @@ impl Team {
             &self.store,
             name,
             slug,
-            &self.me.name,
-            self.me.email.clone(),
+            &self.me().name,
+            self.me().email.clone(),
         )
     }
 
@@ -90,6 +90,31 @@ impl Team {
                 .write()
                 .unwrap_or_else(|e| e.into_inner()) = ws.clone();
         }
+        Ok(ws)
+    }
+
+    /// 进程内切换工作区：同步更新工作区缓存与当前登录的 owner 成员。
+    pub fn switch_workspace(&self, selector: &str) -> ServiceResult<Workspace> {
+        let ws = Self::select_workspace(&self.store, selector)?;
+        let me = self
+            .store
+            .list_members(ws.id)?
+            .into_iter()
+            .find(|m| !m.is_agent() && m.role == Role::Owner)
+            .ok_or_else(|| {
+                ServiceError::invalid(format!("工作区 {}（{}）没有 owner 成员", ws.name, ws.slug))
+            })?;
+        if self.store.list_states(ws.id)?.is_empty() {
+            for s in default_states(ws.id) {
+                self.store.insert_state(&s)?;
+            }
+        }
+        self.store.ensure_local_runtime(ws.id)?;
+        *self
+            .workspace
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = ws.clone();
+        *self.me.write().unwrap_or_else(|e| e.into_inner()) = me;
         Ok(ws)
     }
 

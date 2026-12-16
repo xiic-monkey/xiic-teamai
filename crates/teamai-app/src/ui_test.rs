@@ -1609,3 +1609,42 @@ fn 工作区改名能在设置里完成(cx: &mut TestAppContext) {
     assert_eq!(team.workspace().slug, "new-team");
     assert_eq!(vcx.update(|_, cx| wb.read(cx).team.workspace().slug), "new-team");
 }
+
+#[gpui_kit::test]
+fn 工作区能在设置里切换(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let first = team.workspace();
+    let second = team.create_workspace("二队", Some("team-b")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).workspaces.len()), 2);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.switch_workspace("team-b");
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert_eq!(team.workspace().id, second.id);
+    assert_eq!(team.workspace().slug, "team-b");
+    assert_eq!(team.me().workspace_id, second.id);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).workspaces.len()), 2);
+
+    let first_id = first.id.to_string();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.switch_workspace(&first_id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert_eq!(team.workspace().id, first.id);
+    assert_eq!(team.me().workspace_id, first.id);
+}

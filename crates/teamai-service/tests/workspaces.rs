@@ -112,3 +112,31 @@ fn 可创建多个独立工作区并按slug或id选择() {
     };
     assert!(err.to_string().contains("工作区"), "{err}");
 }
+
+#[test]
+fn 进程内切换工作区同步缓存与当前成员() {
+    let cfg = config("switch");
+    let db = cfg.repo.join("t.db");
+    let team = Team::bootstrap(&db, cfg).unwrap();
+    let first = team.workspace();
+    let first_me = team.me();
+    let second = team.create_workspace("二队", Some("team-b")).unwrap();
+
+    let switched = team.switch_workspace("team-b").unwrap();
+    assert_eq!(switched.id, second.id);
+    assert_eq!(team.workspace().id, second.id);
+    assert_eq!(team.workspace().slug, "team-b");
+    assert_eq!(team.me().workspace_id, second.id);
+    assert_ne!(team.me().id, first_me.id);
+    assert_eq!(team.states().unwrap().len(), 6);
+    assert!(team.issues(&teamai_store::IssueFilter::default()).unwrap().is_empty());
+
+    // 错误选择器不应改变当前工作区
+    assert!(team.switch_workspace("nope").is_err());
+    assert_eq!(team.workspace().id, second.id);
+
+    // 按 ID 切回
+    team.switch_workspace(&first.id.to_string()).unwrap();
+    assert_eq!(team.workspace().id, first.id);
+    assert_eq!(team.me().id, first_me.id);
+}

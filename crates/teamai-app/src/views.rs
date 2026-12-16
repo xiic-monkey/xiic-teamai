@@ -3375,6 +3375,72 @@ impl Workbench {
                         )
                         .into_any_element(),
                 );
+                if !self.workspaces.is_empty() {
+                    let current_id = self.team.workspace().id;
+                    let mut list = div()
+                        .flex()
+                        .flex_col()
+                        .mb(px(ui::SP_4))
+                        .rounded(px(ui::RADIUS_LG))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .child(
+                            div()
+                                .px(px(ui::SP_5))
+                                .py(px(ui::SP_4))
+                                .border_b_1()
+                                .border_color(p.line_soft)
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child("切换工作区"),
+                        );
+                    for w in self.workspaces.clone() {
+                        let on = w.id == current_id;
+                        let slug = w.slug.clone();
+                        let title = format!("{}（{}）", w.name, w.slug);
+                        list = list.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_3))
+                                .px(px(ui::SP_5))
+                                .py(px(ui::SP_3))
+                                .border_b_1()
+                                .border_color(p.line_soft)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(div().text_sm().text_color(p.text).child(title))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.text_3)
+                                                .child(w.id.to_string()),
+                                        ),
+                                )
+                                .child(
+                                    Button::new(ElementId::from(format!(
+                                        "switch-workspace-{}",
+                                        w.id
+                                    )))
+                                    .compact()
+                                    .label(if on { "当前" } else { "切换" })
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        if !on {
+                                            this.switch_workspace(&slug);
+                                            cx.notify();
+                                        }
+                                    })),
+                                ),
+                        );
+                    }
+                    blocks.push(list.into_any_element());
+                }
                 blocks.push(push_block(
                     "状态列",
                     vec![
