@@ -558,6 +558,14 @@ impl Team {
         Ok(self.store.unread_count(self.me().id)?)
     }
 
+    /// 未读数，可按通知类型过滤（逗号分隔多个）。
+    pub fn unread_count_filtered(&self, kinds: Option<&str>) -> ServiceResult<i64> {
+        let Some(raw) = kinds.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.unread_count();
+        };
+        Ok(self.inbox_filtered_kinds(true, Some(raw), 500)?.len() as i64)
+    }
+
     pub fn mark_inbox_read(&self, id: InboxItemId) -> ServiceResult<()> {
         self.store.mark_inbox_read(id)?;
         Ok(())

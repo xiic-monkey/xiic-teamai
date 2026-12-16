@@ -1506,6 +1506,10 @@ impl McpServer {
             .team
             .inbox_filtered_kinds(unread_only, kind, limit)
             .map_err(|e| e.to_string())?;
+        let unread_count = self
+            .team
+            .unread_count_filtered(kind)
+            .map_err(|e| e.to_string())?;
         let rows: Vec<Value> = items
             .iter()
             .map(|i| {
@@ -1518,7 +1522,11 @@ impl McpServer {
                 })
             })
             .collect();
-        Ok(json!({ "count": rows.len(), "items": rows }))
+        Ok(json!({
+            "count": rows.len(),
+            "unread_count": unread_count,
+            "items": rows
+        }))
     }
 
     fn inbox_read(&self, args: &Value) -> Result<Value, String> {

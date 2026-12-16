@@ -2480,6 +2480,7 @@ fn 收件箱支持按类型筛选工具() {
     assert_eq!(listed["isError"], false, "{}", text_of(&listed));
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 1);
+    assert_eq!(listed["unread_count"], 1);
     assert_eq!(listed["items"][0]["title"], "逾期通知");
     assert_eq!(listed["items"][0]["kind_key"], "overdue");
     let multi = call(
@@ -2489,6 +2490,7 @@ fn 收件箱支持按类型筛选工具() {
     );
     let multi: Value = serde_json::from_str(&text_of(&multi)).unwrap();
     assert_eq!(multi["count"], 2);
+    assert_eq!(multi["unread_count"], 2);
 
     let marked = call(
         &server,

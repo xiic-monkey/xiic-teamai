@@ -3875,6 +3875,28 @@ async fn 收件箱支持按类型筛选() {
 
     let res = s
         .client
+        .get(format!("{}/api/inbox/unread_count", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "assigned,overdue")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["count"], 2);
+    let res = s
+        .client
+        .get(format!("{}/api/inbox/unread_count", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "overdue")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["count"], 1);
+
+    let res = s
+        .client
         .post(format!("{}/api/inbox/read_all", s.base))
         .bearer_auth(TOKEN)
         .query(&[("kind", "overdue")])

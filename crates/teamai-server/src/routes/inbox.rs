@@ -33,8 +33,13 @@ pub async fn list(
     )?))
 }
 
-pub async fn unread_count(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "count": st.team.unread_count()? })))
+pub async fn unread_count(
+    State(st): State<AppState>,
+    Query(q): Query<InboxQuery>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(json!({
+        "count": st.team.unread_count_filtered(non_empty(&q.kind))?
+    })))
 }
 
 pub async fn read(
