@@ -167,6 +167,22 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     // 管理对象：两种后端都应可用
     take(backend, &["agent", "new", "小码", "--provider", "mcode", "--concurrency", "5"], &mut runs, &mut ids);
     take(backend, &["agent", "ls"], &mut runs, &mut ids);
+    take(backend, &["agent", "new", "临时码", "--provider", "mcode"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["agent", "edit", "临时码", "--name", "临时改", "--model", "demo", "--concurrency", "2", "--disable"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["agent", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["agent", "edit", "临时改", "--enable", "--model", "none", "--concurrency", "4"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["agent", "ls"], &mut runs, &mut ids);
+    take(backend, &["agent", "rm", "临时改"], &mut runs, &mut ids);
     take(backend, &["project", "new", "项目甲", "PJ"], &mut runs, &mut ids);
     take(backend, &["project", "ls"], &mut runs, &mut ids);
     take(
@@ -211,12 +227,30 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["label", "new", "紧急", "--color", "#ff0000"], &mut runs, &mut ids);
     take(backend, &["label", "ls"], &mut runs, &mut ids);
     let label_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["label", "new", "临时", "--color", "#111111"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["label", "edit", "临时", "--name", "临时改", "--color", "#222222"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["label", "ls"], &mut runs, &mut ids);
+    take(backend, &["label", "rm", "临时改"], &mut runs, &mut ids);
     take(backend, &["issue", "label-add", "1", "紧急"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "label-rm", "1", "紧急"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["label", "rm", label_id.as_str()], &mut runs, &mut ids);
     take(backend, &["skill", "new", "写码", "--body", "只用 Rust"], &mut runs, &mut ids);
+    take(backend, &["skill", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["skill", "edit", "写码", "--desc", "Rust 约定", "--tags", "rust,backend", "--disable"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["skill", "ls"], &mut runs, &mut ids);
+    take(backend, &["skill", "enable", "写码"], &mut runs, &mut ids);
     take(backend, &["skill", "ls"], &mut runs, &mut ids);
     take(
         backend,
@@ -355,6 +389,33 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut runs,
         &mut ids,
     );
+    take(backend, &["autopilot", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["autopilot", "new", "临时巡检", "--prompt", "看构建", "--cron", "0 9 * * *", "--project", "PJ"],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "autopilot",
+            "edit",
+            "临时巡检",
+            "--name",
+            "临时巡检改",
+            "--cron",
+            "30 8 * * *",
+            "--project",
+            "none",
+            "--disable",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["autopilot", "ls"], &mut runs, &mut ids);
+    take(backend, &["autopilot", "enable", "临时巡检改"], &mut runs, &mut ids);
+    take(backend, &["autopilot", "rm", "临时巡检改"], &mut runs, &mut ids);
     take(backend, &["autopilot", "ls"], &mut runs, &mut ids);
     let auto_id = ids.last().cloned().unwrap_or_default();
     take(backend, &["autopilot", "fire", auto_id.as_str()], &mut runs, &mut ids);

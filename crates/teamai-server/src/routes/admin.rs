@@ -59,7 +59,8 @@ pub async fn create_agent(
 pub struct PatchAgent {
     pub name: Option<String>,
     pub provider: Option<String>,
-    pub model: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub model: Option<Option<String>>,
     pub system_prompt: Option<String>,
     pub max_concurrency: Option<u32>,
     /// idle / busy / offline / disabled
@@ -86,7 +87,7 @@ pub async fn update_agent(
         agent.provider = provider;
     }
     if let Some(model) = req.model {
-        agent.model = Some(model);
+        agent.model = model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     }
     if let Some(prompt) = req.system_prompt {
         agent.system_prompt = prompt;

@@ -338,6 +338,21 @@ impl Ctx {
         }
     }
 
+    pub fn update_agent(&self, agent: Agent) -> CliResult<Agent> {
+        match self {
+            Self::Local(t) => {
+                let status = agent.status;
+                let saved = t.update_agent(agent)?;
+                if saved.status != status {
+                    Ok(t.set_agent_status(saved.id, status)?)
+                } else {
+                    Ok(saved)
+                }
+            }
+            Self::Remote(r) => r.update_agent(agent),
+        }
+    }
+
     pub fn create_project(
         &self,
         name: &str,
@@ -479,6 +494,13 @@ impl Ctx {
         }
     }
 
+    pub fn update_label(&self, label: teamai_core::issue::Label) -> CliResult<teamai_core::issue::Label> {
+        match self {
+            Self::Local(t) => Ok(t.update_label(label)?),
+            Self::Remote(r) => r.update_label(label),
+        }
+    }
+
     pub fn create_skill(&self, name: &str, body: &str) -> CliResult<teamai_core::org::Skill> {
         match self {
             Self::Local(t) => {
@@ -489,6 +511,34 @@ impl Ctx {
                 ))?)
             }
             Self::Remote(r) => r.create_skill(name, body),
+        }
+    }
+
+    pub fn update_skill(&self, skill: teamai_core::org::Skill) -> CliResult<teamai_core::org::Skill> {
+        match self {
+            Self::Local(t) => Ok(t.update_skill(skill)?),
+            Self::Remote(r) => r.update_skill(skill),
+        }
+    }
+
+    pub fn delete_skill(&self, id: teamai_core::ids::SkillId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_skill(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_skill(id),
+        }
+    }
+
+    pub fn set_skill_enabled(
+        &self,
+        id: teamai_core::ids::SkillId,
+        enabled: bool,
+    ) -> CliResult<teamai_core::org::Skill> {
+        match self {
+            Self::Local(t) => Ok(t.set_skill_enabled(id, enabled)?),
+            Self::Remote(r) => r.set_skill_enabled(id, enabled),
         }
     }
 
@@ -530,6 +580,26 @@ impl Ctx {
             Self::Remote(r) => r.create_autopilot(
                 name, prompt, cron_expr, webhook, project_id, agent_id, squad_id,
             ),
+        }
+    }
+
+    pub fn update_autopilot(
+        &self,
+        auto: teamai_core::automation::Autopilot,
+    ) -> CliResult<teamai_core::automation::Autopilot> {
+        match self {
+            Self::Local(t) => Ok(t.update_autopilot(auto)?),
+            Self::Remote(r) => r.update_autopilot(auto),
+        }
+    }
+
+    pub fn delete_autopilot(&self, id: teamai_core::ids::AutopilotId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_autopilot(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_autopilot(id),
         }
     }
 
@@ -1154,6 +1224,35 @@ pub fn find_label(ctx: &Ctx, key: &str) -> CliResult<teamai_core::issue::Label> 
         .into_iter()
         .find(|l| l.name == key)
         .ok_or_else(|| format!("找不到标签 {key}").into())
+}
+
+pub fn find_skill(ctx: &Ctx, key: &str) -> CliResult<teamai_core::org::Skill> {
+    let skills = ctx.skills()?;
+    if let Ok(id) = key.parse::<teamai_core::ids::SkillId>()
+        && let Some(skill) = skills.iter().find(|s| s.id == id)
+    {
+        return Ok(skill.clone());
+    }
+    skills
+        .into_iter()
+        .find(|s| s.name == key)
+        .ok_or_else(|| format!("找不到技能 {key}").into())
+}
+
+pub fn find_autopilot(
+    ctx: &Ctx,
+    key: &str,
+) -> CliResult<teamai_core::automation::Autopilot> {
+    let autos = ctx.autopilots()?;
+    if let Ok(id) = key.parse::<teamai_core::ids::AutopilotId>()
+        && let Some(auto) = autos.iter().find(|a| a.id == id)
+    {
+        return Ok(auto.clone());
+    }
+    autos
+        .into_iter()
+        .find(|a| a.name == key)
+        .ok_or_else(|| format!("找不到 Autopilot {key}").into())
 }
 
 /// 指定了名字就用它，否则挑第一个空闲的。

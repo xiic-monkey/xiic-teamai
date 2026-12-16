@@ -10,6 +10,7 @@
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；标题/描述/优先级/截止/预估可经桌面端「编辑任务」、CLI `issue edit`、HTTP PATCH、MCP `teamai_issue_update` 修改；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |
+| 管理对象 CLI 对齐 | 智能体 `agent edit`（模型/并发/启停/runtime）、标签 `label edit/rm`、技能 `skill edit/enable/disable/rm`、Autopilot `autopilot edit/enable/disable/rm` 均支持本机与 `--server` 一致行为 |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
@@ -81,7 +82,18 @@ teamai issue edit 1 --title "修登录超时" --body "复现步骤..." --priorit
 
 # 智能体
 teamai agent new 小码 --provider mcode [--model ...] [--concurrency 2] [--runtime <运行时id|local>]
+teamai agent edit 小码 --model gpt-x --concurrency 3 --disable
+teamai agent edit 小码 --enable
 teamai agent ls
+
+# 标签与技能
+teamai label new 紧急 --color "#ff0000"
+teamai label edit 紧急 --name 很急 --color "#ff8800"
+teamai label rm 很急
+teamai skill new 写码 --body "只用 Rust"
+teamai skill edit 写码 --desc "Rust 约定" --tags rust,backend --disable
+teamai skill enable 写码
+teamai skill rm 写码
 
 # 项目与文档
 teamai project new "团队工作台" TEAM --desc "核心产品" --repo https://github.com/acme/teamai --branch main
@@ -112,6 +124,9 @@ teamai squad new 后端组 --leader 我 --desc "服务端"
 teamai squad add-member 后端组 小码
 teamai autopilot new 每日巡检 --prompt "检查构建失败" --cron "0 9 * * *"
 teamai autopilot new 外部通知 --prompt "处理外部事件" --webhook
+teamai autopilot edit 每日巡检 --cron "30 8 * * *" --project MAIN --disable
+teamai autopilot enable 每日巡检
+teamai autopilot rm <autopilot id>
 teamai autopilot fire <autopilot id>
 teamai autopilot fires <autopilot id> [--limit 10]
 

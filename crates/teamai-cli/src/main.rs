@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind};
-use teamai_core::ids::{ChannelId, IntegrationId, LabelId, MemberId, RuntimeId};
+use teamai_core::ids::{ChannelId, IntegrationId, MemberId, RuntimeId};
 use teamai_core::issue::{Issue, IssuePriority, RelationKind};
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
@@ -1067,6 +1067,60 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
             }
             Ok(())
         }
+        "edit" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai agent edit <名字|id> [--name 名字] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时id|local] [--enable|--disable]")?;
+            let mut agent = backend::find_agent(ctx, &id)?;
+            if let Some(name) = args.opt("--name") {
+                agent.name = name;
+            }
+            if let Some(provider) = args.opt("--provider") {
+                agent.provider = provider;
+            }
+            if let Some(model) = args.opt("--model") {
+                agent.model = if model.is_empty() || model == "none" || model == "-" {
+                    None
+                } else {
+                    Some(model)
+                };
+            }
+            if let Some(prompt) = args.opt("--prompt") {
+                agent.system_prompt = prompt;
+            }
+            if let Some(raw) = args.opt("--concurrency") {
+                agent.max_concurrency = raw
+                    .parse::<u32>()
+                    .map_err(|_| format!("并发数必须是正整数：{raw}"))?
+                    .max(1);
+            }
+            if let Some(raw) = args.opt("--runtime") {
+                agent.runtime_id = match raw.as_str() {
+                    "" | "local" | "本机" | "none" | "-" => None,
+                    other => Some(
+                        other
+                            .parse::<RuntimeId>()
+                            .map_err(|_| format!("无法解析的运行时编号：{other}"))?,
+                    ),
+                };
+            }
+            if args.has("--disable") {
+                agent.status = teamai_core::agent::AgentStatus::Disabled;
+            } else if args.has("--enable")
+                && agent.status == teamai_core::agent::AgentStatus::Disabled
+            {
+                agent.status = teamai_core::agent::AgentStatus::Idle;
+            }
+            let saved = ctx.update_agent(agent)?;
+            println!(
+                "{}  {}  {}  {}",
+                saved.id,
+                saved.name,
+                saved.status.label(),
+                saved.provider
+            );
+            Ok(())
+        }
         "rm" | "delete" => {
             let id = args.pos(0).ok_or("用法：teamai agent rm <id>")?;
             let agent = backend::find_agent(ctx, &id)?;
@@ -1519,9 +1573,27 @@ fn cmd_label(ctx: &Ctx, raw: &[String]) -> CliResult {
             }
             Ok(())
         }
+        "edit" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai label edit <名字|id> [--name 名字] [--color #rrggbb]")?;
+            let mut label = backend::find_label(ctx, &key)?;
+            if let Some(name) = args.opt("--name") {
+                label.name = name;
+            }
+            if let Some(color) = args.opt("--color") {
+                label.color = color;
+            }
+            let saved = ctx.update_label(label)?;
+            println!("{}  {}  {}", saved.id, saved.name, saved.color);
+            Ok(())
+        }
         "rm" => {
-            let id: LabelId = args.pos(0).ok_or("用法：teamai label rm <id>")?.parse()?;
-            ctx.delete_label(id)?;
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai label rm <名字|id>")?;
+            let label = backend::find_label(ctx, &key)?;
+            ctx.delete_label(label.id)?;
             println!("已删除");
             Ok(())
         }
@@ -1555,6 +1627,65 @@ fn cmd_skill(ctx: &Ctx, raw: &[String]) -> CliResult {
                     if s.enabled { "" } else { "（停用）" }
                 );
             }
+            Ok(())
+        }
+        "edit" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]")?;
+            let mut skill = backend::find_skill(ctx, &key)?;
+            if let Some(name) = args.opt("--name") {
+                skill.name = name;
+            }
+            if let Some(desc) = args.opt("--desc") {
+                skill.description = desc;
+            }
+            if let Some(body) = args.opt("--body") {
+                skill.body = body;
+            }
+            if let Some(raw) = args.opt("--tags") {
+                skill.tags = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            if args.has("--disable") {
+                skill.enabled = false;
+            } else if args.has("--enable") {
+                skill.enabled = true;
+            }
+            let saved = ctx.update_skill(skill)?;
+            println!(
+                "{}  {}  {}",
+                saved.id,
+                saved.name,
+                if saved.enabled { "启用" } else { "停用" }
+            );
+            Ok(())
+        }
+        "enable" | "disable" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai skill enable|disable <名字|id>")?;
+            let skill = backend::find_skill(ctx, &key)?;
+            let saved = ctx.set_skill_enabled(skill.id, sub == "enable")?;
+            println!(
+                "{}  {}  {}",
+                saved.id,
+                saved.name,
+                if saved.enabled { "启用" } else { "停用" }
+            );
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai skill rm <名字|id>")?;
+            let skill = backend::find_skill(ctx, &key)?;
+            ctx.delete_skill(skill.id)?;
+            println!("已删除技能 {}", skill.name);
             Ok(())
         }
         other => Err(format!("未知子命令：skill {other}").into()),
@@ -1772,6 +1903,104 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
                     a.cron_expr.unwrap_or_default()
                 );
             }
+            Ok(())
+        }
+        "edit" => {
+            let key = args.pos(0).ok_or(
+                "用法：teamai autopilot edit <id|名字> [--name N] [--prompt P] [--cron C|none] [--webhook|--manual] [--project 短码|none] [--agent 名字|none] [--squad 小队|none] [--enable|--disable]",
+            )?;
+            let mut auto = backend::find_autopilot(ctx, &key)?;
+            if let Some(name) = args.opt("--name") {
+                auto.name = name;
+            }
+            if let Some(prompt) = args.opt("--prompt") {
+                auto.prompt = prompt;
+            }
+            let cron = args.opt("--cron");
+            let webhook = args.has("--webhook");
+            let manual = args.has("--manual");
+            if cron.is_some() && (webhook || manual) {
+                return Err("--cron 与 --webhook / --manual 不能同时给".into());
+            }
+            if webhook && manual {
+                return Err("--webhook 与 --manual 不能同时给".into());
+            }
+            if let Some(c) = cron {
+                if c.is_empty() || c == "none" || c == "-" {
+                    auto.cron_expr = None;
+                    if auto.trigger == teamai_core::automation::TriggerKind::Cron {
+                        auto.trigger = teamai_core::automation::TriggerKind::Manual;
+                    }
+                } else {
+                    auto.trigger = teamai_core::automation::TriggerKind::Cron;
+                    auto.cron_expr = Some(c);
+                }
+            }
+            if webhook {
+                auto.trigger = teamai_core::automation::TriggerKind::Webhook;
+            }
+            if manual {
+                auto.trigger = teamai_core::automation::TriggerKind::Manual;
+            }
+            if let Some(raw) = args.opt("--project") {
+                auto.project_id = if raw.is_empty() || raw == "none" || raw == "-" {
+                    None
+                } else {
+                    Some(backend::find_project(ctx, &raw)?.id)
+                };
+            }
+            if let Some(raw) = args.opt("--agent") {
+                auto.agent_id = if raw.is_empty() || raw == "none" || raw == "-" {
+                    None
+                } else {
+                    Some(backend::find_agent(ctx, &raw)?.id)
+                };
+            }
+            if let Some(raw) = args.opt("--squad") {
+                auto.squad_id = if raw.is_empty() || raw == "none" || raw == "-" {
+                    None
+                } else {
+                    Some(backend::find_squad(ctx, &raw)?.id)
+                };
+            }
+            if args.has("--disable") {
+                auto.enabled = false;
+            } else if args.has("--enable") {
+                auto.enabled = true;
+            }
+            let saved = ctx.update_autopilot(auto)?;
+            println!(
+                "{}  {}  {}{}  {}",
+                saved.id,
+                saved.name,
+                saved.trigger.label(),
+                if saved.enabled { "" } else { "（停用）" },
+                saved.cron_expr.unwrap_or_default()
+            );
+            Ok(())
+        }
+        "enable" | "disable" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai autopilot enable|disable <id|名字>")?;
+            let mut auto = backend::find_autopilot(ctx, &key)?;
+            auto.enabled = sub == "enable";
+            let saved = ctx.update_autopilot(auto)?;
+            println!(
+                "{}  {}  {}",
+                saved.id,
+                saved.name,
+                if saved.enabled { "启用" } else { "停用" }
+            );
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai autopilot rm <id|名字>")?;
+            let auto = backend::find_autopilot(ctx, &key)?;
+            ctx.delete_autopilot(auto.id)?;
+            println!("已删除 Autopilot {}", auto.name);
             Ok(())
         }
         "fire" => {
@@ -2268,6 +2497,7 @@ fn print_help() {
 
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
+  agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls
 
   project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]
@@ -2292,8 +2522,9 @@ fn print_help() {
   channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat> [--room 群] [--enable]
   channel ls | channel edit <id> [--name] [--kind] [--room] [--enable|--disable]
   channel rm <id>
-  label new|ls|rm
-  skill new <名字> --body <正文> | skill ls
+  label new <名字> [--color #fff] | label ls | label edit <名字|id> [--name N] [--color C] | label rm <名字|id>
+  skill new <名字> --body <正文> | skill ls | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
+  skill enable|disable <名字|id> | skill rm <名字|id>
   squad new <名字> [--desc 描述] [--leader 成员]
   squad ls | squad show <小队>
   squad edit <小队> [--name 名字] [--desc 描述] [--leader 成员|none]
@@ -2301,7 +2532,8 @@ fn print_help() {
   squad add-member <小队> <成员> | squad rm-member <小队> <成员>
   squad dispatch <小队> <KEY>      把任务交给小队（队长是智能体则立刻派活）
   autopilot new <名字> --prompt P [--cron "0 9 * * *" | --webhook] [--agent 名字] [--project 短码] [--squad 小队]
-  autopilot ls | autopilot fire <id> | autopilot fires <id> [--limit N]
+  autopilot edit <id|名字> [--name N] [--prompt P] [--cron C|none] [--webhook|--manual] [--project 短码|none] [--agent 名字|none] [--squad 小队|none] [--enable|--disable]
+  autopilot ls | autopilot enable|disable <id|名字> | autopilot rm <id|名字> | autopilot fire <id> | autopilot fires <id> [--limit N]
   chat new <标题>
   chat ls
   chat send <会话id> <正文>

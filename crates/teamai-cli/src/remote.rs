@@ -345,6 +345,19 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn update_agent(&self, agent: Agent) -> CliResult<Agent> {
+        let body = json!({
+            "name": agent.name,
+            "provider": agent.provider,
+            "model": agent.model,
+            "system_prompt": agent.system_prompt,
+            "max_concurrency": agent.max_concurrency,
+            "status": agent.status,
+            "runtime_id": agent.runtime_id.map(|r| r.to_string()),
+        });
+        self.block(self.patch(&format!("/api/agents/{}", agent.id), body))
+    }
+
     pub fn create_project(
         &self,
         name: &str,
@@ -471,6 +484,11 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn update_label(&self, label: teamai_core::issue::Label) -> CliResult<teamai_core::issue::Label> {
+        let body = json!({ "name": label.name, "color": label.color });
+        self.block(self.patch(&format!("/api/labels/{}", label.id), body))
+    }
+
     pub fn create_skill(
         &self,
         name: &str,
@@ -478,6 +496,39 @@ impl Remote {
     ) -> CliResult<teamai_core::org::Skill> {
         let payload = json!({ "name": name, "body": body });
         self.block(self.post("/api/skills", payload))
+    }
+
+    pub fn update_skill(&self, skill: teamai_core::org::Skill) -> CliResult<teamai_core::org::Skill> {
+        let payload = json!({
+            "name": skill.name,
+            "description": skill.description,
+            "body": skill.body,
+            "enabled": skill.enabled,
+        });
+        self.block(self.patch(&format!("/api/skills/{}", skill.id), payload))
+    }
+
+    pub fn delete_skill(&self, id: teamai_core::ids::SkillId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/skills/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn set_skill_enabled(
+        &self,
+        id: teamai_core::ids::SkillId,
+        enabled: bool,
+    ) -> CliResult<teamai_core::org::Skill> {
+        self.block(self.patch(
+            &format!("/api/skills/{id}"),
+            json!({ "enabled": enabled }),
+        ))
     }
 
     pub fn autopilots(&self) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
@@ -510,6 +561,41 @@ impl Remote {
             "squad_id": squad_id.map(|s| s.to_string()),
         });
         self.block(self.post("/api/autopilots", body))
+    }
+
+    pub fn update_autopilot(
+        &self,
+        auto: teamai_core::automation::Autopilot,
+    ) -> CliResult<teamai_core::automation::Autopilot> {
+        let mut body = json!({
+            "name": auto.name,
+            "prompt": auto.prompt,
+            "trigger": auto.trigger,
+            "project_id": auto.project_id.map(|p| p.to_string()).unwrap_or_default(),
+            "agent_id": auto.agent_id.map(|a| a.to_string()).unwrap_or_default(),
+            "assignee": auto.assignee.map(|m| m.to_string()).unwrap_or_default(),
+            "squad_id": auto.squad_id.map(|s| s.to_string()).unwrap_or_default(),
+            "enabled": auto.enabled,
+        });
+        if let Some(cron) = &auto.cron_expr {
+            body["cron_expr"] = json!(cron);
+        }
+        if let Some(secret) = &auto.webhook_secret {
+            body["webhook_secret"] = json!(secret);
+        }
+        self.block(self.patch(&format!("/api/autopilots/{}", auto.id), body))
+    }
+
+    pub fn delete_autopilot(&self, id: teamai_core::ids::AutopilotId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/autopilots/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
     }
 
     pub fn fire_autopilot(&self, id: teamai_core::ids::AutopilotId) -> CliResult<Option<IssueId>> {
