@@ -3061,6 +3061,106 @@ async fn dingtalk入站验签与转任务() {
 }
 
 #[tokio::test]
+async fn telegram入站校验与转任务() {
+    use teamai_core::integration::ChannelKind;
+
+    let s = start("telegram-inbound").await;
+    let mut channel = create_channel(
+        &s,
+        ChannelKind::Telegram,
+        "Telegram 入站",
+        Some("1001".into()),
+        json!({"webhook_secret": "tg-secret", "token": "bot-token"}),
+    )
+    .await;
+    channel.enabled = true;
+    let channel = s.team.update_channel(channel).unwrap();
+    let url = format!("{}/webhooks/channels/{}/telegram", s.base, channel.id);
+
+    let body = json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 10,
+            "chat": {"id": 1001},
+            "text": "Telegram 来的任务"
+        }
+    })
+    .to_string();
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Telegram-Bot-Api-Secret-Token", "tg-secret")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], false);
+    assert_eq!(payload["title"], "Telegram 来的任务");
+    let count = s
+        .team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .len();
+    assert_eq!(count, 1);
+
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Telegram-Bot-Api-Secret-Token", "wrong")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let other_chat = json!({
+        "message": {"chat": {"id": 9999}, "text": "别的会话"}
+    })
+    .to_string();
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Telegram-Bot-Api-Secret-Token", "tg-secret")
+        .body(other_chat)
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(
+        s.team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .len(),
+        count
+    );
+
+    let photo = json!({
+        "message": {"chat": {"id": 1001}, "photo": [{"file_id": "f1"}]}
+    })
+    .to_string();
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Telegram-Bot-Api-Secret-Token", "tg-secret")
+        .body(photo)
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(
+        s.team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .len(),
+        count
+    );
+}
+
+#[tokio::test]
 async fn 多平台渠道出站格式() {
     use teamai_core::integration::ChannelKind as K;
 

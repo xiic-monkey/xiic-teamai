@@ -52,6 +52,7 @@ mod relation;
 mod remote;
 mod slack;
 mod skill_sync;
+mod telegram;
 mod token;
 mod usage;
 mod workspace;

@@ -162,6 +162,26 @@ pub async fn ingest_dingtalk(
     )?))
 }
 
+/// POST /webhooks/channels/{id}/telegram
+///
+/// Telegram Bot Webhook：校验 `X-Telegram-Bot-Api-Secret-Token`，
+/// 文本消息转任务；配置了 `room` 时只接收该 chat_id。
+pub async fn ingest_telegram(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    let raw = std::str::from_utf8(&body)
+        .map_err(|_| ApiError::bad_request("Telegram 请求体不是合法 UTF-8"))?;
+    let secret = headers
+        .get("x-telegram-bot-api-secret-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    Ok(Json(st.team.ingest_telegram_update(id, secret, raw)?))
+}
+
 /// POST /webhooks/pull-requests/{key}/{number}
 ///
 /// 外部代码托管平台（或 CI）更新任务关联 PR 的状态。密钥取 PR 关联集成的

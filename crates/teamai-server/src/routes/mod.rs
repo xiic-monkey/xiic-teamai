@@ -257,6 +257,10 @@ pub fn app(state: AppState) -> Router {
             post(webhook::ingest_dingtalk),
         )
         .route(
+            "/webhooks/channels/{id}/telegram",
+            post(webhook::ingest_telegram),
+        )
+        .route(
             "/webhooks/pull-requests/{key}/{number}",
             post(webhook::sync_pull_request),
         )
