@@ -4005,6 +4005,20 @@ async fn 任务列表支持按多个标签筛选() {
         .unwrap();
     let body: Value = res.json().await.unwrap();
     assert_eq!(body.as_array().unwrap().len(), 2);
+
+    s.team.create_issue(NewIssue::new("无标签任务")).unwrap();
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("unlabeled", "1")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let unlabeled = body.as_array().unwrap();
+    assert_eq!(unlabeled.len(), 1, "{body}");
+    assert_eq!(unlabeled[0]["title"], "无标签任务");
 }
 
 #[tokio::test]

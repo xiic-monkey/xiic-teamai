@@ -239,6 +239,9 @@ impl McpServer {
         if args.get("overdue").and_then(Value::as_bool) == Some(true) {
             filter.overdue = true;
         }
+        if args.get("unlabeled").and_then(Value::as_bool) == Some(true) {
+            filter.unlabeled = true;
+        }
         if let Some(raw) = args.get("sort").and_then(Value::as_str) {
             filter.sort = teamai_store::IssueSort::parse(raw).ok_or_else(|| {
                 format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）")
@@ -3753,6 +3756,7 @@ fn tool_list() -> Value {
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
                     "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},
+                    "unlabeled": {"type": "boolean", "description": "只看没有任何标签的任务"},
                     "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
                     "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）"},

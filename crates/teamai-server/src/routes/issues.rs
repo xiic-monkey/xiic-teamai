@@ -43,6 +43,8 @@ pub struct IssueQuery {
     pub open_only: Option<String>,
     /// 只看已逾期且未关闭的任务
     pub overdue: Option<String>,
+    /// 只看没有任何标签的任务
+    pub unlabeled: Option<String>,
     /// 排序：board（默认）/ priority / due / created / updated
     pub sort: Option<String>,
     pub limit: Option<usize>,
@@ -119,6 +121,7 @@ impl IssueQuery {
         filter.search = non_empty(&self.search).map(|s| s.to_string());
         filter.open_only = flag(self.open_only.as_deref());
         filter.overdue = flag(self.overdue.as_deref());
+        filter.unlabeled = flag(self.unlabeled.as_deref());
         if let Some(raw) = non_empty(&self.sort) {
             filter.sort = IssueSort::parse(raw).ok_or_else(|| {
                 ApiError::bad_request(format!(

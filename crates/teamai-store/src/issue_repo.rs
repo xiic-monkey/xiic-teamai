@@ -71,6 +71,8 @@ pub struct IssueFilter {
     pub parent: Option<IssueId>,
     /// 只看没有负责人的任务（与 `assignee` 互斥，优先于 assignee）。
     pub unassigned: bool,
+    /// 只看没有任何标签的任务。
+    pub unlabeled: bool,
     pub priority: Option<teamai_core::issue::IssuePriority>,
     /// 按标签过滤；多个标签需全部命中
     pub label_ids: Vec<LabelId>,
@@ -599,6 +601,11 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     }
     if filter.priority.is_some() {
         sql.push_str(" AND i.priority = ?");
+    }
+    if filter.unlabeled {
+        sql.push_str(
+            " AND NOT EXISTS (SELECT 1 FROM issue_labels l WHERE l.issue_id = i.id)",
+        );
     }
     for _ in &filter.label_ids {
         sql.push_str(

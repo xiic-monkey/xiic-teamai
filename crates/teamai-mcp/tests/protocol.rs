@@ -2275,6 +2275,17 @@ fn 任务列表支持按多个标签筛选工具() {
     let single = call(&server, "teamai_issue_list", json!({"label": "紧急"}));
     let single: Value = serde_json::from_str(&text_of(&single)).unwrap();
     assert_eq!(single["count"], 2);
+    team.create_issue(teamai_service::NewIssue::new("无标签任务"))
+        .unwrap();
+    let unlabeled = call(
+        &server,
+        "teamai_issue_list",
+        json!({"unlabeled": true}),
+    );
+    assert_eq!(unlabeled["isError"], false, "{}", text_of(&unlabeled));
+    let unlabeled: Value = serde_json::from_str(&text_of(&unlabeled)).unwrap();
+    assert_eq!(unlabeled["count"], 1);
+    assert_eq!(unlabeled["issues"][0]["title"], "无标签任务");
     let bad = call(&server, "teamai_issue_list", json!({"label": "不存在"}));
     assert_eq!(bad["isError"], true);
 }

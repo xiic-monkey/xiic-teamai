@@ -3343,6 +3343,10 @@ impl Workbench {
                 if issue.assignee.is_some() {
                     return false;
                 }
+            } else if f == "unlabeled" {
+                if !issue.labels.is_empty() {
+                    return false;
+                }
             }
         }
         true

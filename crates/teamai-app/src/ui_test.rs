@@ -1001,6 +1001,10 @@ fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
             this.filters.insert(format!("lb:{}", label.id));
             assert!(this.is_visible(&labeled, cx));
             assert!(!this.is_visible(&plain, cx));
+            this.filters.clear();
+            this.filters.insert("unlabeled".into());
+            assert!(!this.is_visible(&labeled, cx));
+            assert!(this.is_visible(&plain, cx));
         });
     });
     重画(&mut vcx);

@@ -956,6 +956,9 @@ impl Remote {
         if filter.offset > 0 {
             pairs.push(("offset".into(), filter.offset.to_string()));
         }
+        if filter.unlabeled {
+            pairs.push(("unlabeled".into(), "1".into()));
+        }
         let fut = async {
             let res = self
                 .auth(self.client.get(self.url("/api/issues")).query(&pairs))
