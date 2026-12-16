@@ -25,7 +25,7 @@ use teamai_core::ids::IssueId;
 use teamai_core::integration::{ChannelKind, IntegrationKind};
 use teamai_core::issue::{Comment, Issue, IssuePriority};
 use teamai_core::org::{Member, Role};
-use teamai_core::project::AccessLevel;
+use teamai_core::project::{AccessLevel, DocSource};
 use teamai_core::workflow::StateCategory;
 use teamai_service::PendingPermission;
 
@@ -2298,10 +2298,17 @@ impl Workbench {
                         .child(section_label("父任务", p))
                         .child(
                             div()
+                                .id(ElementId::from(format!("detail-parent-{}", pid)))
                                 .flex()
                                 .items_center()
                                 .gap(px(ui::SP_2))
                                 .py(px(3.))
+                                .rounded(px(ui::RADIUS - 4.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.hover))
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.open_search_issue(pid, cx);
+                                }))
                                 .child(
                                     div()
                                         .text_xs()
@@ -2323,6 +2330,7 @@ impl Workbench {
                     col = col.child(section_label("子任务", p));
                     for child in self.subtasks.clone() {
                         let key = self.issue_key(&child);
+                        let child_id = child.id;
                         let state_name = self
                             .states
                             .iter()
@@ -2331,10 +2339,17 @@ impl Workbench {
                             .unwrap_or_default();
                         col = col.child(
                             div()
+                                .id(ElementId::from(format!("detail-subtask-{}", child_id)))
                                 .flex()
                                 .items_center()
                                 .gap(px(ui::SP_2))
                                 .py(px(3.))
+                                .rounded(px(ui::RADIUS - 4.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.hover))
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.open_search_issue(child_id, cx);
+                                }))
                                 .child(
                                     div()
                                         .text_xs()
@@ -4796,7 +4811,13 @@ impl Workbench {
                             (
                                 d.id.to_string(),
                                 d.title.clone(),
-                                format!("{key} · {preview}"),
+                                format!(
+                                    "{key} · {} · {preview}",
+                                    match d.source {
+                                        DocSource::Repo => "仓库同步",
+                                        DocSource::Local => "本地",
+                                    }
+                                ),
                             )
                         })
                         .collect(),
