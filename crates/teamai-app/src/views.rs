@@ -112,7 +112,12 @@ fn field_label(text: &str, p: &Palette) -> gpui_kit::AnyElement {
 /// 把 `#rrggbb` 解析成颜色。解析不了就退回中性色。
 fn parse_hex(hex: &str) -> u32 {
     let s = hex.trim().trim_start_matches('#');
-    u32::from_str_radix(s, 16).unwrap_or(0x8b8f96)
+    let expanded = if s.len() == 3 {
+        s.chars().flat_map(|c| [c, c]).collect::<String>()
+    } else {
+        s.to_string()
+    };
+    u32::from_str_radix(&expanded, 16).unwrap_or(0x8b8f96)
 }
 
 /// 管理对象的稳定标识，用来做界面元素 id。
@@ -150,6 +155,22 @@ fn cat_color(cat: StateCategory, p: &Palette) -> Hsla {
         StateCategory::Done => p.ok,
         StateCategory::Backlog | StateCategory::Cancelled => p.neutral,
         StateCategory::Todo => p.text_2,
+    }
+}
+
+/// 状态列自定义颜色；格式非法时回落到类别默认色。
+pub(crate) fn state_color(
+    state: &teamai_core::workflow::WorkflowState,
+    p: &Palette,
+) -> Hsla {
+    let raw = state.color.trim();
+    let hex = raw.strip_prefix('#').unwrap_or("");
+    if (hex.len() == 3 || hex.len() == 6)
+        && hex.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        Hsla::from(rgb(parse_hex(raw)))
+    } else {
+        cat_color(state.category, p)
     }
 }
 
@@ -1496,7 +1517,7 @@ impl Workbench {
                 );
             }
 
-            let color = cat_color(state.category, p);
+            let color = state_color(state, p);
             let weak = cx.entity().downgrade();
             let state_id = state.id;
             columns.push(
@@ -1725,7 +1746,10 @@ impl Workbench {
 
         let state = self.state_of(issue.state_id).cloned();
         let category = state.as_ref().map(|s| s.category);
-        let color = category.map(|c| cat_color(c, p)).unwrap_or(p.neutral);
+        let color = state
+            .as_ref()
+            .map(|s| state_color(s, p))
+            .unwrap_or(p.neutral);
         let key = self.issue_key(&issue);
         let (prio_c, prio_t) = prio_color(issue.priority, p);
         let assignee = self
@@ -6034,6 +6058,27 @@ mod tests {
 
     fn palette() -> Palette {
         Palette::from_theme(&gpui_kit::component::Theme::default())
+    }
+
+    #[test]
+    fn 自定义状态列颜色生效() {
+        let p = palette();
+        let mut state = teamai_core::workflow::WorkflowState::new(
+            teamai_core::ids::WorkspaceId::new(),
+            "待办",
+            StateCategory::Todo,
+            1,
+        );
+        state.color = "#abc".into();
+        assert_eq!(
+            state_color(&state, &p),
+            Hsla::from(rgb(parse_hex("#abc")))
+        );
+        state.color = "not-a-color".into();
+        assert_eq!(
+            state_color(&state, &p),
+            cat_color(StateCategory::Todo, &p)
+        );
     }
 
     #[test]
