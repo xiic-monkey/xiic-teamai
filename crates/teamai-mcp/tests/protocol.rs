@@ -2362,3 +2362,23 @@ fn 任务列表支持按创建人筛选工具() {
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["issues"][0]["title"], "张三创建的");
 }
+
+#[test]
+fn 任务列表支持按父任务筛选工具() {
+    let (_team, server) = fixture("issue-parent-filter");
+    let parent = call(&server, "teamai_issue_create", json!({"title": "父任务"}));
+    assert_eq!(parent["isError"], false, "{}", text_of(&parent));
+    let child = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "子任务", "parent": "MAIN-1"}),
+    );
+    assert_eq!(child["isError"], false, "{}", text_of(&child));
+    let listed = call(&server, "teamai_issue_list", json!({"parent": "MAIN-1"}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["title"], "子任务");
+    let bad = call(&server, "teamai_issue_list", json!({"parent": "不存在"}));
+    assert_eq!(bad["isError"], true);
+}

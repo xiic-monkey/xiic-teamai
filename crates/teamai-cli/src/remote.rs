@@ -914,6 +914,9 @@ impl Remote {
         if let Some(c) = filter.creator {
             pairs.push(("creator".into(), c.to_string()));
         }
+        if let Some(p) = filter.parent {
+            pairs.push(("parent".into(), p.to_string()));
+        }
         if let Some(p) = filter.priority {
             pairs.push(("priority".into(), p.as_str().into()));
         }

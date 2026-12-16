@@ -30,6 +30,8 @@ pub struct IssueQuery {
     pub assignee: Option<String>,
     /// 创建人编号、名字或「我」
     pub creator: Option<String>,
+    /// 父任务编号或 KEY
+    pub parent: Option<String>,
     pub priority: Option<String>,
     /// 标签名字或编号
     pub label: Option<String>,
@@ -86,6 +88,12 @@ impl IssueQuery {
             filter.creator = Some(match team {
                 Some(team) => resolve_member(team, c)?,
                 None => parse_id::<MemberId>(c, "成员")?,
+            });
+        }
+        if let Some(p) = non_empty(&self.parent) {
+            filter.parent = Some(match team {
+                Some(team) => resolve_issue(team, p)?,
+                None => parse_id::<IssueId>(p, "父任务")?,
             });
         }
         if let Some(p) = non_empty(&self.priority) {

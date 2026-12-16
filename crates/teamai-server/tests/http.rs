@@ -3852,6 +3852,40 @@ async fn 任务列表支持按创建人筛选() {
 }
 
 #[tokio::test]
+async fn 任务列表支持按父任务筛选() {
+    let s = start("issue-parent-filter").await;
+    let parent = s.team.create_issue(NewIssue::new("父任务")).unwrap();
+    let mut child = NewIssue::new("子任务");
+    child.parent = Some(parent.id);
+    s.team.create_issue(child).unwrap();
+    s.team.create_issue(NewIssue::new("无关任务")).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("parent", parent.id.to_string())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{body}");
+    assert_eq!(issues[0]["title"], "子任务");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("parent", "不存在")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s
