@@ -423,6 +423,8 @@ pub struct Workbench {
     pub(crate) reviews: Vec<Review>,
     /// 当前选中任务的最近运行记录（最多 5 条）。
     pub(crate) recent_runs: Vec<Run>,
+    /// 正在查看日志的运行；None 表示最新一次运行。
+    pub(crate) view_run_id: Option<teamai_core::ids::RunId>,
     /// 设置页用量总览与分组聚合。
     pub(crate) usage_total: Usage,
     pub(crate) usage_agents: Vec<AgentUsage>,
@@ -494,6 +496,7 @@ impl Workbench {
             blockers: Vec::new(),
             reviews: Vec::new(),
             recent_runs: Vec::new(),
+            view_run_id: None,
             usage_total: Usage::default(),
             usage_agents: Vec::new(),
             usage_issues: Vec::new(),
@@ -695,6 +698,7 @@ impl Workbench {
             self.blockers.clear();
             self.reviews.clear();
             self.recent_runs.clear();
+            self.view_run_id = None;
             self.subtasks.clear();
             return;
         };
@@ -705,8 +709,18 @@ impl Workbench {
         self.blockers = self.team.open_blockers(id).unwrap_or_default();
         self.reviews = self.team.reviews(id).unwrap_or_default();
         self.recent_runs = self.team.runs(id, 5).unwrap_or_default();
+        if self
+            .view_run_id
+            .is_some_and(|rid| !self.recent_runs.iter().any(|r| r.id == rid))
+        {
+            self.view_run_id = None;
+        }
         self.subtasks = self.team.issue_children(id).unwrap_or_default();
-        let (logs, grew) = match &self.latest_run {
+        let viewed_run = self
+            .view_run_id
+            .and_then(|rid| self.recent_runs.iter().find(|r| r.id == rid).cloned())
+            .or_else(|| self.latest_run.clone());
+        let (logs, grew) = match &viewed_run {
             Some(run) => {
                 let logs = self.team.run_logs(run.id, 0, LOG_LIMIT).unwrap_or_default();
                 let grew = logs.len() > self.logs.len();
@@ -719,6 +733,20 @@ impl Workbench {
         if grew && self.follow_tail {
             self.log_scroll.scroll_to_bottom();
         }
+    }
+
+    /// 查看某次历史运行的日志并切到日志标签页。
+    pub(crate) fn view_run_logs(
+        &mut self,
+        run_id: teamai_core::ids::RunId,
+        cx: &mut Context<Self>,
+    ) {
+        self.view_run_id = Some(run_id);
+        self.detail_tab = DetailTab::Log;
+        self.logs.clear();
+        self.last_log_seq = 0;
+        self.reload_detail();
+        cx.notify();
     }
 
     fn state_of(&self, id: teamai_core::ids::StateId) -> Option<&WorkflowState> {
@@ -753,6 +781,7 @@ impl Workbench {
         self.logs.clear();
         self.last_log_seq = 0;
         self.follow_tail = true;
+        self.view_run_id = None;
         self.reload_detail();
     }
 
@@ -1738,6 +1767,7 @@ impl Workbench {
     pub(crate) fn open_search_issue(&mut self, id: IssueId, cx: &mut Context<Self>) {
         self.view = View::Board;
         self.detail_tab = DetailTab::Detail;
+        self.view_run_id = None;
         self.selected = Some(id);
         self.confirm_delete = None;
         self.logs.clear();

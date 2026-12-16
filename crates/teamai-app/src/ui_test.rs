@@ -1243,6 +1243,56 @@ fn 任务详情加载运行历史(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情可查看历史运行的日志(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("历史日志任务")).unwrap();
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .unwrap();
+    let now = teamai_core::time::now_ms();
+    let mut old_run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
+    old_run.started_at = now - 1_000;
+    team.store().insert_run(&old_run).unwrap();
+    team.store()
+        .append_log(
+            old_run.id,
+            teamai_core::exec::RunLogKind::Text,
+            &serde_json::json!({"text": "旧运行日志"}),
+        )
+        .unwrap();
+    let mut new_run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
+    new_run.started_at = now;
+    team.store().insert_run(&new_run).unwrap();
+    team.store()
+        .append_log(
+            new_run.id,
+            teamai_core::exec::RunLogKind::Text,
+            &serde_json::json!({"text": "新运行日志"}),
+        )
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.reload_detail();
+            assert_eq!(this.logs.len(), 1);
+            assert_eq!(this.logs[0].text(), Some("新运行日志"));
+            this.view_run_logs(old_run.id, cx);
+            assert_eq!(this.detail_tab, crate::DetailTab::Log);
+            assert_eq!(this.view_run_id, Some(old_run.id));
+            assert_eq!(this.logs.len(), 1);
+            assert_eq!(this.logs[0].text(), Some("旧运行日志"));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 设置页用量展示按智能体与任务聚合(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("用量任务")).unwrap();

@@ -2805,6 +2805,8 @@ impl Workbench {
                 if !self.recent_runs.is_empty() {
                     col = col.child(section_label("运行历史", p));
                     for run in &self.recent_runs {
+                        let run_id = run.id;
+                        let viewing = self.view_run_id == Some(run_id);
                         let color = if run.status == teamai_core::exec::RunStatus::Failed {
                             p.danger
                         } else {
@@ -2812,10 +2814,19 @@ impl Workbench {
                         };
                         col = col.child(
                             div()
+                                .id(ElementId::from(format!("detail-run-{}", run_id)))
                                 .flex()
                                 .items_center()
                                 .gap(px(ui::SP_2))
                                 .py(px(2.))
+                                .px(px(ui::SP_2))
+                                .rounded(px(ui::RADIUS - 4.))
+                                .cursor_pointer()
+                                .bg(if viewing { p.accent_soft } else { p.panel })
+                                .hover(|s| s.bg(p.hover))
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.view_run_logs(run_id, cx);
+                                }))
                                 .child(
                                     div()
                                         .text_xs()
