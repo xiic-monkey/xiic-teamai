@@ -821,6 +821,19 @@ impl Workbench {
                     unprojected,
                     cx,
                 ));
+                let blocked = self
+                    .issues
+                    .iter()
+                    .filter(|i| !self.team.open_blockers(i.id).unwrap_or_default().is_empty())
+                    .count() as i64;
+                view_rows.push(self.side_filter_row(
+                    p,
+                    "被阻塞",
+                    false,
+                    "blocked",
+                    blocked,
+                    cx,
+                ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
                 let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();

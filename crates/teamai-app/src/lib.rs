@@ -3502,6 +3502,10 @@ impl Workbench {
                 if issue.project_id.is_some() {
                     return false;
                 }
+            } else if f == "blocked" {
+                if self.team.open_blockers(issue.id).unwrap_or_default().is_empty() {
+                    return false;
+                }
             }
         }
         true

@@ -2376,6 +2376,36 @@ fn 状态列可修改名称颜色工具() {
 }
 
 #[test]
+fn 任务列表支持筛选被阻塞工具() {
+    use teamai_core::issue::RelationKind;
+
+    let (team, server) = fixture("issue-blocked-filter");
+    let blocker = team
+        .create_issue(teamai_service::NewIssue::new("阻塞任务"))
+        .unwrap();
+    let blocked = team
+        .create_issue(teamai_service::NewIssue::new("被阻塞任务"))
+        .unwrap();
+    team.add_issue_relation(blocker.id, blocked.id, RelationKind::Blocks)
+        .unwrap();
+    team.create_issue(teamai_service::NewIssue::new("自由任务"))
+        .unwrap();
+    let listed = call(&server, "teamai_issue_list", json!({"blocked": true}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["title"], "被阻塞任务");
+    team.move_issue_to(
+        blocker.id,
+        teamai_core::workflow::StateCategory::Done,
+    )
+    .unwrap();
+    let after = call(&server, "teamai_issue_list", json!({"blocked": true}));
+    let after: Value = serde_json::from_str(&text_of(&after)).unwrap();
+    assert_eq!(after["count"], 0);
+}
+
+#[test]
 fn 任务列表支持筛选未归属项目工具() {
     let (team, server) = fixture("issue-project-filter");
     let project = team.projects().unwrap().into_iter().next().unwrap();

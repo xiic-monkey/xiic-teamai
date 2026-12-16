@@ -89,6 +89,8 @@ pub struct IssueFilter {
     pub open_only: bool,
     /// 只看已过截止日期且未关闭的任务
     pub overdue: bool,
+    /// 只看存在未完成阻塞任务的被阻塞任务
+    pub blocked: bool,
     /// 列表排序方式，默认看板顺序
     pub sort: IssueSort,
     pub limit: Option<usize>,
@@ -643,6 +645,15 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     if filter.overdue {
         sql.push_str(
             " AND i.due_at IS NOT NULL AND i.due_at < ? AND s.category NOT IN ('done','cancelled')",
+        );
+    }
+    if filter.blocked {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM issue_relations rel
+                         JOIN issues blocker ON blocker.id = rel.from_id
+                         JOIN workflow_states bst ON bst.id = blocker.state_id
+                         WHERE rel.to_id = i.id AND rel.kind = 'blocks'
+                           AND bst.category NOT IN ('done','cancelled'))",
         );
     }
     if filter.open_only {

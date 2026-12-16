@@ -1233,6 +1233,30 @@ fn 看板侧栏可按未归属项目筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按被阻塞筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let blocker = team.create_issue(NewIssue::new("阻塞任务")).unwrap();
+    let blocked = team.create_issue(NewIssue::new("被阻塞任务")).unwrap();
+    team.add_issue_relation(
+        blocker.id,
+        blocked.id,
+        teamai_core::issue::RelationKind::Blocks,
+    )
+    .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("blocked".into());
+            assert!(this.is_visible(&blocked, cx));
+            assert!(!this.is_visible(&blocker, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情加载评审记录(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();

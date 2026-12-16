@@ -960,6 +960,9 @@ impl Remote {
         if filter.overdue {
             pairs.push(("overdue".into(), "1".into()));
         }
+        if filter.blocked {
+            pairs.push(("blocked".into(), "1".into()));
+        }
         if filter.sort != teamai_store::IssueSort::Board {
             pairs.push(("sort".into(), filter.sort.as_str().into()));
         }

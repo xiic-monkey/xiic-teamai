@@ -2168,6 +2168,42 @@ async fn 任务列表支持筛选未挂小队() {
 }
 
 #[tokio::test]
+async fn 任务列表支持筛选被阻塞任务() {
+    use teamai_core::issue::RelationKind;
+
+    let s = start("issue-blocked-filter").await;
+    let blocker = s.team.create_issue(NewIssue::new("阻塞任务")).unwrap();
+    let blocked = s.team.create_issue(NewIssue::new("被阻塞任务")).unwrap();
+    s.team
+        .add_issue_relation(blocker.id, blocked.id, RelationKind::Blocks)
+        .unwrap();
+    s.team.create_issue(NewIssue::new("自由任务")).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("blocked", "1")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "被阻塞任务");
+
+    s.team
+        .move_issue_to(
+            blocker.id,
+            teamai_core::workflow::StateCategory::Done,
+        )
+        .unwrap();
+    let after: Vec<Value> = s.json_get("/api/issues?blocked=1").await;
+    assert!(after.is_empty(), "阻塞任务完成后不应再算被阻塞：{after:?}");
+}
+
+#[tokio::test]
 async fn 接口可切换当前工作区() {
     let s = start("workspace-switch").await;
     let original = s.team.workspace().clone();

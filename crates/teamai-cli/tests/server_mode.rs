@@ -579,6 +579,7 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "rels", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "rels", "2"], &mut runs, &mut ids);
     take(backend, &["issue", "blockers", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--blocked"], &mut runs, &mut ids);
     take(
         backend,
         &["issue", "rel-rm", "1", "2", "--kind", "blocks"],
