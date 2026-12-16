@@ -100,7 +100,20 @@ impl Team {
                         "reason": "空消息",
                     }));
                 }
+                let event_key = payload
+                    .get("event_id")
+                    .and_then(Value::as_str)
+                    .or_else(|| event.get("client_msg_id").and_then(Value::as_str))
+                    .map(str::to_string);
+                if self.duplicate_inbound(channel_id, event_key.as_deref())? {
+                    return Ok(json!({
+                        "ok": true,
+                        "ignored": true,
+                        "reason": "重复事件，已忽略",
+                    }));
+                }
                 let (issue, run) = self.ingest_channel_text(&channel, text)?;
+                self.remember_inbound(channel_id, event_key.as_deref())?;
                 let key = self
                     .projects()?
                     .into_iter()

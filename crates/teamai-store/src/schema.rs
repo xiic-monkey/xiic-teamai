@@ -444,3 +444,13 @@ CREATE TABLE issue_due_reminders (
     reminded_at INTEGER NOT NULL
 );
 "#;
+
+/// v9：入站 Webhook 事件去重（同一渠道同一事件只处理一次）。
+pub const V9: &str = r#"
+CREATE TABLE inbound_events (
+    channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+    event_key  TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (channel_id, event_key)
+);
+"#;

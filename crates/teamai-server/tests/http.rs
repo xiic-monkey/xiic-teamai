@@ -2810,6 +2810,7 @@ async fn slack入站验签与转任务() {
 
     let body = json!({
         "type": "event_callback",
+        "event_id": "Ev-duplicate-1",
         "event": {"type": "message", "text": "Slack 来的任务", "channel": "C1"}
     })
     .to_string();
@@ -2829,6 +2830,24 @@ async fn slack入站验签与转任务() {
     assert_eq!(payload["title"], "Slack 来的任务");
     let issues = s.team.issues(&teamai_store::IssueFilter::default()).unwrap();
     assert!(issues.iter().any(|i| i.title == "Slack 来的任务"));
+
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Slack-Request-Timestamp", &ts)
+        .header("X-Slack-Signature", &sig)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(payload["reason"], "重复事件，已忽略");
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        issues.len()
+    );
 
     let body = json!({
         "type": "event_callback",
@@ -2912,7 +2931,11 @@ async fn feishu入站校验与转任务() {
     let content = json!({"text": "@_user_1 飞书来的任务"}).to_string();
     let body = json!({
         "schema": "2.0",
-        "header": {"event_type": "im.message.receive_v1", "token": "feishu-token"},
+        "header": {
+            "event_type": "im.message.receive_v1",
+            "token": "feishu-token",
+            "event_id": "fe-dup-1"
+        },
         "event": {
             "sender": {"sender_type": "user"},
             "message": {"message_type": "text", "content": content}
@@ -2931,6 +2954,21 @@ async fn feishu入站校验与转任务() {
     assert_eq!(payload["title"], "飞书来的任务");
     let issues = s.team.issues(&teamai_store::IssueFilter::default()).unwrap();
     assert!(issues.iter().any(|i| i.title == "飞书来的任务"));
+
+    let res = s
+        .client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(payload["reason"], "重复事件，已忽略");
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        issues.len()
+    );
 
     let bot_body = json!({
         "schema": "2.0",
@@ -2997,6 +3035,7 @@ async fn dingtalk入站验签与转任务() {
     let body = json!({
         "msgtype": "text",
         "text": {"content": "钉钉来的任务"},
+        "msgId": "ding-dup-1",
         "senderNick": "张三"
     })
     .to_string();
@@ -3020,6 +3059,30 @@ async fn dingtalk入站验签与转任务() {
         .unwrap()
         .iter()
         .any(|i| i.title == "钉钉来的任务"));
+    let count = s
+        .team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .len();
+    let res = s
+        .client
+        .post(&url)
+        .header("timestamp", &ts)
+        .header("sign", &sig)
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(payload["reason"], "重复事件，已忽略");
+    assert_eq!(
+        s.team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .len(),
+        count
+    );
 
     let encoded = sig.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
     let body = json!({
@@ -3134,6 +3197,25 @@ async fn telegram入站校验与转任务() {
         .unwrap()
         .len();
     assert_eq!(count, 1);
+
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Telegram-Bot-Api-Secret-Token", "tg-secret")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(payload["reason"], "重复事件，已忽略");
+    assert_eq!(
+        s.team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .len(),
+        count
+    );
 
     let res = s
         .client
@@ -3253,6 +3335,24 @@ async fn wecom入站校验与转任务() {
     assert_eq!(res.text().await.unwrap(), "success");
     let issues = s.team.issues(&teamai_store::IssueFilter::default()).unwrap();
     assert!(issues.iter().any(|i| i.title == "企微来的任务"));
+
+    let res = s
+        .client
+        .post(&url)
+        .query(&[
+            ("msg_signature", sig.as_str()),
+            ("timestamp", timestamp),
+            ("nonce", nonce),
+        ])
+        .body(outer.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        issues.len()
+    );
 
     let res = s
         .client

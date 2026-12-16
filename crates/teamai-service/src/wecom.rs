@@ -101,7 +101,18 @@ impl Team {
                 "reason": "空消息",
             }));
         }
+        let event_key = xml_tag(&plaintext, "MsgId")
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| format!("msgid:{}", s.trim()));
+        if self.duplicate_inbound(channel_id, event_key.as_deref())? {
+            return Ok(json!({
+                "ok": true,
+                "ignored": true,
+                "reason": "重复事件，已忽略",
+            }));
+        }
         let (issue, run) = self.ingest_channel_text(&channel, text)?;
+        self.remember_inbound(channel_id, event_key.as_deref())?;
         let key = self
             .projects()?
             .into_iter()

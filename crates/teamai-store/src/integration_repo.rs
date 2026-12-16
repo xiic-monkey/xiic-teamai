@@ -201,4 +201,29 @@ impl Store {
             .execute("DELETE FROM channels WHERE id=?1", [id.to_string()])?;
         Ok(n > 0)
     }
+
+    /// 这个渠道的入站事件是否已处理过。
+    pub fn inbound_event_seen(&self, channel_id: ChannelId, event_key: &str) -> StoreResult<bool> {
+        let count: i64 = self.db().query_row(
+            "SELECT COUNT(*) FROM inbound_events WHERE channel_id=?1 AND event_key=?2",
+            params![channel_id.to_string(), event_key],
+            |r| r.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    pub fn remember_inbound_event(
+        &self,
+        channel_id: ChannelId,
+        event_key: &str,
+        created_at: i64,
+    ) -> StoreResult<()> {
+        self.db().execute(
+            "INSERT INTO inbound_events (channel_id, event_key, created_at)
+             VALUES (?1,?2,?3)
+             ON CONFLICT(channel_id, event_key) DO NOTHING",
+            params![channel_id.to_string(), event_key, created_at],
+        )?;
+        Ok(())
+    }
 }

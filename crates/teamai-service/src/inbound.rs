@@ -13,6 +13,30 @@ use teamai_core::issue::Issue;
 use crate::{NewIssue, ServiceError, ServiceResult, Team};
 
 impl Team {
+    /// 入站事件是否重复（各平台用事件 ID/消息 ID 去重）。
+    pub(crate) fn duplicate_inbound(
+        &self,
+        channel_id: ChannelId,
+        event_key: Option<&str>,
+    ) -> ServiceResult<bool> {
+        let Some(key) = event_key.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(false);
+        };
+        Ok(self.store().inbound_event_seen(channel_id, key)?)
+    }
+
+    pub(crate) fn remember_inbound(
+        &self,
+        channel_id: ChannelId,
+        event_key: Option<&str>,
+    ) -> ServiceResult<()> {
+        if let Some(key) = event_key.map(str::trim).filter(|s| !s.is_empty()) {
+            self.store()
+                .remember_inbound_event(channel_id, key, teamai_core::time::now_ms())?;
+        }
+        Ok(())
+    }
+
     pub fn ingest_channel_message(
         self: &Arc<Self>,
         channel_id: ChannelId,

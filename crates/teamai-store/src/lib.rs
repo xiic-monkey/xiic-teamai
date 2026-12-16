@@ -137,6 +137,12 @@ impl Store {
             tx.pragma_update(None, "user_version", 8)?;
             tx.commit()?;
         }
+        if version < 9 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V9)?;
+            tx.pragma_update(None, "user_version", 9)?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
