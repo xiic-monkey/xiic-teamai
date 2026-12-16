@@ -118,6 +118,7 @@ fn main() -> CliResult {
         "inbox" => cmd_inbox(&ctx, args),
         "ws" | "workspace" => cmd_workspace(&ctx, args),
         "agent" => cmd_agent(&ctx, args),
+        "runtime" => cmd_runtime(&ctx, args),
         "project" => cmd_project(&ctx, args),
         "member" => cmd_member(&ctx, args),
         "token" => cmd_token(&ctx, args),
@@ -1228,6 +1229,45 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         other => Err(format!("未知子命令：agent {other}").into()),
+    }
+}
+
+fn cmd_runtime(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    match sub {
+        "ls" | "list" => {
+            let runtimes = ctx.runtimes()?;
+            if runtimes.is_empty() {
+                println!("（没有运行时）");
+            }
+            for r in runtimes {
+                println!(
+                    "{}  {}  {}  {}  {}",
+                    r.id,
+                    r.name,
+                    r.kind.label(),
+                    r.host,
+                    r.status.label()
+                );
+            }
+            Ok(())
+        }
+        "detect" => {
+            let apps = ctx.detect_runtimes()?;
+            if apps.is_empty() {
+                println!("（没有探测到可用的 provider CLI）");
+            }
+            for app in apps {
+                println!(
+                    "{}  {}  {}",
+                    app.provider,
+                    app.version,
+                    app.path.as_deref().unwrap_or("-")
+                );
+            }
+            Ok(())
+        }
+        other => Err(format!("未知子命令：runtime {other}（ls/detect）").into()),
     }
 }
 
@@ -2627,6 +2667,8 @@ fn print_help() {
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
   agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls
+  runtime ls                      查看本机与远程运行时
+  runtime detect                  重新探测本机 provider CLI
 
   project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]
   project edit <项目> [--name 名字] [--key 短码] [--desc 描述] [--repo URL] [--branch 分支]

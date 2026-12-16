@@ -114,6 +114,8 @@ impl McpServer {
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
+            "teamai_runtime_list" => self.runtime_list(),
+            "teamai_runtime_detect" => self.runtime_detect(),
             "teamai_agent_create" => self.agent_create(args),
             "teamai_agent_update" => self.agent_update(args),
             "teamai_agent_delete" => self.agent_delete(args),
@@ -421,6 +423,45 @@ impl McpServer {
             .map(|a| self.agent_json(a))
             .collect();
         Ok(json!({ "count": rows.len(), "agents": rows }))
+    }
+
+    fn runtime_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .runtimes()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.id.to_string(),
+                    "name": r.name,
+                    "kind": r.kind.label(),
+                    "host": r.host,
+                    "status": r.status.label(),
+                    "last_seen_at": r.last_seen_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "runtimes": rows }))
+    }
+
+    fn runtime_detect(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .detect_local_runtime_apps()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|a| {
+                json!({
+                    "runtime_id": a.runtime_id.to_string(),
+                    "provider": a.provider,
+                    "version": a.version,
+                    "path": a.path,
+                    "detected_at": a.detected_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "apps": rows }))
     }
 
     fn agent_json(&self, a: &Agent) -> Value {
@@ -3259,6 +3300,16 @@ fn tool_list() -> Value {
         {
             "name": "teamai_agent_list",
             "description": "列出工作台里的智能体：名字、提供方、当前状态、并发上限。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_runtime_list",
+            "description": "列出工作区运行时（本机 / 远程 daemon）：名称、类型、主机、在线状态。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_runtime_detect",
+            "description": "重新探测本机 PATH 上的 provider CLI，返回可用的运行时应用列表。",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {

@@ -272,6 +272,14 @@ impl Remote {
         self.block(self.get("/api/agents"))
     }
 
+    pub fn runtimes(&self) -> CliResult<Vec<teamai_core::agent::Runtime>> {
+        self.block(self.get("/api/runtimes"))
+    }
+
+    pub fn detect_runtimes(&self) -> CliResult<Vec<teamai_core::agent::RuntimeApp>> {
+        self.block(self.post("/api/runtimes/detect", json!({})))
+    }
+
     pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
         self.block(self.get("/api/labels"))
     }

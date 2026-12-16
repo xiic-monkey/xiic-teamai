@@ -205,6 +205,20 @@ impl Ctx {
         }
     }
 
+    pub fn runtimes(&self) -> CliResult<Vec<teamai_core::agent::Runtime>> {
+        match self {
+            Self::Local(t) => Ok(t.runtimes()?),
+            Self::Remote(r) => r.runtimes(),
+        }
+    }
+
+    pub fn detect_runtimes(&self) -> CliResult<Vec<teamai_core::agent::RuntimeApp>> {
+        match self {
+            Self::Local(t) => Ok(t.detect_local_runtime_apps()?),
+            Self::Remote(r) => r.detect_runtimes(),
+        }
+    }
+
     pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
         match self {
             Self::Local(t) => Ok(t.labels()?),

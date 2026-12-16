@@ -180,6 +180,8 @@ fn 工具清单覆盖读写与排障() {
         "teamai_run_cancel",
         "teamai_comment_delete",
         "teamai_comment_update",
+        "teamai_runtime_list",
+        "teamai_runtime_detect",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1677,4 +1679,23 @@ fn 任务创建支持完整字段() {
     assert_eq!(fetched["parent"]["key"], "MAIN-1");
     assert_eq!(fetched["labels"], json!(["紧急"]));
     assert_eq!(fetched["priority"], "高");
+}
+
+#[test]
+fn 运行时查看与探测工具() {
+    let (_team, server) = fixture("runtime-tools");
+    let listed = call(&server, "teamai_runtime_list", json!({}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert!(listed["count"].as_u64().unwrap() >= 1);
+    assert!(listed["runtimes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["kind"] == "本机" && r["status"] == "在线"));
+
+    let detected = call(&server, "teamai_runtime_detect", json!({}));
+    assert_eq!(detected["isError"], false, "{}", text_of(&detected));
+    let detected: Value = serde_json::from_str(&text_of(&detected)).unwrap();
+    assert!(detected["apps"].is_array());
 }
