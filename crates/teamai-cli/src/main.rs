@@ -276,6 +276,14 @@ fn cmd_search(ctx: &Ctx, raw: &[String]) -> CliResult {
     for hit in &results.chat_messages {
         println!("  {}  {}", hit.thread_title, hit.message.body);
     }
+    println!("评论（{}）", results.comments.len());
+    for hit in &results.comments {
+        println!(
+            "  {}  {}",
+            hit.issue_key,
+            hit.comment.body.replace('\n', " ")
+        );
+    }
     Ok(())
 }
 

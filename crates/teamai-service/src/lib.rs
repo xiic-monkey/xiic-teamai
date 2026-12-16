@@ -60,7 +60,7 @@ mod usage;
 mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
 pub use dingtalk::dingtalk_signature;
-pub use search::{SearchChatHit, SearchDocHit, SearchIssueHit, SearchResults};
+pub use search::{SearchChatHit, SearchCommentHit, SearchDocHit, SearchIssueHit, SearchResults};
 pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 

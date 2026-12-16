@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use teamai_core::automation::ChatMessage;
 use teamai_core::ids::ChatThreadId;
-use teamai_core::issue::Issue;
+use teamai_core::issue::{Comment, Issue};
 use teamai_core::project::ProjectDoc;
 
 use crate::{ServiceError, ServiceResult, Team};
@@ -15,6 +15,7 @@ pub struct SearchResults {
     pub issues: Vec<SearchIssueHit>,
     pub docs: Vec<SearchDocHit>,
     pub chat_messages: Vec<SearchChatHit>,
+    pub comments: Vec<SearchCommentHit>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +38,13 @@ pub struct SearchChatHit {
     pub message: ChatMessage,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchCommentHit {
+    pub issue_key: String,
+    pub issue_title: String,
+    pub comment: Comment,
+}
+
 impl Team {
     pub fn search(&self, query: &str, limit: usize) -> ServiceResult<SearchResults> {
         let query = query.trim();
@@ -49,17 +57,32 @@ impl Team {
         let projects = self.projects()?;
 
         let mut issues = Vec::new();
+        let mut comments = Vec::new();
         for issue in self.issues(&teamai_store::IssueFilter::default())? {
-            if issues.len() >= limit {
-                break;
+            let key = projects
+                .iter()
+                .find(|p| Some(p.id) == issue.project_id)
+                .map(|p| p.issue_key(issue.number))
+                .unwrap_or_else(|| format!("#{}", issue.number));
+            if issues.len() < limit && (hit(&issue.title) || hit(&issue.body)) {
+                issues.push(SearchIssueHit {
+                    key: key.clone(),
+                    issue: issue.clone(),
+                });
             }
-            if hit(&issue.title) || hit(&issue.body) {
-                let key = projects
-                    .iter()
-                    .find(|p| Some(p.id) == issue.project_id)
-                    .map(|p| p.issue_key(issue.number))
-                    .unwrap_or_else(|| format!("#{}", issue.number));
-                issues.push(SearchIssueHit { key, issue });
+            if comments.len() < limit {
+                for comment in self.comments(issue.id, 200)? {
+                    if comments.len() >= limit {
+                        break;
+                    }
+                    if hit(&comment.body) {
+                        comments.push(SearchCommentHit {
+                            issue_key: key.clone(),
+                            issue_title: issue.title.clone(),
+                            comment,
+                        });
+                    }
+                }
             }
         }
 
@@ -95,13 +118,14 @@ impl Team {
             }
         }
 
-        let total = issues.len() + docs.len() + chat_messages.len();
+        let total = issues.len() + docs.len() + chat_messages.len() + comments.len();
         Ok(SearchResults {
             query: query.to_string(),
             total,
             issues,
             docs,
             chat_messages,
+            comments,
         })
     }
 }

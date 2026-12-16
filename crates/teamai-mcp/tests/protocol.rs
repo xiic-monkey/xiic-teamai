@@ -2032,6 +2032,12 @@ fn 全局搜索工具() {
         json!({"title": "搜索登录修复", "body": "排查 OAuth"}),
     );
     assert_eq!(issue["isError"], false, "{}", text_of(&issue));
+    let comment = call(
+        &server,
+        "teamai_issue_comment",
+        json!({"key": "MAIN-1", "body": "登录评论"}),
+    );
+    assert_eq!(comment["isError"], false, "{}", text_of(&comment));
     let doc = call(
         &server,
         "teamai_project_doc_create",
@@ -2055,13 +2061,16 @@ fn 全局搜索工具() {
     let found = call(&server, "teamai_search", json!({"query": "登录"}));
     assert_eq!(found["isError"], false, "{}", text_of(&found));
     let found: Value = serde_json::from_str(&text_of(&found)).unwrap();
-    assert_eq!(found["total"], 3);
+    assert_eq!(found["total"], 4);
     assert_eq!(found["issues"][0]["key"], "MAIN-1");
     assert_eq!(found["issues"][0]["issue"]["title"], "搜索登录修复");
     assert_eq!(found["docs"][0]["project_key"], "MAIN");
     assert_eq!(found["docs"][0]["doc"]["title"], "登录配置");
     assert_eq!(found["chat_messages"][0]["thread_title"], "登录讨论");
     assert_eq!(found["chat_messages"][0]["message"]["body"], "登录失败排查");
+    assert_eq!(found["comments"][0]["issue_key"], "MAIN-1");
+    assert_eq!(found["comments"][0]["issue_title"], "搜索登录修复");
+    assert_eq!(found["comments"][0]["comment"]["body"], "登录评论");
 
     let none = call(&server, "teamai_search", json!({"query": "不存在的词zzz"}));
     let none: Value = serde_json::from_str(&text_of(&none)).unwrap();
