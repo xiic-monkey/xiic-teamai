@@ -265,6 +265,14 @@ impl McpServer {
                 filter.assignee = Some(self.find_member(assignee)?.id);
             }
         }
+        if let Some(raw) = args.get("creator").and_then(Value::as_str) {
+            let raw = raw.trim();
+            if raw == "我" || raw.eq_ignore_ascii_case("me") {
+                filter.creator = Some(self.team.me().id);
+            } else {
+                filter.creator = Some(self.find_member(raw)?.id);
+            }
+        }
         if let Some(priority) = args.get("priority").and_then(Value::as_str) {
             filter.priority = Some(priority.parse::<IssuePriority>()?);
         }
@@ -3604,6 +3612,7 @@ fn tool_list() -> Value {
                     "project": {"type": "string", "description": "项目短码、名字或编号"},
                     "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）"},
                     "assignee": {"type": "string", "description": "按负责人过滤；none 表示只看未指派"},
+                    "creator": {"type": "string", "description": "按创建人过滤：成员名字/编号，或「我」"},
                     "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
                     "label": {"type": "string", "description": "标签名字或编号"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},

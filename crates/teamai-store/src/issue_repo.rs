@@ -65,6 +65,8 @@ pub struct IssueFilter {
     pub project_id: Option<ProjectId>,
     pub state_ids: Vec<StateId>,
     pub assignee: Option<MemberId>,
+    /// 按创建人过滤
+    pub creator: Option<MemberId>,
     /// 只看没有负责人的任务（与 `assignee` 互斥，优先于 assignee）。
     pub unassigned: bool,
     pub priority: Option<teamai_core::issue::IssuePriority>,
@@ -586,6 +588,9 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     } else if filter.assignee.is_some() {
         sql.push_str(" AND i.assignee = ?");
     }
+    if filter.creator.is_some() {
+        sql.push_str(" AND i.creator = ?");
+    }
     if filter.priority.is_some() {
         sql.push_str(" AND i.priority = ?");
     }
@@ -623,6 +628,9 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
         // 不需要参数
     } else if let Some(a) = filter.assignee {
         args.push(Value::Text(a.to_string()));
+    }
+    if let Some(c) = filter.creator {
+        args.push(Value::Text(c.to_string()));
     }
     if let Some(p) = filter.priority {
         args.push(Value::Text(p.as_str().to_string()));

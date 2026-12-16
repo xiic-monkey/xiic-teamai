@@ -906,6 +906,9 @@ impl Remote {
         } else if filter.unassigned {
             pairs.push(("assignee".into(), "none".into()));
         }
+        if let Some(c) = filter.creator {
+            pairs.push(("creator".into(), c.to_string()));
+        }
         if let Some(p) = filter.priority {
             pairs.push(("priority".into(), p.as_str().into()));
         }

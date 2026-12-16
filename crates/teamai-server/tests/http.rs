@@ -3786,6 +3786,72 @@ async fn 任务复制接口() {
 }
 
 #[tokio::test]
+async fn 任务列表支持按创建人筛选() {
+    use teamai_core::org::Role;
+
+    let s = start("issue-creator-filter").await;
+    let zhang = s
+        .team
+        .create_member("张三", None, Role::Member)
+        .unwrap();
+    s.team.create_issue(NewIssue::new("我创建的")).unwrap();
+    let state_id = s
+        .team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|st| st.category == teamai_core::workflow::StateCategory::Todo)
+        .unwrap()
+        .id;
+    let mut other = teamai_core::issue::Issue::new(
+        s.team.workspace().id,
+        None,
+        0,
+        "张三创建的",
+        state_id,
+    );
+    other.creator = Some(zhang.id);
+    s.team.store().insert_issue(&mut other).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("creator", "我")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{body}");
+    assert_eq!(issues[0]["title"], "我创建的");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("creator", "张三")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{body}");
+    assert_eq!(issues[0]["title"], "张三创建的");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("creator", "不存在")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

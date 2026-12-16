@@ -28,6 +28,8 @@ pub struct IssueQuery {
     pub state: Option<String>,
     /// 成员编号、名字或「我」；none / - 表示只看未指派
     pub assignee: Option<String>,
+    /// 创建人编号、名字或「我」
+    pub creator: Option<String>,
     pub priority: Option<String>,
     /// 标签名字或编号
     pub label: Option<String>,
@@ -79,6 +81,12 @@ impl IssueQuery {
                     None => parse_id::<MemberId>(a, "成员")?,
                 });
             }
+        }
+        if let Some(c) = non_empty(&self.creator) {
+            filter.creator = Some(match team {
+                Some(team) => resolve_member(team, c)?,
+                None => parse_id::<MemberId>(c, "成员")?,
+            });
         }
         if let Some(p) = non_empty(&self.priority) {
             filter.priority = Some(
