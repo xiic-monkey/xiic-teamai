@@ -453,6 +453,30 @@ impl McpServer {
                 })
             })
             .collect();
+        let activities: Vec<Value> = self
+            .team
+            .store()
+            .list_activities(issue.id, 20)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| {
+                let summary = a.kind.summary(|sid| {
+                    states
+                        .iter()
+                        .find(|s| s.id == sid)
+                        .map(|s| s.name.clone())
+                        .unwrap_or_else(|| "-".into())
+                });
+                json!({
+                    "id": a.id.to_string(),
+                    "actor": a.actor.and_then(|m| members.iter().find(|x| x.id == m))
+                        .map(|m| m.name.clone()),
+                    "at": a.at,
+                    "summary": summary,
+                    "kind": serde_json::to_value(&a.kind).unwrap_or(Value::Null),
+                })
+            })
+            .collect();
 
         Ok(json!({
             "key": key,
@@ -488,6 +512,7 @@ impl McpServer {
             "blockers": blockers,
             "relations": relations,
             "pull_requests": pull_requests,
+            "activities": activities,
             "comments": comments,
             "runs": runs,
         }))
