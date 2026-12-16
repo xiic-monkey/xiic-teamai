@@ -1160,6 +1160,29 @@ impl Workbench {
         self.reload();
     }
 
+    /// 改任务负责人；选了智能体成员时立刻尝试派活。
+    pub(crate) fn assign_assignee(&mut self, issue_id: IssueId, assignee: Option<MemberId>) {
+        match self.team.assign(issue_id, assignee) {
+            Ok(updated) => {
+                let who = assignee
+                    .and_then(|id| self.member_name(id))
+                    .unwrap_or_else(|| "未指派".to_string());
+                let is_agent = updated
+                    .assignee
+                    .and_then(|id| self.agent_of_member(id))
+                    .is_some();
+                let dispatched = is_agent && self.claim_now(updated.id);
+                self.say(match assignee {
+                    Some(_) if dispatched => format!("负责人已改为 {who}，已派活"),
+                    Some(_) => format!("负责人已改为 {who}"),
+                    None => "已清空负责人".to_string(),
+                });
+            }
+            Err(e) => self.say(format!("改负责人失败：{e}")),
+        }
+        self.reload();
+    }
+
     fn toggle_issue_label(&mut self, issue_id: IssueId, label_id: LabelId) {
         let Some(issue) = self.issues.iter().find(|i| i.id == issue_id) else {
             return;

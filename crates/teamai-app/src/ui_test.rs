@@ -1899,3 +1899,35 @@ fn 侧栏能筛选逾期与未指派任务(cx: &mut TestAppContext) {
     });
     重画(&mut vcx);
 }
+
+#[gpui_kit::test]
+fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("待指派")).unwrap();
+    let member = team
+        .create_member("小王", Some("wang@example.com".into()), teamai_core::org::Role::Member)
+        .unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(issue.id);
+            this.detail_tab = crate::DetailTab::Detail;
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.assign_assignee(issue.id, Some(member.id));
+            cx.notify();
+        });
+    });
+    assert_eq!(team.issue(issue.id).unwrap().assignee, Some(member.id));
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.assign_assignee(issue.id, None);
+            cx.notify();
+        });
+    });
+    assert_eq!(team.issue(issue.id).unwrap().assignee, None);
+}

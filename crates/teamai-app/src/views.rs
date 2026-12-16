@@ -1906,6 +1906,48 @@ impl Workbench {
                         .child(section_label("改挂小队（再点一次移出）", p))
                         .child(row);
                 }
+                if !self.members.is_empty() {
+                    let issue_id = issue.id;
+                    let current = issue.assignee;
+                    let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                    for m in self.members.clone() {
+                        let on = current == Some(m.id);
+                        let mid = m.id;
+                        let label = if m.is_agent() {
+                            format!("{}（智能体）", m.name)
+                        } else {
+                            m.name.clone()
+                        };
+                        row = row.child(
+                            div()
+                                .id(ElementId::from(format!("issue-assignee-{}", mid)))
+                                .flex()
+                                .items_center()
+                                .px(px(ui::SP_3))
+                                .py(px(3.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if on { p.accent } else { p.line })
+                                .bg(if on { p.accent_soft } else { p.panel_2 })
+                                .text_xs()
+                                .text_color(if on { p.accent } else { p.text_2 })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    let next = if current == Some(mid) {
+                                        None
+                                    } else {
+                                        Some(mid)
+                                    };
+                                    this.assign_assignee(issue_id, next);
+                                    cx.notify();
+                                }))
+                                .child(label),
+                        );
+                    }
+                    col = col
+                        .child(section_label("改负责人（再点一次清空）", p))
+                        .child(row);
+                }
                 if !self.labels.is_empty() {
                     let issue_id = issue.id;
                     let current = issue.labels.clone();
