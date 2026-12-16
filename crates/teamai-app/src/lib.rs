@@ -21,6 +21,7 @@ use teamai_core::agent::{Agent, AgentStatus, Runtime};
 use teamai_core::automation::{Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind};
 use teamai_core::ids::{AgentId, ChatThreadId, LabelId, MemberId, ProjectId, SquadId};
 use teamai_core::collab::InboxItem;
+use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Run, RunLogEntry};
 use teamai_core::ids::IssueId;
 use teamai_core::integration::{
@@ -342,6 +343,8 @@ pub struct Workbench {
     pub(crate) member_tokens: Vec<MemberToken>,
     /// 数据库内的全部工作区（设置页切换用）。
     pub(crate) workspaces: Vec<Workspace>,
+    /// 最近审计事件（设置页展示用）。
+    pub(crate) audit_events: Vec<DomainEvent>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -446,6 +449,7 @@ impl Workbench {
             autopilot_fires: std::collections::HashMap::new(),
             member_tokens: Vec::new(),
             workspaces: Vec::new(),
+            audit_events: Vec::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -524,6 +528,7 @@ impl Workbench {
             .collect();
         self.member_tokens = self.team.member_tokens().unwrap_or_default();
         self.workspaces = self.team.workspaces().unwrap_or_default();
+        self.audit_events = self.team.recent_events(20).unwrap_or_default();
         self.thread_counts = self
             .threads
             .iter()

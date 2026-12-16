@@ -31,6 +31,7 @@ use tokio::sync::broadcast;
 
 mod admin;
 mod agent_access;
+mod audit;
 mod autopilot;
 mod chat;
 mod detect;

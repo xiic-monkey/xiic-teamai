@@ -139,6 +139,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_workspace_update",
         "teamai_workspace_list",
         "teamai_workspace_switch",
+        "teamai_events",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -867,4 +868,36 @@ fn 工作区列表与切换工具() {
         json!({"workspace": "nope"}),
     );
     assert_eq!(bad["isError"], true);
+}
+
+#[test]
+fn 审计事件工具() {
+    let (_team, server) = fixture("events");
+    let created = call(&server, "teamai_issue_create", json!({"title": "事件任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+
+    let all = call(&server, "teamai_events", json!({"limit": 20}));
+    assert_eq!(all["isError"], false, "{}", text_of(&all));
+    let all: Value = serde_json::from_str(&text_of(&all)).unwrap();
+    assert!(all["count"].as_u64().unwrap() >= 1);
+    assert!(
+        all["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"]["type"] == "issue_created"),
+        "{all}"
+    );
+
+    let by_issue = call(&server, "teamai_events", json!({"issue": "MAIN-1"}));
+    assert_eq!(by_issue["isError"], false, "{}", text_of(&by_issue));
+    let by_issue: Value = serde_json::from_str(&text_of(&by_issue)).unwrap();
+    assert!(by_issue["count"].as_u64().unwrap() >= 1);
+    assert!(
+        by_issue["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["issue_id"].is_string())
+    );
 }

@@ -9,6 +9,7 @@
 | 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug（CLI/HTTP/MCP/桌面端设置页「编辑工作区」）、启动时通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换（任务/智能体/项目/设置完全隔离）；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
+| 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
@@ -128,6 +129,8 @@ teamai issue parent 2 none
 teamai usage
 teamai usage --by-agent
 teamai usage --by-issue --limit 10
+teamai events --limit 20
+teamai events --issue MAIN-1
 
 # MCP stdio 服务端
 teamai mcp

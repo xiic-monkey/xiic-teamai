@@ -1682,3 +1682,26 @@ fn 项目仓库信息能在设置里编辑(cx: &mut TestAppContext) {
     );
     assert_eq!(project.vcs, teamai_core::project::VcsProvider::GitLab);
 }
+
+#[gpui_kit::test]
+fn 审计事件能在设置里展示(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("审计任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let has_created = vcx.update(|_, cx| {
+        wb.read(cx).audit_events.iter().any(|e| {
+            matches!(
+                &e.kind,
+                teamai_core::event::EventKind::IssueCreated { issue: id, .. } if *id == issue.id
+            )
+        })
+    });
+    assert!(has_created, "最近审计事件应包含新建任务");
+}

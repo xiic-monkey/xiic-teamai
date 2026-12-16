@@ -137,6 +137,7 @@ impl McpServer {
             "teamai_workspace_update" => self.workspace_update(args),
             "teamai_workspace_list" => self.workspace_list(),
             "teamai_workspace_switch" => self.workspace_switch(args),
+            "teamai_events" => self.events(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_channel_list" => self.channel_list(),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
@@ -445,6 +446,44 @@ impl McpServer {
             "slug": ws.slug,
             "switched": true,
         }))
+    }
+
+    fn events(&self, args: &Value) -> Result<Value, String> {
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(30) as usize;
+        let events = match args
+            .get("issue")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(key) => {
+                let issue = self.find_issue(&json!({ "key": key }))?;
+                self.team
+                    .issue_events(issue.id, limit)
+                    .map_err(|e| e.to_string())?
+            }
+            None => self
+                .team
+                .recent_events(limit)
+                .map_err(|e| e.to_string())?,
+        };
+        let rows: Vec<Value> = events
+            .iter()
+            .map(|e| {
+                json!({
+                    "seq": e.seq,
+                    "at": e.at,
+                    "issue_id": e.issue_id.map(|i| i.to_string()),
+                    "run_id": e.run_id.map(|r| r.to_string()),
+                    "kind": serde_json::to_value(&e.kind).unwrap_or(Value::Null),
+                    "summary": e.kind.summary(),
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "events": rows }))
     }
 
     fn project_doc_list(&self, args: &Value) -> Result<Value, String> {
@@ -2150,6 +2189,17 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {"workspace": {"type": "string"}},
                 "required": ["workspace"]
+            }
+        },
+        {
+            "name": "teamai_events",
+            "description": "查询工作区最近审计事件；传 issue 时只看该任务的事件流。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "默认 30"},
+                    "issue": {"type": "string", "description": "任务 KEY，可选"}
+                }
             }
         },
         {

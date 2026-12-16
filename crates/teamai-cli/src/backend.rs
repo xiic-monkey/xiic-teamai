@@ -14,6 +14,7 @@ use teamai_core::agent::Agent;
 use teamai_core::agent::AgentStatus;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
+use teamai_core::event::DomainEvent;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
     AgentId, ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId,
@@ -903,6 +904,20 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.usage_by_issue(limit)?),
             Self::Remote(r) => r.usage_by_issue(limit),
+        }
+    }
+
+    pub fn recent_events(&self, limit: usize) -> CliResult<Vec<DomainEvent>> {
+        match self {
+            Self::Local(t) => Ok(t.recent_events(limit)?),
+            Self::Remote(r) => r.recent_events(limit),
+        }
+    }
+
+    pub fn issue_events(&self, issue_id: IssueId, limit: usize) -> CliResult<Vec<DomainEvent>> {
+        match self {
+            Self::Local(t) => Ok(t.issue_events(issue_id, limit)?),
+            Self::Remote(r) => r.issue_events(issue_id, limit),
         }
     }
 

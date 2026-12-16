@@ -5,6 +5,7 @@
 
 pub mod admin;
 pub mod agent_access;
+pub mod audit;
 pub mod chat;
 pub mod docs;
 pub mod inbox;
@@ -37,6 +38,7 @@ pub fn app(state: AppState) -> Router {
             "/workspace",
             get(meta::workspace).patch(meta::update_workspace),
         )
+        .route("/events", get(audit::list))
         .route("/states", get(meta::states))
         .route("/members", get(meta::members).post(members::create))
         .route(

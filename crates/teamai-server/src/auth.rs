@@ -67,6 +67,7 @@ fn authorize(member: &teamai_core::org::Member, method: &Method, path: &str) -> 
     let path = path.strip_prefix("/api").unwrap_or(path);
     let sensitive = path == "/tokens"
         || path.starts_with("/tokens/")
+        || path == "/events"
         || (path.starts_with("/projects/") && path.split('/').nth(3) == Some("access"))
         || path.split('/').any(|s| s == "agent-access");
     let admin_path = write && admin_prefix(path);

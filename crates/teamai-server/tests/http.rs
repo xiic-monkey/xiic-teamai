@@ -2028,6 +2028,50 @@ async fn 项目仓库配置与推断接口() {
 }
 
 #[tokio::test]
+async fn 审计事件接口() {
+    let s = start("audit").await;
+    let issue = s
+        .team
+        .create_issue(NewIssue::new("审计任务"))
+        .unwrap();
+    let events: Vec<Value> = s.json_get("/api/events?limit=50").await;
+    assert!(events.iter().any(|e| e["kind"]["type"] == "issue_created"));
+    let issue_events: Vec<Value> = s
+        .json_get(&format!("/api/events?issue={}", issue.id))
+        .await;
+    assert!(!issue_events.is_empty());
+    assert!(issue_events
+        .iter()
+        .all(|e| e["issue_id"] == issue.id.to_string()));
+
+    // 审计接口仅 owner/admin 可读
+    let member = s
+        .team
+        .create_member(
+            "成员",
+            Some("member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let res = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": member.id.to_string(), "name": "test"}))
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    let token = payload["token"].as_str().unwrap().to_string();
+    let res = s
+        .client
+        .get(format!("{}/api/events", s.base))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

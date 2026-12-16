@@ -3474,6 +3474,26 @@ impl Workbench {
                     }
                     blocks.push(list.into_any_element());
                 }
+                let mut audit_rows: Vec<(String, String)> = self
+                    .audit_events
+                    .iter()
+                    .rev()
+                    .map(|e| {
+                        let summary: String = e.kind.summary().chars().take(120).collect();
+                        (
+                            format!(
+                                "{} · #{}",
+                                teamai_core::time::format_datetime(e.at),
+                                e.seq
+                            ),
+                            summary,
+                        )
+                    })
+                    .collect();
+                if audit_rows.is_empty() {
+                    audit_rows.push(("（还没有事件）".into(), "".into()));
+                }
+                blocks.push(push_block("审计事件（最近 20 条）", audit_rows, p));
                 blocks.push(push_block(
                     "状态列",
                     vec![

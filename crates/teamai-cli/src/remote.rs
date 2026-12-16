@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use teamai_core::agent::Agent;
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
+use teamai_core::event::DomainEvent;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
     AgentId, ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId,
@@ -747,6 +748,16 @@ impl Remote {
 
     pub fn usage_by_issue(&self, limit: usize) -> CliResult<Vec<IssueUsage>> {
         self.block(self.get(&format!("/api/usage/issues?limit={limit}")))
+    }
+
+    pub fn recent_events(&self, limit: usize) -> CliResult<Vec<DomainEvent>> {
+        self.block(self.get(&format!("/api/events?limit={limit}")))
+    }
+
+    pub fn issue_events(&self, issue_id: IssueId, limit: usize) -> CliResult<Vec<DomainEvent>> {
+        self.block(self.get(&format!(
+            "/api/events?limit={limit}&issue={issue_id}"
+        )))
     }
 
     pub fn activities(&self, id: IssueId, limit: usize) -> CliResult<Vec<Activity>> {
