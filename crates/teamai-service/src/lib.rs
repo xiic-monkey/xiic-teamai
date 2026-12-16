@@ -62,6 +62,7 @@ mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
 pub use dingtalk::dingtalk_signature;
 pub use pr_webhook::github_signature;
+pub use feishu::{feishu_encrypt_payload, feishu_event_signature};
 pub use search::{SearchChatHit, SearchCommentHit, SearchDocHit, SearchIssueHit, SearchResults};
 pub use wecom::{wecom_encrypt_payload, wecom_signature};
 pub use slack::slack_signature;

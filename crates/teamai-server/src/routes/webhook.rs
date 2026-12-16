@@ -131,12 +131,28 @@ pub async fn ingest_slack(
 pub async fn ingest_feishu(
     State(st): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
     let id: ChannelId = parse_id(&id, "渠道")?;
     let raw = std::str::from_utf8(&body)
         .map_err(|_| ApiError::bad_request("飞书请求体不是合法 UTF-8"))?;
-    Ok(Json(st.team.ingest_feishu_event(id, raw)?))
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let signature = header("x-lark-signature");
+    let timestamp = header("x-lark-request-timestamp");
+    let nonce = header("x-lark-request-nonce");
+    Ok(Json(st.team.ingest_feishu_event_signed(
+        id,
+        raw,
+        signature.as_deref(),
+        timestamp.as_deref(),
+        nonce.as_deref(),
+    )?))
 }
 
 /// POST /webhooks/channels/{id}/dingtalk

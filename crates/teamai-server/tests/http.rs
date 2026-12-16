@@ -3270,6 +3270,93 @@ async fn wecom入站校验与转任务() {
 }
 
 #[tokio::test]
+async fn feishu加密事件入站() {
+    use teamai_core::integration::ChannelKind;
+
+    let s = start("feishu-encrypted").await;
+    let mut channel = create_channel(
+        &s,
+        ChannelKind::Feishu,
+        "飞书加密入站",
+        None,
+        json!({"verification_token": "ft", "encrypt_key": "enc-key"}),
+    )
+    .await;
+    channel.enabled = true;
+    let channel = s.team.update_channel(channel).unwrap();
+    let url = format!("{}/webhooks/channels/{}/feishu", s.base, channel.id);
+
+    let challenge_plain = json!({
+        "type": "url_verification",
+        "challenge": "enc-challenge",
+        "token": "ft"
+    })
+    .to_string();
+    let challenge_enc =
+        teamai_service::feishu_encrypt_payload("enc-key", &challenge_plain).unwrap();
+    let res = s
+        .client
+        .post(&url)
+        .body(json!({"encrypt": challenge_enc}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["challenge"], "enc-challenge");
+
+    let event_plain = json!({
+        "token": "ft",
+        "header": {"event_type": "im.message.receive_v1"},
+        "event": {
+            "sender": {"sender_type": "user"},
+            "message": {
+                "message_type": "text",
+                "content": json!({"text": "飞书加密来的任务"}).to_string()
+            }
+        }
+    })
+    .to_string();
+    let event_enc = teamai_service::feishu_encrypt_payload("enc-key", &event_plain).unwrap();
+    let outer = json!({"encrypt": event_enc}).to_string();
+    let ts = "1700000000";
+    let nonce = "feishu-nonce";
+    let sig = teamai_service::feishu_event_signature("enc-key", ts, nonce, &outer);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Lark-Signature", &sig)
+        .header("X-Lark-Request-Timestamp", ts)
+        .header("X-Lark-Request-Nonce", nonce)
+        .body(outer.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["ignored"], false);
+    assert_eq!(body["title"], "飞书加密来的任务");
+    assert!(s
+        .team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .iter()
+        .any(|i| i.title == "飞书加密来的任务"));
+
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Lark-Signature", "bad")
+        .header("X-Lark-Request-Timestamp", ts)
+        .header("X-Lark-Request-Nonce", nonce)
+        .body(outer)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s
