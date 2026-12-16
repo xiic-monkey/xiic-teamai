@@ -3958,6 +3958,48 @@ async fn 任务列表支持按父任务筛选() {
 }
 
 #[tokio::test]
+async fn 任务列表支持按多个标签筛选() {
+    let s = start("issue-label-filter").await;
+    let urgent = s.team.create_label("紧急", "#ff0000").unwrap();
+    let backend = s.team.create_label("后端", "#00ff00").unwrap();
+    s.team
+        .create_issue(
+            NewIssue::new("双标签任务")
+                .label(urgent.id)
+                .label(backend.id),
+        )
+        .unwrap();
+    s.team
+        .create_issue(NewIssue::new("单标签任务").label(urgent.id))
+        .unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("label", "紧急,后端")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let issues = body.as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{body}");
+    assert_eq!(issues[0]["title"], "双标签任务");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("label", "紧急")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

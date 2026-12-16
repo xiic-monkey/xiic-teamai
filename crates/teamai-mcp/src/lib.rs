@@ -281,7 +281,9 @@ impl McpServer {
             filter.priority = Some(priority.parse::<IssuePriority>()?);
         }
         if let Some(label) = args.get("label").and_then(Value::as_str) {
-            filter.label_id = Some(self.find_label(label)?.id);
+            for part in label.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                filter.label_ids.push(self.find_label(part)?.id);
+            }
         }
 
         let issues = self.team.issues(&filter).map_err(|e| e.to_string())?;
@@ -3747,7 +3749,7 @@ fn tool_list() -> Value {
                     "creator": {"type": "string", "description": "按创建人过滤：成员名字/编号，或「我」"},
                     "parent": {"type": "string", "description": "只看某个父任务下的子任务（父任务 KEY）"},
                     "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
-                    "label": {"type": "string", "description": "标签名字或编号"},
+                    "label": {"type": "string", "description": "标签名字或编号；逗号分隔多个时需全部命中"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
                     "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},

@@ -943,8 +943,9 @@ impl Remote {
         if let Some(p) = filter.priority {
             pairs.push(("priority".into(), p.as_str().into()));
         }
-        if let Some(l) = filter.label_id {
-            pairs.push(("label".into(), l.to_string()));
+        if !filter.label_ids.is_empty() {
+            let ids: Vec<String> = filter.label_ids.iter().map(|l| l.to_string()).collect();
+            pairs.push(("label".into(), ids.join(",")));
         }
         if let Some(s) = filter.squad_id {
             pairs.push(("squad".into(), s.to_string()));

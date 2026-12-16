@@ -276,6 +276,7 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["label", "ls"], &mut runs, &mut ids);
     take(backend, &["label", "rm", "临时改"], &mut runs, &mut ids);
     take(backend, &["issue", "label-add", "1", "紧急"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--label", "紧急"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "label-rm", "1", "紧急"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);

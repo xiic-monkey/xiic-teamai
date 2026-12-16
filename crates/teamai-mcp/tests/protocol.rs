@@ -2236,6 +2236,35 @@ fn 任务详情返回评审记录() {
 }
 
 #[test]
+fn 任务列表支持按多个标签筛选工具() {
+    let (team, server) = fixture("issue-label-filter");
+    let urgent = team.create_label("紧急", "#ff0000").unwrap();
+    let backend = team.create_label("后端", "#00ff00").unwrap();
+    team.create_issue(
+        teamai_service::NewIssue::new("双标签任务")
+            .label(urgent.id)
+            .label(backend.id),
+    )
+    .unwrap();
+    team.create_issue(teamai_service::NewIssue::new("单标签任务").label(urgent.id))
+        .unwrap();
+    let listed = call(
+        &server,
+        "teamai_issue_list",
+        json!({"label": "紧急,后端"}),
+    );
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["title"], "双标签任务");
+    let single = call(&server, "teamai_issue_list", json!({"label": "紧急"}));
+    let single: Value = serde_json::from_str(&text_of(&single)).unwrap();
+    assert_eq!(single["count"], 2);
+    let bad = call(&server, "teamai_issue_list", json!({"label": "不存在"}));
+    assert_eq!(bad["isError"], true);
+}
+
+#[test]
 fn 任务列表支持逾期筛选工具() {
     let (team, server) = fixture("overdue-filter");
     let overdue = call(

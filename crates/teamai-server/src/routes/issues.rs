@@ -103,10 +103,12 @@ impl IssueQuery {
             );
         }
         if let Some(l) = non_empty(&self.label) {
-            filter.label_id = Some(match team {
-                Some(team) => resolve_label(team, l)?,
-                None => parse_id::<LabelId>(l, "标签")?,
-            });
+            for part in l.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                filter.label_ids.push(match team {
+                    Some(team) => resolve_label(team, part)?,
+                    None => parse_id::<LabelId>(part, "标签")?,
+                });
+            }
         }
         if let Some(s) = non_empty(&self.squad) {
             filter.squad_id = Some(match team {

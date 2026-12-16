@@ -72,7 +72,8 @@ pub struct IssueFilter {
     /// 只看没有负责人的任务（与 `assignee` 互斥，优先于 assignee）。
     pub unassigned: bool,
     pub priority: Option<teamai_core::issue::IssuePriority>,
-    pub label_id: Option<LabelId>,
+    /// 按标签过滤；多个标签需全部命中
+    pub label_ids: Vec<LabelId>,
     pub squad_id: Option<SquadId>,
     /// 标题或正文包含该子串（大小写不敏感）
     pub search: Option<String>,
@@ -599,7 +600,7 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     if filter.priority.is_some() {
         sql.push_str(" AND i.priority = ?");
     }
-    if filter.label_id.is_some() {
+    for _ in &filter.label_ids {
         sql.push_str(
             " AND EXISTS (SELECT 1 FROM issue_labels l WHERE l.issue_id = i.id AND l.label_id = ?)",
         );
@@ -647,7 +648,7 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     if let Some(p) = filter.priority {
         args.push(Value::Text(p.as_str().to_string()));
     }
-    if let Some(label) = filter.label_id {
+    for label in &filter.label_ids {
         args.push(Value::Text(label.to_string()));
     }
     if let Some(s) = filter.squad_id {
