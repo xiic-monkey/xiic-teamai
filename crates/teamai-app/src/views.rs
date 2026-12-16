@@ -3081,6 +3081,132 @@ impl Workbench {
             }
             blocks.push(section.into_any_element());
         }
+        if !results.projects.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("项目（{}）", results.projects.len())),
+                );
+            for project in results.projects {
+                let pid = project.id;
+                section = section.child(
+                    div()
+                        .id(ElementId::from(format!("search-project-{}", pid)))
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_3))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.view = View::Settings;
+                            this.settings_tab = SettingsTab::Projects;
+                            this.reload();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.accent)
+                                .child(project.key),
+                        )
+                        .child(div().text_sm().text_color(p.text).child(project.name)),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
+        if !results.agents.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("智能体（{}）", results.agents.len())),
+                );
+            for agent in results.agents {
+                let aid = agent.id;
+                section = section.child(
+                    div()
+                        .id(ElementId::from(format!("search-agent-{}", aid)))
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_3))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.view = View::Agents;
+                            this.reload();
+                            cx.notify();
+                        }))
+                        .child(div().text_sm().text_color(p.text).child(agent.name))
+                        .child(div().text_xs().text_color(p.text_3).child(agent.provider)),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
+        if !results.skills.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("技能（{}）", results.skills.len())),
+                );
+            for skill in results.skills {
+                let sid = skill.id;
+                section = section.child(
+                    div()
+                        .id(ElementId::from(format!("search-skill-{}", sid)))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.view = View::Settings;
+                            this.settings_tab = SettingsTab::Skills;
+                            this.reload();
+                            cx.notify();
+                        }))
+                        .child(div().text_sm().text_color(p.text).child(skill.name))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child(skill.description),
+                        ),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
         div()
             .flex_1()
             .min_w_0()

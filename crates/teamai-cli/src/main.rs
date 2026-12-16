@@ -268,6 +268,10 @@ fn cmd_search(ctx: &Ctx, raw: &[String]) -> CliResult {
     for hit in &results.issues {
         println!("  {}  {}", hit.key, hit.issue.title);
     }
+    println!("项目（{}）", results.projects.len());
+    for project in &results.projects {
+        println!("  {}  {}", project.key, project.name);
+    }
     println!("项目文档（{}）", results.docs.len());
     for hit in &results.docs {
         println!("  {}  {}", hit.project_key, hit.doc.title);
@@ -283,6 +287,14 @@ fn cmd_search(ctx: &Ctx, raw: &[String]) -> CliResult {
             hit.issue_key,
             hit.comment.body.replace('\n', " ")
         );
+    }
+    println!("智能体（{}）", results.agents.len());
+    for agent in &results.agents {
+        println!("  {}  {}", agent.name, agent.provider);
+    }
+    println!("技能（{}）", results.skills.len());
+    for skill in &results.skills {
+        println!("  {}", skill.name);
     }
     Ok(())
 }

@@ -3488,6 +3488,36 @@ async fn 任务列表支持逾期筛选() {
 }
 
 #[tokio::test]
+async fn 全局搜索覆盖项目智能体技能() {
+    let s = start("search-extra").await;
+    let ws = s.team.workspace().id;
+    s.team
+        .create_project(teamai_core::project::Project::new(ws, "登录项目", "LOGIN"))
+        .unwrap();
+    s.team
+        .create_agent(teamai_core::agent::Agent::new(ws, "登录助手", "mcode"))
+        .unwrap();
+    s.team
+        .create_skill(teamai_core::org::Skill::new(ws, "登录技能", "处理登录"))
+        .unwrap();
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "登录")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 3, "{body}");
+    assert_eq!(body["projects"][0]["key"], "LOGIN");
+    assert_eq!(body["projects"][0]["name"], "登录项目");
+    assert_eq!(body["agents"][0]["name"], "登录助手");
+    assert_eq!(body["skills"][0]["name"], "登录技能");
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

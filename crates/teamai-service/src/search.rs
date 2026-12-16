@@ -1,9 +1,12 @@
 //! 全局搜索：任务标题/正文、项目文档、聊天消息。
 
 use serde::{Deserialize, Serialize};
+use teamai_core::agent::Agent;
 use teamai_core::automation::ChatMessage;
 use teamai_core::ids::{ChatThreadId, IssueId};
 use teamai_core::issue::{Comment, Issue};
+use teamai_core::org::Skill;
+use teamai_core::project::Project;
 use teamai_core::project::ProjectDoc;
 
 use crate::{ServiceError, ServiceResult, Team};
@@ -16,6 +19,9 @@ pub struct SearchResults {
     pub docs: Vec<SearchDocHit>,
     pub chat_messages: Vec<SearchChatHit>,
     pub comments: Vec<SearchCommentHit>,
+    pub projects: Vec<Project>,
+    pub agents: Vec<Agent>,
+    pub skills: Vec<Skill>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,7 +126,37 @@ impl Team {
             }
         }
 
-        let total = issues.len() + docs.len() + chat_messages.len() + comments.len();
+        let projects: Vec<Project> = projects
+            .iter()
+            .filter(|p| hit(&p.name) || hit(&p.key) || hit(&p.description))
+            .take(limit)
+            .cloned()
+            .collect();
+        let agents: Vec<Agent> = self
+            .agents()?
+            .into_iter()
+            .filter(|a| {
+                hit(&a.name)
+                    || hit(&a.provider)
+                    || hit(&a.system_prompt)
+                    || a.model.as_deref().is_some_and(hit)
+            })
+            .take(limit)
+            .collect();
+        let skills: Vec<Skill> = self
+            .skills()?
+            .into_iter()
+            .filter(|s| hit(&s.name) || hit(&s.description) || hit(&s.body))
+            .take(limit)
+            .collect();
+
+        let total = issues.len()
+            + docs.len()
+            + chat_messages.len()
+            + comments.len()
+            + projects.len()
+            + agents.len()
+            + skills.len();
         Ok(SearchResults {
             query: query.to_string(),
             total,
@@ -128,6 +164,9 @@ impl Team {
             docs,
             chat_messages,
             comments,
+            projects,
+            agents,
+            skills,
         })
     }
 }
