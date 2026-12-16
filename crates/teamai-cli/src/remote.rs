@@ -1160,6 +1160,18 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn mark_inbox_kind_read(
+        &self,
+        kind: teamai_core::collab::InboxKind,
+    ) -> CliResult<usize> {
+        let path = format!("/api/inbox/read_all?kind={}", kind.as_str());
+        let fut = async {
+            let payload: Value = self.post(&path, json!({})).await?;
+            Ok(payload["marked"].as_u64().unwrap_or(0) as usize)
+        };
+        self.block(fut)
+    }
+
     pub fn mark_inbox_read(&self, id: InboxItemId) -> CliResult<()> {
         let fut = async {
             let res = self

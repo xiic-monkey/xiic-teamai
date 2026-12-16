@@ -487,6 +487,17 @@ impl Team {
         Ok(self.store.mark_all_inbox_read(self.me().id)?)
     }
 
+    pub fn mark_inbox_kind_read(
+        &self,
+        kind: teamai_core::collab::InboxKind,
+    ) -> ServiceResult<usize> {
+        Ok(self.store.mark_inbox_kind_read(
+            self.me().id,
+            kind.as_str(),
+            teamai_core::time::now_ms(),
+        )?)
+    }
+
     /// 投递一条收件箱，同时广播。
     pub(crate) fn deliver_inbox(&self, item: InboxItem) -> ServiceResult<()> {
         self.store.insert_inbox(&item)?;

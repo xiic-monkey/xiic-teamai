@@ -139,7 +139,7 @@ impl McpServer {
             "teamai_issue_assign_squad" => self.issue_assign_squad(args),
             "teamai_inbox_list" => self.inbox_list(args),
             "teamai_inbox_read" => self.inbox_read(args),
-            "teamai_inbox_read_all" => self.inbox_read_all(),
+            "teamai_inbox_read_all" => self.inbox_read_all(args),
             "teamai_run_logs" => self.run_logs(args),
             "teamai_usage" => self.usage(),
             "teamai_usage_by_agent" => self.usage_by_agent(),
@@ -1280,11 +1280,29 @@ impl McpServer {
         Ok(json!({ "id": id.to_string(), "read": true }))
     }
 
-    fn inbox_read_all(&self) -> Result<Value, String> {
-        let count = self
-            .team
-            .mark_all_inbox_read()
-            .map_err(|e| e.to_string())?;
+    fn inbox_read_all(&self, args: &Value) -> Result<Value, String> {
+        let kind = match args
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => Some(
+                teamai_core::collab::InboxKind::parse(raw)
+                    .ok_or_else(|| format!("未知通知类型：{raw}"))?,
+            ),
+            None => None,
+        };
+        let count = match kind {
+            Some(kind) => self
+                .team
+                .mark_inbox_kind_read(kind)
+                .map_err(|e| e.to_string())?,
+            None => self
+                .team
+                .mark_all_inbox_read()
+                .map_err(|e| e.to_string())?,
+        };
         Ok(json!({ "count": count }))
     }
 
@@ -4016,8 +4034,13 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_inbox_read_all",
-            "description": "把当前成员的全部收件箱条目标记为已读，返回标记数量。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "description": "把当前成员的全部（或指定类型的）收件箱条目标记为已读，返回标记数量。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {"type": "string", "description": "只标记该通知类型，如 overdue/assigned/mentioned"}
+                }
+            }
         },
         {
             "name": "teamai_run_logs",

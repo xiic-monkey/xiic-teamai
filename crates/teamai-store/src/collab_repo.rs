@@ -82,6 +82,20 @@ impl Store {
         Ok(n)
     }
 
+    /// 只把某个类型的未读通知标记为已读。
+    pub fn mark_inbox_kind_read(
+        &self,
+        recipient: MemberId,
+        kind: &str,
+        now: i64,
+    ) -> StoreResult<usize> {
+        let n = self.db().execute(
+            "UPDATE inbox SET read_at=?2 WHERE recipient=?1 AND read_at IS NULL AND kind=?3",
+            params![recipient.to_string(), now, kind],
+        )?;
+        Ok(n)
+    }
+
     pub fn get_inbox(&self, id: InboxItemId) -> StoreResult<Option<InboxItem>> {
         let conn = self.db();
         opt_one(

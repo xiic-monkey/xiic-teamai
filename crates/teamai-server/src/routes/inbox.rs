@@ -52,8 +52,19 @@ pub async fn read(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn read_all(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "marked": st.team.mark_all_inbox_read()? })))
+pub async fn read_all(
+    State(st): State<AppState>,
+    Query(q): Query<InboxQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let marked = match non_empty(&q.kind) {
+        Some(raw) => {
+            let kind = InboxKind::parse(raw)
+                .ok_or_else(|| ApiError::bad_request(format!("未知通知类型：{raw}")))?;
+            st.team.mark_inbox_kind_read(kind)?
+        }
+        None => st.team.mark_all_inbox_read()?,
+    };
+    Ok(Json(json!({ "marked": marked })))
 }
 
 pub async fn usage(State(st): State<AppState>) -> Result<Json<Usage>, ApiError> {

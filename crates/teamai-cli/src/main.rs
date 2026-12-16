@@ -2481,11 +2481,6 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
         return Ok(());
     }
     let args = Args::new(raw);
-    if args.has("--read-all") {
-        let n = ctx.mark_all_inbox_read()?;
-        println!("已读 {n} 条");
-        return Ok(());
-    }
     let kind = match args.opt("--kind") {
         Some(raw) => Some(
             teamai_core::collab::InboxKind::parse(&raw)
@@ -2493,6 +2488,14 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
         ),
         None => None,
     };
+    if args.has("--read-all") {
+        let n = match kind {
+            Some(kind) => ctx.mark_inbox_kind_read(kind)?,
+            None => ctx.mark_all_inbox_read()?,
+        };
+        println!("已读 {n} 条");
+        return Ok(());
+    }
     let limit = match args.opt("--limit") {
         Some(raw) => raw
             .parse::<usize>()
@@ -2868,7 +2871,7 @@ fn print_help() {
   chat rename <会话id> <新标题>
   chat rm <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
-  inbox [--unread] [--kind overdue] [--limit N] | inbox read <收件箱id> | inbox --read-all
+  inbox [--unread] [--kind overdue] [--limit N] | inbox read <收件箱id> | inbox --read-all [--kind overdue]
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY>                      打印最近一次运行的日志
   usage [--by-agent | --by-issue [--limit N]]

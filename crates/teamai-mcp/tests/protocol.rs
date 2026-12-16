@@ -2228,6 +2228,25 @@ fn 收件箱支持按类型筛选工具() {
     assert_eq!(listed["items"][0]["title"], "逾期通知");
     assert_eq!(listed["items"][0]["kind_key"], "overdue");
 
+    let marked = call(
+        &server,
+        "teamai_inbox_read_all",
+        json!({"kind": "overdue"}),
+    );
+    assert_eq!(marked["isError"], false, "{}", text_of(&marked));
+    let marked: Value = serde_json::from_str(&text_of(&marked)).unwrap();
+    assert_eq!(marked["count"], 1);
+    let unread = call(&server, "teamai_inbox_list", json!({"unread_only": true}));
+    let unread: Value = serde_json::from_str(&text_of(&unread)).unwrap();
+    assert_eq!(unread["count"], 1);
+    assert_eq!(unread["items"][0]["title"], "普通通知");
+
     let bad = call(&server, "teamai_inbox_list", json!({"kind": "bad-kind"}));
+    assert_eq!(bad["isError"], true);
+    let bad = call(
+        &server,
+        "teamai_inbox_read_all",
+        json!({"kind": "bad-kind"}),
+    );
     assert_eq!(bad["isError"], true);
 }

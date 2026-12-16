@@ -1292,6 +1292,16 @@ impl Ctx {
         }
     }
 
+    pub fn mark_inbox_kind_read(
+        &self,
+        kind: teamai_core::collab::InboxKind,
+    ) -> CliResult<usize> {
+        match self {
+            Self::Local(t) => Ok(t.mark_inbox_kind_read(kind)?),
+            Self::Remote(r) => r.mark_inbox_kind_read(kind),
+        }
+    }
+
     pub fn mark_inbox_read(&self, id: InboxItemId) -> CliResult<()> {
         match self {
             Self::Local(t) => Ok(t.mark_inbox_read(id)?),
