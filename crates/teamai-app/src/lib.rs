@@ -153,6 +153,7 @@ pub enum ManageKind {
     Issue,
     Comment,
     Relation,
+    Parent,
     PullRequest,
     Agent,
     Member,
@@ -177,6 +178,7 @@ impl ManageKind {
             Self::Issue => "任务编辑",
             Self::Comment => "评论",
             Self::Relation => "任务关联",
+            Self::Parent => "父任务",
             Self::PullRequest => "关联 PR",
             Self::Agent => "智能体",
             Self::Member => "成员",
@@ -202,6 +204,7 @@ impl ManageKind {
             Self::Issue => "编辑任务",
             Self::Comment => "编辑评论",
             Self::Relation => "添加关联",
+            Self::Parent => "设置父任务",
             Self::PullRequest => "添加 PR 链接",
             Self::Agent => "新建智能体",
             Self::Member => "添加成员",
@@ -792,6 +795,13 @@ impl Workbench {
             ManageKind::Relation => (
                 "目标任务 KEY",
                 "关系类型（blocks/blocked_by/relates/duplicates）",
+                "",
+                "",
+                "",
+            ),
+            ManageKind::Parent => (
+                "父任务 KEY（none 清除）",
+                "",
                 "",
                 "",
                 "",
@@ -2056,6 +2066,7 @@ impl Workbench {
             ManageKind::Issue => self.save_issue(&form, &name, &text, &extra_a, &extra_b),
             ManageKind::Comment => self.save_comment(&form, &name),
             ManageKind::Relation => self.save_relation(&form, &name, &sub),
+            ManageKind::Parent => self.save_parent(&form, &name),
             ManageKind::PullRequest => self.save_pull_request(&form, &name, &sub, &text),
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
             ManageKind::Member => self.save_member(&form, &name, &sub),
@@ -2195,6 +2206,34 @@ impl Workbench {
             .map_err(|e| e.to_string())?;
         let key = self.issue_key(&target);
         Ok(format!("已关联 {}（{}）", key, kind.label()))
+    }
+
+    fn save_parent(&self, form: &ManageForm, raw: &str) -> Result<String, String> {
+        let issue_id = form
+            .target
+            .as_deref()
+            .ok_or("缺少当前任务")?
+            .parse::<IssueId>()
+            .map_err(|_| "当前任务编号无效".to_string())?;
+        let raw = raw.trim();
+        let parent = if raw.is_empty() || raw == "none" || raw == "-" || raw == "0" {
+            None
+        } else {
+            let target = self
+                .team
+                .issue_by_key(raw)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("找不到父任务：{raw}"))?;
+            Some(target.id)
+        };
+        self.team
+            .set_parent(issue_id, parent)
+            .map_err(|e| e.to_string())?;
+        Ok(if parent.is_some() {
+            format!("父任务已设为 {raw}")
+        } else {
+            "已清除父任务".into()
+        })
     }
 
     fn save_pull_request(
@@ -2916,6 +2955,7 @@ impl Workbench {
             ManageKind::Issue => Err("任务不能在这里删除".into()),
             ManageKind::Comment => Err("评论请在评论页删除".into()),
             ManageKind::Relation => Err("任务关联请在详情页解除".into()),
+            ManageKind::Parent => Err("父任务请在详情页设置".into()),
             ManageKind::PullRequest => Err("PR 关联请在详情页解除".into()),
             ManageKind::Agent => match id.parse::<teamai_core::ids::AgentId>() {
                 Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),

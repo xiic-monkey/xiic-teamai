@@ -2774,6 +2774,52 @@ fn 任务详情能添加和解除pr关联(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情能设置和清除父任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let target = team.create_issue(NewIssue::new("父任务目标")).unwrap();
+    let issue = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.open_manage(ManageKind::Parent, Some(issue.id.to_string()), cx);
+            let key = this.issue_key(&target);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = key;
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    assert_eq!(team.issue(issue.id).unwrap().parent, Some(target.id));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::Parent, Some(issue.id.to_string()), cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "none".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    assert_eq!(team.issue(issue.id).unwrap().parent, None);
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();

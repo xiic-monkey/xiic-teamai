@@ -121,6 +121,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Issue => "issue",
         ManageKind::Comment => "comment",
         ManageKind::Relation => "relation",
+        ManageKind::Parent => "parent",
         ManageKind::PullRequest => "pull-request",
         ManageKind::Agent => "agent",
         ManageKind::Member => "member",
@@ -2081,6 +2082,18 @@ impl Workbench {
                                     })),
                             )
                             .child(
+                                Button::new(ElementId::from(format!("parent-issue-{}", issue_id)))
+                                    .compact()
+                                    .label("设置父任务")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.open_manage(
+                                            ManageKind::Parent,
+                                            Some(issue_id.to_string()),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
                                 Button::new(ElementId::from(format!(
                                     "delete-issue-{}",
                                     issue_id
@@ -3762,6 +3775,7 @@ impl Workbench {
         let kind = form.kind;
         let editing = form.target.is_some()
             && kind != ManageKind::Relation
+            && kind != ManageKind::Parent
             && kind != ManageKind::PullRequest;
         let title = if editing {
             format!("编辑{}", kind.label())
@@ -3786,6 +3800,7 @@ impl Workbench {
                 ManageKind::Issue => "标题",
                 ManageKind::Comment => "评论正文",
                 ManageKind::Relation => "目标任务 KEY",
+                ManageKind::Parent => "父任务 KEY",
                 ManageKind::PullRequest => "代码平台",
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",

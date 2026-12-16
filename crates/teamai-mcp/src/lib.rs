@@ -248,8 +248,9 @@ impl McpServer {
             filter.offset = offset.min(100_000) as usize;
         }
         if let Some(want) = args.get("state").and_then(Value::as_str) {
-            let state = self.resolve_state(want)?;
-            filter.state_ids = vec![state.id];
+            for part in want.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                filter.state_ids.push(self.resolve_state(part)?.id);
+            }
         }
         if let Some(squad) = args.get("squad").and_then(Value::as_str) {
             filter.squad_id = Some(self.find_squad(squad)?.id);
@@ -3689,7 +3690,7 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {
                     "project": {"type": "string", "description": "项目短码、名字或编号"},
-                    "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）"},
+                    "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）；可逗号分隔多列"},
                     "assignee": {"type": "string", "description": "按负责人过滤；none 表示只看未指派"},
                     "creator": {"type": "string", "description": "按创建人过滤：成员名字/编号，或「我」"},
                     "parent": {"type": "string", "description": "只看某个父任务下的子任务（父任务 KEY）"},
