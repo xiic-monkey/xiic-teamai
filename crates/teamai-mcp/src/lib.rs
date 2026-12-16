@@ -119,6 +119,8 @@ impl McpServer {
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
             "teamai_runtime_list" => self.runtime_list(),
+            "teamai_state_list" => self.state_list(),
+            "teamai_state_update" => self.state_update(args),
             "teamai_runtime_detect" => self.runtime_detect(),
             "teamai_agent_create" => self.agent_create(args),
             "teamai_agent_update" => self.agent_update(args),
@@ -629,6 +631,58 @@ impl McpServer {
             })
             .collect();
         Ok(json!({ "count": rows.len(), "runtimes": rows }))
+    }
+
+    fn state_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .states()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|s| {
+                json!({
+                    "id": s.id.to_string(),
+                    "name": s.name,
+                    "category": enum_name(s.category),
+                    "color": s.color,
+                    "position": s.position,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "states": rows }))
+    }
+
+    fn state_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("state")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("必须给 state（列名、类别或编号）")?;
+        let state = self.resolve_state(raw)?;
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let color = args
+            .get("color")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if name.is_none() && color.is_none() {
+            return Err("至少提供 name 或 color".into());
+        }
+        let updated = self
+            .team
+            .update_workflow_state(state.id, name, color)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": updated.id.to_string(),
+            "name": updated.name,
+            "category": enum_name(updated.category),
+            "color": updated.color,
+        }))
     }
 
     fn runtime_detect(&self) -> Result<Value, String> {
@@ -3683,6 +3737,11 @@ impl McpServer {
         want: &str,
     ) -> Result<teamai_core::workflow::WorkflowState, String> {
         let states = self.team.states().map_err(|e| e.to_string())?;
+        if let Ok(id) = want.trim().parse::<teamai_core::ids::StateId>()
+            && let Some(s) = states.iter().find(|s| s.id == id)
+        {
+            return Ok(s.clone());
+        }
         if let Some(category) = parse_category(want) {
             if let Some(s) = states.iter().find(|s| s.category == category) {
                 return Ok(s.clone());
@@ -3962,6 +4021,24 @@ fn tool_list() -> Value {
             "name": "teamai_runtime_detect",
             "description": "重新探测本机 PATH 上的 provider CLI，返回可用的运行时应用列表。",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_state_list",
+            "description": "列出工作流状态列：编号、名称、类别、颜色与顺序。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_state_update",
+            "description": "修改状态列名称或颜色；类别与状态机迁移规则不变。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string", "description": "状态列名字、类别或编号"},
+                    "name": {"type": "string", "description": "新列名（可选）"},
+                    "color": {"type": "string", "description": "新颜色 #RGB 或 #RRGGBB（可选）"}
+                },
+                "required": ["state"]
+            }
         },
         {
             "name": "teamai_agent_create",

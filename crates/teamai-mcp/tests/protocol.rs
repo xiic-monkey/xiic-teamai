@@ -2305,6 +2305,37 @@ fn 运行日志工具支持指定历史运行() {
 }
 
 #[test]
+fn 状态列可修改名称颜色工具() {
+    let (_team, server) = fixture("state-edit");
+    let listed = call(&server, "teamai_state_list", json!({}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 6);
+    let updated = call(
+        &server,
+        "teamai_state_update",
+        json!({"state": "todo", "name": "待处理", "color": "#123456"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "待处理");
+    assert_eq!(updated["color"], "#123456");
+    let listed = call(&server, "teamai_state_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert!(listed["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["name"] == "待处理" && s["color"] == "#123456"));
+    let bad = call(
+        &server,
+        "teamai_state_update",
+        json!({"state": "todo", "color": "red"}),
+    );
+    assert_eq!(bad["isError"], true);
+}
+
+#[test]
 fn 任务列表支持按多个标签筛选工具() {
     let (team, server) = fixture("issue-label-filter");
     let urgent = team.create_label("紧急", "#ff0000").unwrap();

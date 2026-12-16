@@ -50,6 +50,7 @@ pub fn app(state: AppState) -> Router {
         .route("/events", get(audit::list))
         .route("/search", get(search::search))
         .route("/states", get(meta::states))
+        .route("/states/{id}", axum::routing::patch(meta::update_state))
         .route("/members", get(meta::members).post(members::create))
         .route(
             "/members/{id}",

@@ -129,6 +129,22 @@ impl Remote {
         self.block(self.get("/api/states"))
     }
 
+    pub fn update_workflow_state(
+        &self,
+        id: teamai_core::ids::StateId,
+        name: Option<&str>,
+        color: Option<&str>,
+    ) -> CliResult<WorkflowState> {
+        let mut body = json!({});
+        if let Some(name) = name {
+            body["name"] = json!(name);
+        }
+        if let Some(color) = color {
+            body["color"] = json!(color);
+        }
+        self.block(self.patch(&format!("/api/states/{id}"), body))
+    }
+
     pub fn members(&self) -> CliResult<Vec<Member>> {
         self.block(self.get("/api/members"))
     }

@@ -2049,6 +2049,60 @@ async fn 项目仓库配置与推断接口() {
 }
 
 #[tokio::test]
+async fn 状态列可修改名称与颜色() {
+    let s = start("state-edit").await;
+    let states = s.team.states().unwrap();
+    let todo = states
+        .iter()
+        .find(|s| s.category == teamai_core::workflow::StateCategory::Todo)
+        .unwrap();
+    let res = s
+        .client
+        .patch(format!("{}/api/states/{}", s.base, todo.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"name": "待处理", "color": "#123456"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["name"], "待处理");
+    assert_eq!(body["color"], "#123456");
+    let updated = s
+        .team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|st| st.id == todo.id)
+        .unwrap();
+    assert_eq!(updated.name, "待处理");
+    assert_eq!(updated.color, "#123456");
+
+    let res = s
+        .client
+        .patch(format!("{}/api/states/{}", s.base, todo.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"color": "red"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    let existing = states
+        .iter()
+        .find(|st| st.category == teamai_core::workflow::StateCategory::Done)
+        .unwrap();
+    let res = s
+        .client
+        .patch(format!("{}/api/states/{}", s.base, todo.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"name": existing.name}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 审计事件接口() {
     let s = start("audit").await;
     let issue = s

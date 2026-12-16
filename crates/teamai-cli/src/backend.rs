@@ -82,6 +82,18 @@ impl Ctx {
         }
     }
 
+    pub fn update_workflow_state(
+        &self,
+        id: teamai_core::ids::StateId,
+        name: Option<&str>,
+        color: Option<&str>,
+    ) -> CliResult<WorkflowState> {
+        match self {
+            Self::Local(t) => Ok(t.update_workflow_state(id, name, color)?),
+            Self::Remote(r) => r.update_workflow_state(id, name, color),
+        }
+    }
+
     pub fn members(&self) -> CliResult<Vec<Member>> {
         match self {
             Self::Local(t) => Ok(t.members()?),

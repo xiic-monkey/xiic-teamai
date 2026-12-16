@@ -166,6 +166,7 @@ pub enum ManageKind {
     Channel,
     Project,
     Doc,
+    State,
     Label,
     Skill,
     Squad,
@@ -191,6 +192,7 @@ impl ManageKind {
             Self::Channel => "聊天渠道",
             Self::Project => "项目",
             Self::Doc => "文档",
+            Self::State => "状态列",
             Self::Label => "标签",
             Self::Skill => "技能",
             Self::Squad => "小队",
@@ -217,6 +219,7 @@ impl ManageKind {
             Self::Channel => "新建渠道",
             Self::Project => "新建项目",
             Self::Doc => "新建文档",
+            Self::State => "编辑状态列",
             Self::Label => "新建标签",
             Self::Skill => "新建技能",
             Self::Squad => "新建小队",
@@ -971,6 +974,7 @@ impl Workbench {
                 "",
                 "",
             ),
+            ManageKind::State => ("状态列名", "颜色（#RRGGBB）", "", "", ""),
             ManageKind::Label => ("标签名", "#8b8f96", "", "", ""),
             ManageKind::Skill => ("技能名", "", "这段内容会进 Agent 的提示词", "", ""),
             ManageKind::Squad => ("小队名", "小队描述", "", "", ""),
@@ -2027,6 +2031,16 @@ impl Workbench {
                     None => ManagePrefill::default(),
                 }
             }
+            (ManageKind::State, Some(id)) => {
+                match self.states.iter().find(|s| s.id.to_string() == *id) {
+                    Some(s) => ManagePrefill {
+                        name: s.name.clone(),
+                        sub: s.color.clone(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
             (ManageKind::Label, Some(id)) => {
                 let l = self.labels.iter().find(|l| l.id.to_string() == *id).cloned();
                 match l {
@@ -2287,6 +2301,7 @@ impl Workbench {
                 self.save_project(&form, &name, &sub, &text, &extra_a, &extra_b)
             }
             ManageKind::Doc => self.save_project_doc(&form, &name, &sub, &text),
+            ManageKind::State => self.save_state(&form, &name, &sub),
             ManageKind::Label => self.save_label(&form, &name, &sub),
             ManageKind::Skill => self.save_skill(&form, &name, &text),
             ManageKind::Squad => self.save_squad(&form, &name, &sub),
@@ -2928,6 +2943,25 @@ impl Workbench {
         }
     }
 
+    fn save_state(&self, form: &ManageForm, name: &str, color: &str) -> Result<String, String> {
+        let id: teamai_core::ids::StateId = form
+            .target
+            .as_deref()
+            .ok_or("缺少状态列编号")?
+            .parse()
+            .map_err(|_| "状态列编号无效".to_string())?;
+        let color = if color.trim().is_empty() {
+            None
+        } else {
+            Some(color.trim())
+        };
+        let saved = self
+            .team
+            .update_workflow_state(id, Some(name), color)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        Ok(format!("状态列已更新：{}", saved.name))
+    }
+
     fn save_label(&self, form: &ManageForm, name: &str, color: &str) -> Result<String, String> {
         let color = if color.is_empty() { "#8b8f96" } else { color };
         match &form.target {
@@ -3205,6 +3239,7 @@ impl Workbench {
                 },
                 Err(_) => Err("id 无效".into()),
             },
+            ManageKind::State => Err("状态列不能删除".into()),
             ManageKind::Label => match id.parse::<teamai_core::ids::LabelId>() {
                 Ok(id) => self.team.delete_label(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),

@@ -1333,6 +1333,43 @@ fn 设置页用量展示按智能体与任务聚合(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页可编辑状态列名称与颜色(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let todo = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.category == teamai_core::workflow::StateCategory::Todo)
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::State, Some(todo.id.to_string()), cx);
+            let form = this.manage.as_mut().unwrap();
+            assert_eq!(form.prefill.name, todo.name);
+            assert_eq!(form.prefill.sub, todo.color);
+            form.prefill.name = "待处理".into();
+            form.prefill.sub = "#123456".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    let updated = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == todo.id)
+        .unwrap();
+    assert_eq!(updated.name, "待处理");
+    assert_eq!(updated.color, "#123456");
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);

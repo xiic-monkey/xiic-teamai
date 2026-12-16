@@ -314,6 +314,49 @@ impl Team {
         Ok(self.store.list_states(self.workspace().id)?)
     }
 
+    /// 修改状态列的名称与颜色；类别与状态机语义不变。
+    pub fn update_workflow_state(
+        &self,
+        id: teamai_core::ids::StateId,
+        name: Option<&str>,
+        color: Option<&str>,
+    ) -> ServiceResult<WorkflowState> {
+        if name.is_none() && color.is_none() {
+            return Err(ServiceError::invalid("至少提供 name 或 color"));
+        }
+        let states = self.states()?;
+        let mut state = states
+            .iter()
+            .find(|s| s.id == id)
+            .cloned()
+            .ok_or_else(|| ServiceError::not_found("状态列", id))?;
+        if let Some(name) = name {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(ServiceError::invalid("状态列名称不能为空"));
+            }
+            if states
+                .iter()
+                .any(|s| s.id != id && s.name.eq_ignore_ascii_case(name))
+            {
+                return Err(ServiceError::invalid(format!("状态列名称已存在：{name}")));
+            }
+            state.name = name.to_string();
+        }
+        if let Some(color) = color {
+            let color = color.trim();
+            let hex = color.strip_prefix('#').unwrap_or("");
+            if !(hex.len() == 3 || hex.len() == 6)
+                || !hex.chars().all(|c| c.is_ascii_hexdigit())
+            {
+                return Err(ServiceError::invalid("颜色格式应为 #RGB 或 #RRGGBB"));
+            }
+            state.color = color.to_string();
+        }
+        self.store().update_state(&state)?;
+        Ok(state)
+    }
+
     pub fn state(&self, id: StateId) -> ServiceResult<WorkflowState> {
         self.states()?
             .into_iter()

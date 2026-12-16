@@ -12,7 +12,7 @@ use teamai_core::org::{Member, Skill, Workspace};
 use teamai_core::project::Project;
 use teamai_core::workflow::WorkflowState;
 
-use crate::error::ApiError;
+use crate::error::{ApiError, parse_id};
 use crate::auth::CurrentMember;
 use crate::routes::non_empty_str;
 use crate::state::AppState;
@@ -109,6 +109,25 @@ pub async fn update_workspace(
 
 pub async fn states(State(st): State<AppState>) -> Result<Json<Vec<WorkflowState>>, ApiError> {
     Ok(Json(st.team.states()?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PatchState {
+    pub name: Option<String>,
+    pub color: Option<String>,
+}
+
+pub async fn update_state(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<PatchState>,
+) -> Result<Json<WorkflowState>, ApiError> {
+    let id = parse_id(&id, "状态列")?;
+    Ok(Json(st.team.update_workflow_state(
+        id,
+        req.name.as_deref(),
+        req.color.as_deref(),
+    )?))
 }
 
 pub async fn members(State(st): State<AppState>) -> Result<Json<Vec<Member>>, ApiError> {

@@ -130,6 +130,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Channel => "channel",
         ManageKind::Project => "project",
         ManageKind::Doc => "doc",
+        ManageKind::State => "state",
         ManageKind::Label => "label",
         ManageKind::Skill => "skill",
         ManageKind::Squad => "squad",
@@ -4083,6 +4084,7 @@ impl Workbench {
                 ManageKind::Parent => "父任务 KEY",
                 ManageKind::PullRequest => "代码平台",
                 ManageKind::Doc => "标题",
+                ManageKind::State => "状态列名",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
                 ManageKind::Token => "成员",
@@ -4111,6 +4113,7 @@ impl Workbench {
             ManageKind::Channel => ("群/频道", ""),
             ManageKind::Project => ("短码", ""),
             ManageKind::Doc => ("项目短码", ""),
+            ManageKind::State => ("颜色（#RRGGBB）", ""),
             ManageKind::Label => ("颜色", ""),
             ManageKind::Relation => ("关系类型", ""),
             ManageKind::PullRequest => ("PR 编号", ""),
@@ -5134,6 +5137,28 @@ impl Workbench {
                     ],
                     p,
                 ));
+                let mut state_edit = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .mb(px(ui::SP_4));
+                for state in self.states.clone() {
+                    let sid = state.id;
+                    state_edit = state_edit.child(
+                        Button::new(ElementId::from(format!("edit-state-{}", sid)))
+                            .compact()
+                            .label(format!("编辑 {}", state.name))
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.open_manage(
+                                    ManageKind::State,
+                                    Some(sid.to_string()),
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+                blocks.push(state_edit.into_any_element());
                 blocks.push(push_block(
                     "用量",
                     vec![

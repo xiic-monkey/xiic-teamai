@@ -119,6 +119,7 @@ fn main() -> CliResult {
         "ws" | "workspace" => cmd_workspace(&ctx, args),
         "agent" => cmd_agent(&ctx, args),
         "runtime" => cmd_runtime(&ctx, args),
+        "state" => cmd_state(&ctx, args),
         "project" => cmd_project(&ctx, args),
         "member" => cmd_member(&ctx, args),
         "token" => cmd_token(&ctx, args),
@@ -2803,6 +2804,33 @@ fn cmd_events(ctx: &Ctx, raw: &[String]) -> CliResult {
     Ok(())
 }
 
+fn cmd_state(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let args = Args::new(raw);
+    match args.pos(0).as_deref() {
+        None | Some("ls") | Some("list") => {
+            for s in ctx.states()? {
+                println!("{}  {}  {}  {}", s.id, s.name, s.category.label(), s.color);
+            }
+            Ok(())
+        }
+        Some("edit") => {
+            let which = args
+                .pos(1)
+                .ok_or("用法：teamai state edit <列名|id> [--name 名字] [--color #hex]")?;
+            let id = resolve_state_id(ctx, &which)?;
+            let name = args.opt("--name");
+            let color = args.opt("--color");
+            if name.is_none() && color.is_none() {
+                return Err("至少提供 --name 或 --color".into());
+            }
+            let state = ctx.update_workflow_state(id, name.as_deref(), color.as_deref())?;
+            println!("{}  {}  {}", state.id, state.name, state.color);
+            Ok(())
+        }
+        Some(other) => Err(format!("未知子命令：state {other}（ls/edit）").into()),
+    }
+}
+
 fn cmd_usage(ctx: &Ctx, raw: &[String]) -> CliResult {
     let args = Args::new(raw);
     if args.has("--by-agent") {
@@ -2991,6 +3019,7 @@ fn print_help() {
   agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls
   runtime ls                      查看本机与远程运行时
+  state ls | state edit <列名|id> [--name 名字] [--color #hex]   查看/自定义状态列名与颜色
   runtime detect                  重新探测本机 provider CLI
 
   project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]
