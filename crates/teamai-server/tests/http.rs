@@ -3792,6 +3792,18 @@ async fn 收件箱支持按类型筛选() {
 
     let res = s
         .client
+        .get(format!("{}/api/inbox", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "assigned,overdue")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body.as_array().unwrap().len(), 2);
+
+    let res = s
+        .client
         .post(format!("{}/api/inbox/read_all", s.base))
         .bearer_auth(TOKEN)
         .query(&[("kind", "overdue")])
@@ -3805,6 +3817,21 @@ async fn 收件箱支持按类型筛选() {
     let unread: Vec<Value> = s.json_get("/api/inbox?unread_only=1").await;
     assert_eq!(unread.len(), 1);
     assert_eq!(unread[0]["title"], "普通通知");
+
+    let res = s
+        .client
+        .post(format!("{}/api/inbox/read_all", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "assigned,overdue")])
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["marked"], 1);
+    let unread: Vec<Value> = s.json_get("/api/inbox?unread_only=1").await;
+    assert!(unread.is_empty());
 
     let res = s
         .client

@@ -481,14 +481,32 @@ impl Team {
         kind: Option<teamai_core::collab::InboxKind>,
         limit: usize,
     ) -> ServiceResult<Vec<InboxItem>> {
+        self.inbox_filtered_kinds(unread_only, kind.map(|k| k.as_str()), limit)
+    }
+
+    /// 收件箱列表，可按通知类型过滤；多个类型用逗号分隔。
+    pub fn inbox_filtered_kinds(
+        &self,
+        unread_only: bool,
+        kinds: Option<&str>,
+        limit: usize,
+    ) -> ServiceResult<Vec<InboxItem>> {
         let limit = limit.clamp(1, 500);
-        let Some(kind) = kind else {
+        let Some(raw) = kinds.map(str::trim).filter(|s| !s.is_empty()) else {
             return self.inbox(unread_only, limit);
         };
+        let mut wants = Vec::new();
+        for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let kind = teamai_core::collab::InboxKind::parse(part)
+                .ok_or_else(|| ServiceError::invalid(format!("未知通知类型：{part}")))?;
+            if !wants.contains(&kind) {
+                wants.push(kind);
+            }
+        }
         let items = self.store().list_inbox(self.me().id, unread_only, 500)?;
         Ok(items
             .into_iter()
-            .filter(|i| i.kind == kind)
+            .filter(|i| wants.contains(&i.kind))
             .take(limit)
             .collect())
     }
@@ -510,11 +528,21 @@ impl Team {
         &self,
         kind: teamai_core::collab::InboxKind,
     ) -> ServiceResult<usize> {
-        Ok(self.store.mark_inbox_kind_read(
-            self.me().id,
-            kind.as_str(),
-            teamai_core::time::now_ms(),
-        )?)
+        self.mark_inbox_kinds_read(&[kind])
+    }
+
+    pub fn mark_inbox_kinds_read(
+        &self,
+        kinds: &[teamai_core::collab::InboxKind],
+    ) -> ServiceResult<usize> {
+        let now = teamai_core::time::now_ms();
+        let mut marked = 0usize;
+        for kind in kinds {
+            marked += self
+                .store
+                .mark_inbox_kind_read(self.me().id, kind.as_str(), now)?;
+        }
+        Ok(marked)
     }
 
     /// 投递一条收件箱，同时广播。

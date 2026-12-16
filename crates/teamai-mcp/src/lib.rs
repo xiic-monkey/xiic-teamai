@@ -1372,18 +1372,11 @@ impl McpServer {
 
     fn inbox_list(&self, args: &Value) -> Result<Value, String> {
         let unread_only = args.get("unread_only").and_then(Value::as_bool) == Some(true);
-        let kind = match args
+        let kind = args
             .get("kind")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => Some(
-                teamai_core::collab::InboxKind::parse(raw)
-                    .ok_or_else(|| format!("未知通知类型：{raw}"))?,
-            ),
-            None => None,
-        };
+            .filter(|s| !s.is_empty());
         let limit = args
             .get("limit")
             .and_then(Value::as_u64)
@@ -1391,7 +1384,7 @@ impl McpServer {
             .clamp(1, 500) as usize;
         let items = self
             .team
-            .inbox_filtered(unread_only, kind, limit)
+            .inbox_filtered_kinds(unread_only, kind, limit)
             .map_err(|e| e.to_string())?;
         let rows: Vec<Value> = items
             .iter()
@@ -1423,27 +1416,26 @@ impl McpServer {
     }
 
     fn inbox_read_all(&self, args: &Value) -> Result<Value, String> {
-        let kind = match args
+        let raw = args
             .get("kind")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => Some(
-                teamai_core::collab::InboxKind::parse(raw)
-                    .ok_or_else(|| format!("未知通知类型：{raw}"))?,
-            ),
-            None => None,
-        };
-        let count = match kind {
-            Some(kind) => self
-                .team
-                .mark_inbox_kind_read(kind)
-                .map_err(|e| e.to_string())?,
-            None => self
-                .team
-                .mark_all_inbox_read()
-                .map_err(|e| e.to_string())?,
+            .filter(|s| !s.is_empty());
+        let count = match raw {
+            Some(raw) => {
+                let mut kinds = Vec::new();
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    let kind = teamai_core::collab::InboxKind::parse(part)
+                        .ok_or_else(|| format!("未知通知类型：{part}"))?;
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                }
+                self.team
+                    .mark_inbox_kinds_read(&kinds)
+                    .map_err(|e| e.to_string())?
+            }
+            None => self.team.mark_all_inbox_read().map_err(|e| e.to_string())?,
         };
         Ok(json!({ "count": count }))
     }
@@ -4199,7 +4191,7 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {
                     "unread_only": {"type": "boolean"},
-                    "kind": {"type": "string", "description": "通知类型：assigned/mentioned/review_requested/run_finished/permission_needed/autopilot_fired/overdue"},
+                    "kind": {"type": "string", "description": "通知类型：assigned/mentioned/review_requested/run_finished/permission_needed/autopilot_fired/overdue；可逗号分隔多个"},
                     "limit": {"type": "integer", "description": "默认 50，上限 500"}
                 }
             }
@@ -4219,7 +4211,7 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": {"type": "string", "description": "只标记该通知类型，如 overdue/assigned/mentioned"}
+                    "kind": {"type": "string", "description": "只标记这些通知类型，如 overdue/assigned/mentioned；可逗号分隔多个"}
                 }
             }
         },

@@ -2603,16 +2603,20 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
         return Ok(());
     }
     let args = Args::new(raw);
-    let kind = match args.opt("--kind") {
-        Some(raw) => Some(
-            teamai_core::collab::InboxKind::parse(&raw)
-                .ok_or_else(|| format!("未知通知类型：{raw}"))?,
-        ),
-        None => None,
-    };
+    let kind_raw = args.opt("--kind");
     if args.has("--read-all") {
-        let n = match kind {
-            Some(kind) => ctx.mark_inbox_kind_read(kind)?,
+        let n = match kind_raw {
+            Some(raw) => {
+                let mut kinds = Vec::new();
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    let kind = teamai_core::collab::InboxKind::parse(part)
+                        .ok_or_else(|| format!("未知通知类型：{part}"))?;
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                }
+                ctx.mark_inbox_kinds_read(&kinds)?
+            }
             None => ctx.mark_all_inbox_read()?,
         };
         println!("已读 {n} 条");
@@ -2624,7 +2628,7 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
             .map_err(|_| format!("limit 必须是正整数：{raw}"))?,
         None => 50,
     };
-    let items = ctx.inbox_filtered(args.has("--unread"), kind, limit)?;
+    let items = ctx.inbox_filtered(args.has("--unread"), kind_raw.as_deref(), limit)?;
     if items.is_empty() {
         println!("（收件箱是空的）");
         return Ok(());
@@ -3013,7 +3017,7 @@ fn print_help() {
   chat rename <会话id> <新标题>
   chat rm <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
-  inbox [--unread] [--kind overdue] [--limit N] | inbox read <收件箱id> | inbox --read-all [--kind overdue]
+  inbox [--unread] [--kind overdue,run_finished] [--limit N] | inbox read <收件箱id> | inbox --read-all [--kind overdue,run_finished]
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY>                      打印最近一次运行的日志
   usage [--by-agent | --by-issue [--limit N]]

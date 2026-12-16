@@ -2560,6 +2560,20 @@ fn 收件箱侧栏能筛选未读与逾期通知(cx: &mut TestAppContext) {
                 .filter(|i| this.inbox_visible(i))
                 .map(|i| i.title.clone())
                 .collect();
+            assert_eq!(visible.len(), 2);
+            assert!(visible.contains(&"普通未读".to_string()));
+            assert!(visible.contains(&"已读通知".to_string()));
+
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Mentioned,
+                cx,
+            );
+            let visible: Vec<String> = this
+                .inbox
+                .iter()
+                .filter(|i| this.inbox_visible(i))
+                .map(|i| i.title.clone())
+                .collect();
             assert_eq!(visible, vec!["普通未读".to_string()]);
 
             this.toggle_inbox_kind_filter(
@@ -2607,8 +2621,8 @@ fn 收件箱能按当前类型全部标记已读(cx: &mut TestAppContext) {
                 teamai_core::collab::InboxKind::Assigned,
                 cx,
             );
-            this.mark_inbox_kind_read_ui(
-                teamai_core::collab::InboxKind::Assigned,
+            this.mark_inbox_kinds_read_ui(
+                vec![teamai_core::collab::InboxKind::Assigned],
                 cx,
             );
             cx.notify();
@@ -2624,6 +2638,65 @@ fn 收件箱能按当前类型全部标记已读(cx: &mut TestAppContext) {
         .update(|_, cx| wb.read(cx).notice.clone())
         .unwrap_or_default();
     assert!(notice.contains("已读 1 条"), "{notice}");
+}
+
+#[gpui_kit::test]
+fn 收件箱能把多个选中类型标记已读(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let ws = team.workspace().id;
+    let me = team.me().id;
+    let assigned = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Assigned,
+        "派给我的",
+    );
+    let mentioned = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Mentioned,
+        "提到我的",
+    );
+    let overdue = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Overdue,
+        "逾期提醒",
+    );
+    team.store().insert_inbox(&assigned).unwrap();
+    team.store().insert_inbox(&mentioned).unwrap();
+    team.store().insert_inbox(&overdue).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Assigned,
+                cx,
+            );
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Mentioned,
+                cx,
+            );
+            this.mark_inbox_kinds_read_ui(
+                vec![
+                    teamai_core::collab::InboxKind::Assigned,
+                    teamai_core::collab::InboxKind::Mentioned,
+                ],
+                cx,
+            );
+        });
+    });
+    重画(&mut vcx);
+    let items = team.inbox(false, 20).unwrap();
+    assert!(!items.iter().find(|i| i.id == assigned.id).unwrap().is_unread());
+    assert!(!items.iter().find(|i| i.id == mentioned.id).unwrap().is_unread());
+    assert!(items.iter().find(|i| i.id == overdue.id).unwrap().is_unread());
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("已读 2 条"), "{notice}");
 }
 
 #[gpui_kit::test]

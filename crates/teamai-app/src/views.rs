@@ -3053,10 +3053,12 @@ impl Workbench {
                     .into_any_element());
         }
 
-        let selected_kind = self.filters.iter().find_map(|f| {
-            f.strip_prefix("inbox-kind:")
-                .and_then(teamai_core::collab::InboxKind::parse)
-        });
+        let selected_kinds: Vec<teamai_core::collab::InboxKind> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("inbox-kind:"))
+            .filter_map(teamai_core::collab::InboxKind::parse)
+            .collect();
         let mut actions = div()
             .flex()
             .items_center()
@@ -3069,13 +3071,19 @@ impl Workbench {
                         cx.notify();
                     })),
             );
-        if let Some(kind) = selected_kind {
+        if !selected_kinds.is_empty() {
+            let label = if selected_kinds.len() == 1 {
+                format!("把「{}」标记已读", selected_kinds[0].label())
+            } else {
+                format!("把已选 {} 类标记已读", selected_kinds.len())
+            };
+            let kinds_for_click = selected_kinds.clone();
             actions = actions.child(
                 Button::new("inbox-read-kind")
                     .compact()
-                    .label(format!("把「{}」标记已读", kind.label()))
+                    .label(label)
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.mark_inbox_kind_read_ui(kind, cx);
+                        this.mark_inbox_kinds_read_ui(kinds_for_click.clone(), cx);
                     })),
             );
         }

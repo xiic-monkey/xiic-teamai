@@ -1296,11 +1296,11 @@ impl Ctx {
     pub fn inbox_filtered(
         &self,
         unread_only: bool,
-        kind: Option<teamai_core::collab::InboxKind>,
+        kind: Option<&str>,
         limit: usize,
     ) -> CliResult<Vec<InboxItem>> {
         match self {
-            Self::Local(t) => Ok(t.inbox_filtered(unread_only, kind, limit)?),
+            Self::Local(t) => Ok(t.inbox_filtered_kinds(unread_only, kind, limit)?),
             Self::Remote(r) => r.inbox_filtered(unread_only, kind, limit),
         }
     }
@@ -1312,13 +1312,13 @@ impl Ctx {
         }
     }
 
-    pub fn mark_inbox_kind_read(
+    pub fn mark_inbox_kinds_read(
         &self,
-        kind: teamai_core::collab::InboxKind,
+        kinds: &[teamai_core::collab::InboxKind],
     ) -> CliResult<usize> {
         match self {
-            Self::Local(t) => Ok(t.mark_inbox_kind_read(kind)?),
-            Self::Remote(r) => r.mark_inbox_kind_read(kind),
+            Self::Local(t) => Ok(t.mark_inbox_kinds_read(kinds)?),
+            Self::Remote(r) => r.mark_inbox_kinds_read(kinds),
         }
     }
 

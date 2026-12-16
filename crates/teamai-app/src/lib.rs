@@ -1755,12 +1755,12 @@ impl Workbench {
         self.reload();
     }
 
-    pub(crate) fn mark_inbox_kind_read_ui(
+    pub(crate) fn mark_inbox_kinds_read_ui(
         &mut self,
-        kind: teamai_core::collab::InboxKind,
+        kinds: Vec<teamai_core::collab::InboxKind>,
         cx: &mut Context<Self>,
     ) {
-        match self.team.mark_inbox_kind_read(kind) {
+        match self.team.mark_inbox_kinds_read(&kinds) {
             Ok(n) => self.say(format!("已读 {n} 条")),
             Err(e) => self.say(format!("操作失败：{e}")),
         }
@@ -3381,33 +3381,26 @@ impl Workbench {
         {
             return false;
         }
-        if let Some(raw) = self
+        let selected_kinds: Vec<teamai_core::collab::InboxKind> = self
             .filters
             .iter()
-            .find_map(|f| f.strip_prefix("inbox-kind:"))
-        {
-            let Some(kind) = teamai_core::collab::InboxKind::parse(raw) else {
-                return false;
-            };
-            if item.kind != kind {
-                return false;
-            }
+            .filter_map(|f| f.strip_prefix("inbox-kind:"))
+            .filter_map(teamai_core::collab::InboxKind::parse)
+            .collect();
+        if !selected_kinds.is_empty() && !selected_kinds.contains(&item.kind) {
+            return false;
         }
         true
     }
 
-    /// 收件箱类型筛选是单选式切换：再点已选中的类型则取消。
+    /// 收件箱类型筛选可多选：再点已选中的类型则取消。
     pub(crate) fn toggle_inbox_kind_filter(
         &mut self,
         kind: teamai_core::collab::InboxKind,
         cx: &mut Context<Self>,
     ) {
         let key = format!("inbox-kind:{}", kind.as_str());
-        let on = self.filters.contains(&key);
-        self.filters.retain(|f| !f.starts_with("inbox-kind:"));
-        if !on {
-            self.filters.insert(key);
-        }
+        self.toggle_filter(&key);
         cx.notify();
     }
 

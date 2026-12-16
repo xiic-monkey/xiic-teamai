@@ -2395,6 +2395,13 @@ fn 收件箱支持按类型筛选工具() {
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["items"][0]["title"], "逾期通知");
     assert_eq!(listed["items"][0]["kind_key"], "overdue");
+    let multi = call(
+        &server,
+        "teamai_inbox_list",
+        json!({"kind": "assigned,overdue"}),
+    );
+    let multi: Value = serde_json::from_str(&text_of(&multi)).unwrap();
+    assert_eq!(multi["count"], 2);
 
     let marked = call(
         &server,
@@ -2408,6 +2415,17 @@ fn 收件箱支持按类型筛选工具() {
     let unread: Value = serde_json::from_str(&text_of(&unread)).unwrap();
     assert_eq!(unread["count"], 1);
     assert_eq!(unread["items"][0]["title"], "普通通知");
+    let marked_multi = call(
+        &server,
+        "teamai_inbox_read_all",
+        json!({"kind": "assigned,overdue"}),
+    );
+    assert_eq!(marked_multi["isError"], false, "{}", text_of(&marked_multi));
+    let marked_multi: Value = serde_json::from_str(&text_of(&marked_multi)).unwrap();
+    assert_eq!(marked_multi["count"], 1);
+    let unread = call(&server, "teamai_inbox_list", json!({"unread_only": true}));
+    let unread: Value = serde_json::from_str(&text_of(&unread)).unwrap();
+    assert_eq!(unread["count"], 0);
 
     let bad = call(&server, "teamai_inbox_list", json!({"kind": "bad-kind"}));
     assert_eq!(bad["isError"], true);

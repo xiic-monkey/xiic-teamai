@@ -1185,7 +1185,7 @@ impl Remote {
     pub fn inbox_filtered(
         &self,
         unread_only: bool,
-        kind: Option<teamai_core::collab::InboxKind>,
+        kind: Option<&str>,
         limit: usize,
     ) -> CliResult<Vec<InboxItem>> {
         let mut path = format!("/api/inbox?limit={limit}");
@@ -1194,7 +1194,7 @@ impl Remote {
         }
         if let Some(kind) = kind {
             path.push_str("&kind=");
-            path.push_str(kind.as_str());
+            path.push_str(kind);
         }
         self.block(self.get(&path))
     }
@@ -1207,11 +1207,16 @@ impl Remote {
         self.block(fut)
     }
 
-    pub fn mark_inbox_kind_read(
+    pub fn mark_inbox_kinds_read(
         &self,
-        kind: teamai_core::collab::InboxKind,
+        kinds: &[teamai_core::collab::InboxKind],
     ) -> CliResult<usize> {
-        let path = format!("/api/inbox/read_all?kind={}", kind.as_str());
+        let joined = kinds
+            .iter()
+            .map(|k| k.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let path = format!("/api/inbox/read_all?kind={joined}");
         let fut = async {
             let payload: Value = self.post(&path, json!({})).await?;
             Ok(payload["marked"].as_u64().unwrap_or(0) as usize)

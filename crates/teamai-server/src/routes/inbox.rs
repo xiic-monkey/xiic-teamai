@@ -16,7 +16,7 @@ use crate::state::AppState;
 #[derive(Debug, Default, Deserialize)]
 pub struct InboxQuery {
     pub unread_only: Option<String>,
-    /// 通知类型：assigned / mentioned / review_requested / run_finished / permission_needed / autopilot_fired / overdue
+    /// 通知类型：assigned / mentioned / review_requested / run_finished / permission_needed / autopilot_fired / overdue；可逗号分隔多个
     pub kind: Option<String>,
     pub limit: Option<usize>,
 }
@@ -26,15 +26,9 @@ pub async fn list(
     Query(q): Query<InboxQuery>,
 ) -> Result<Json<Vec<InboxItem>>, ApiError> {
     let limit = clamp_limit(q.limit, 50, 500);
-    let kind = match non_empty(&q.kind) {
-        Some(raw) => Some(InboxKind::parse(raw).ok_or_else(|| {
-            ApiError::bad_request(format!("未知通知类型：{raw}"))
-        })?),
-        None => None,
-    };
-    Ok(Json(st.team.inbox_filtered(
+    Ok(Json(st.team.inbox_filtered_kinds(
         flag(q.unread_only.as_deref()),
-        kind,
+        non_empty(&q.kind),
         limit,
     )?))
 }
@@ -58,9 +52,15 @@ pub async fn read_all(
 ) -> Result<Json<Value>, ApiError> {
     let marked = match non_empty(&q.kind) {
         Some(raw) => {
-            let kind = InboxKind::parse(raw)
-                .ok_or_else(|| ApiError::bad_request(format!("未知通知类型：{raw}")))?;
-            st.team.mark_inbox_kind_read(kind)?
+            let mut kinds = Vec::new();
+            for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let kind = InboxKind::parse(part)
+                    .ok_or_else(|| ApiError::bad_request(format!("未知通知类型：{part}")))?;
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+            st.team.mark_inbox_kinds_read(&kinds)?
         }
         None => st.team.mark_all_inbox_read()?,
     };
