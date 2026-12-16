@@ -268,6 +268,17 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             {
                 println!("小队 {}", squad.name);
             }
+            if !issue.labels.is_empty() && let Ok(labels) = ctx.labels() {
+                let names: Vec<String> = issue
+                    .labels
+                    .iter()
+                    .filter_map(|id| labels.iter().find(|l| l.id == *id))
+                    .map(|l| l.name.clone())
+                    .collect();
+                if !names.is_empty() {
+                    println!("标签 {}", names.join("、"));
+                }
+            }
             if !issue.body.trim().is_empty() {
                 println!("\n{}", issue.body.trim());
             }
@@ -511,6 +522,40 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 lookup.issue_key(&issue),
                 kind.label(),
                 lookup.issue_key(&to)
+            );
+            Ok(())
+        }
+        "label-add" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue label-add <KEY> <标签id|名字>")?,
+            )?;
+            let label = backend::find_label(ctx, &args.pos(1).ok_or("缺少标签")?)?;
+            let updated = ctx.add_issue_label(issue.id, label.id)?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "{}  已加标签「{}」",
+                lookup.issue_key(&updated),
+                label.name
+            );
+            Ok(())
+        }
+        "label-rm" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue label-rm <KEY> <标签id|名字>")?,
+            )?;
+            let label = backend::find_label(ctx, &args.pos(1).ok_or("缺少标签")?)?;
+            let updated = ctx.remove_issue_label(issue.id, label.id)?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "{}  已移除标签「{}」",
+                lookup.issue_key(&updated),
+                label.name
             );
             Ok(())
         }
@@ -1848,6 +1893,7 @@ fn print_help() {
   issue pr-rm <KEY> <pr_id>
   issue rel-add <KEY> <目标KEY> [--kind blocks|blocked_by|relates|duplicates]
   issue rels <KEY> | issue rel-rm <KEY> <目标KEY> [--kind ...] | issue blockers <KEY>
+  issue label-add <KEY> <标签id|名字> | issue label-rm <KEY> <标签id|名字>
 
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]

@@ -245,6 +245,34 @@ impl Remote {
         self.block(self.get("/api/labels"))
     }
 
+    pub fn add_issue_label(
+        &self,
+        issue_id: IssueId,
+        label_id: teamai_core::ids::LabelId,
+    ) -> CliResult<Issue> {
+        self.block(self.post(
+            &format!("/api/issues/{issue_id}/labels"),
+            json!({ "label": label_id.to_string() }),
+        ))
+    }
+
+    pub fn remove_issue_label(
+        &self,
+        issue_id: IssueId,
+        label_id: teamai_core::ids::LabelId,
+    ) -> CliResult<Issue> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/issues/{issue_id}/labels/{label_id}"
+                ))))
+                .send()
+                .await?;
+            Self::decode::<Issue>(res).await
+        };
+        self.block(fut)
+    }
+
     pub fn skills(&self) -> CliResult<Vec<teamai_core::org::Skill>> {
         self.block(self.get("/api/skills"))
     }

@@ -1292,3 +1292,43 @@ fn 任务详情能显示关联与阻塞(cx: &mut TestAppContext) {
     assert_eq!(relations[0].kind, teamai_core::issue::RelationKind::BlockedBy);
     assert_eq!(blockers, vec![blocker.id]);
 }
+
+#[gpui_kit::test]
+fn 任务详情能切换标签(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let label = team.create_label("紧急", "#f00").unwrap();
+    let issue = team.create_issue(NewIssue::new("打标签")).unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(issue.id);
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.toggle_issue_label(issue.id, label.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let after_add = team.issue(issue.id).unwrap();
+    assert_eq!(after_add.labels, vec![label.id]);
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).issues.iter().find(|i| i.id == issue.id).unwrap().labels.clone()),
+        vec![label.id]
+    );
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.toggle_issue_label(issue.id, label.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.issue(issue.id).unwrap().labels.is_empty());
+}

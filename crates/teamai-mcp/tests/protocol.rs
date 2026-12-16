@@ -121,6 +121,8 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_relation_add",
         "teamai_issue_relation_remove",
         "teamai_issue_blockers",
+        "teamai_issue_label_add",
+        "teamai_issue_label_remove",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -542,4 +544,30 @@ fn 任务关系与阻塞工具() {
     let blockers = call(&server, "teamai_issue_blockers", json!({"key": "MAIN-2"}));
     let blockers: Value = serde_json::from_str(&text_of(&blockers)).unwrap();
     assert_eq!(blockers["count"], 0);
+}
+
+#[test]
+fn 任务标签工具() {
+    let (team, server) = fixture("issue-label");
+    team.create_label("紧急", "#f00").unwrap();
+    let created = call(&server, "teamai_issue_create", json!({"title": "要标签"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let added = call(
+        &server,
+        "teamai_issue_label_add",
+        json!({"key": "MAIN-1", "label": "紧急"}),
+    );
+    assert_eq!(added["isError"], false, "{}", text_of(&added));
+    let added: Value = serde_json::from_str(&text_of(&added)).unwrap();
+    assert_eq!(added["labels"], json!(["紧急"]));
+    let got = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let got: Value = serde_json::from_str(&text_of(&got)).unwrap();
+    assert_eq!(got["labels"], json!(["紧急"]));
+    let removed = call(
+        &server,
+        "teamai_issue_label_remove",
+        json!({"key": "MAIN-1", "label": "紧急"}),
+    );
+    let removed: Value = serde_json::from_str(&text_of(&removed)).unwrap();
+    assert_eq!(removed["labels"], json!([]));
 }

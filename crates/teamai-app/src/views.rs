@@ -1791,6 +1791,38 @@ impl Workbench {
                         .child(section_label("改挂小队（再点一次移出）", p))
                         .child(row);
                 }
+                if !self.labels.is_empty() {
+                    let issue_id = issue.id;
+                    let current = issue.labels.clone();
+                    let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                    for l in self.labels.clone() {
+                        let on = current.contains(&l.id);
+                        let lid = l.id;
+                        row = row.child(
+                            div()
+                                .id(ElementId::from(format!("issue-label-{}", lid)))
+                                .flex()
+                                .items_center()
+                                .px(px(ui::SP_3))
+                                .py(px(3.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if on { p.accent } else { p.line })
+                                .bg(if on { p.accent_soft } else { p.panel_2 })
+                                .text_xs()
+                                .text_color(if on { p.accent } else { p.text_2 })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.toggle_issue_label(issue_id, lid);
+                                    cx.notify();
+                                }))
+                                .child(l.name.clone()),
+                        );
+                    }
+                    col = col
+                        .child(section_label("标签（点击切换）", p))
+                        .child(row);
+                }
                 if !self.pull_requests.is_empty() {
                     col = col.child(section_label("关联 PR", p));
                     for pr in &self.pull_requests {

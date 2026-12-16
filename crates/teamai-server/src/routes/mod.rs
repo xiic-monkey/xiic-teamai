@@ -8,6 +8,7 @@ pub mod chat;
 pub mod docs;
 pub mod inbox;
 pub mod integrations;
+pub mod issue_labels;
 pub mod issues;
 pub mod members;
 pub mod meta;
@@ -149,6 +150,14 @@ pub fn app(state: AppState) -> Router {
             "/issues/{id}/pull_requests/{pr}",
             axum::routing::patch(integrations::update_pull_request)
                 .delete(integrations::unlink_pull_request),
+        )
+        .route(
+            "/issues/{id}/labels",
+            axum::routing::post(issue_labels::add),
+        )
+        .route(
+            "/issues/{id}/labels/{label}",
+            delete(issue_labels::remove),
         )
         .route(
             "/issues/{id}/relations",

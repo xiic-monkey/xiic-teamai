@@ -160,6 +160,10 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["label", "new", "紧急", "--color", "#ff0000"], &mut runs, &mut ids);
     take(backend, &["label", "ls"], &mut runs, &mut ids);
     let label_id = ids.last().cloned().unwrap_or_default();
+    take(backend, &["issue", "label-add", "1", "紧急"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "label-rm", "1", "紧急"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["label", "rm", label_id.as_str()], &mut runs, &mut ids);
     take(backend, &["skill", "new", "写码", "--body", "只用 Rust"], &mut runs, &mut ids);
     take(backend, &["skill", "ls"], &mut runs, &mut ids);

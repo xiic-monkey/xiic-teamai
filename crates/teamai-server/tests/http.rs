@@ -1376,6 +1376,51 @@ async fn 成员令牌与角色权限() {
 }
 
 #[tokio::test]
+async fn 任务标签接口() {
+    let s = start("issue_labels").await;
+    let label = s.team.create_label("紧急", "#ff0000").unwrap();
+    let issue = s
+        .team
+        .create_issue(NewIssue::new("需要标签"))
+        .unwrap();
+    let res = s
+        .post(&format!("/api/issues/{}/labels", issue.id))
+        .json(&json!({"label": label.id.to_string()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let updated: Value = res.json().await.unwrap();
+    assert_eq!(updated["labels"], json!([label.id.to_string()]));
+    let fetched: Value = s
+        .json_get(&format!("/api/issues/{}", issue.id))
+        .await;
+    assert_eq!(fetched["labels"], json!([label.id.to_string()]));
+
+    let res = s
+        .client
+        .delete(format!(
+            "{}/api/issues/{}/labels/{}",
+            s.base, issue.id, label.id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let updated: Value = res.json().await.unwrap();
+    assert_eq!(updated["labels"], json!([]));
+
+    let res = s
+        .post(&format!("/api/issues/{}/labels", issue.id))
+        .json(&json!({"label": teamai_core::ids::LabelId::new().to_string()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404, "不存在的标签应 404");
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

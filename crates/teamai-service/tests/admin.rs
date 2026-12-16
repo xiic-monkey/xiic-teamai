@@ -31,6 +31,21 @@ fn fixture(name: &str) -> Arc<Team> {
     .unwrap()
 }
 
+#[test]
+fn 任务标签可挂载移除且校验归属() {
+    let team = fixture("issue_labels");
+    let label = team.create_label("紧急", "#f00").unwrap();
+    let issue = team.create_issue(NewIssue::new("带标签")).unwrap();
+
+    let updated = team.add_label(issue.id, label.id).unwrap();
+    assert_eq!(updated.labels, vec![label.id]);
+    assert_eq!(team.issue(issue.id).unwrap().labels, vec![label.id]);
+    let updated = team.remove_label(issue.id, label.id).unwrap();
+    assert!(updated.labels.is_empty());
+    assert!(team.add_label(issue.id, teamai_core::ids::LabelId::new()).is_err());
+    assert!(team.remove_label(issue.id, teamai_core::ids::LabelId::new()).is_err());
+}
+
 // ---------------------------------------------------------------- 智能体
 
 #[test]

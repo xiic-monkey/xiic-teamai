@@ -254,6 +254,10 @@ impl Team {
     }
 
     pub fn add_label(&self, id: IssueId, label: LabelId) -> ServiceResult<Issue> {
+        let _ = self.issue(id)?;
+        if !self.labels()?.iter().any(|l| l.id == label) {
+            return Err(ServiceError::not_found("标签", label));
+        }
         self.store().add_issue_label(id, label)?;
         self.record(id, ActivityKind::LabelAdded { label })?;
         self.publish_updated(id)?;
@@ -261,6 +265,10 @@ impl Team {
     }
 
     pub fn remove_label(&self, id: IssueId, label: LabelId) -> ServiceResult<Issue> {
+        let _ = self.issue(id)?;
+        if !self.labels()?.iter().any(|l| l.id == label) {
+            return Err(ServiceError::not_found("标签", label));
+        }
         self.store().remove_issue_label(id, label)?;
         self.record(id, ActivityKind::LabelRemoved { label })?;
         self.publish_updated(id)?;

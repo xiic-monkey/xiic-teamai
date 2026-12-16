@@ -182,6 +182,28 @@ impl Ctx {
         }
     }
 
+    pub fn add_issue_label(
+        &self,
+        issue_id: IssueId,
+        label_id: teamai_core::ids::LabelId,
+    ) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.add_label(issue_id, label_id)?),
+            Self::Remote(r) => r.add_issue_label(issue_id, label_id),
+        }
+    }
+
+    pub fn remove_issue_label(
+        &self,
+        issue_id: IssueId,
+        label_id: teamai_core::ids::LabelId,
+    ) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.remove_label(issue_id, label_id)?),
+            Self::Remote(r) => r.remove_issue_label(issue_id, label_id),
+        }
+    }
+
     pub fn skills(&self) -> CliResult<Vec<teamai_core::org::Skill>> {
         match self {
             Self::Local(t) => Ok(t.skills()?),
@@ -972,6 +994,19 @@ pub fn find_agent(ctx: &Ctx, key: &str) -> CliResult<Agent> {
         .into_iter()
         .find(|a| a.name == key)
         .ok_or_else(|| format!("找不到智能体 {key}").into())
+}
+
+pub fn find_label(ctx: &Ctx, key: &str) -> CliResult<teamai_core::issue::Label> {
+    let labels = ctx.labels()?;
+    if let Ok(id) = key.parse::<teamai_core::ids::LabelId>()
+        && let Some(label) = labels.iter().find(|l| l.id == id)
+    {
+        return Ok(label.clone());
+    }
+    labels
+        .into_iter()
+        .find(|l| l.name == key)
+        .ok_or_else(|| format!("找不到标签 {key}").into())
 }
 
 /// 指定了名字就用它，否则挑第一个空闲的。

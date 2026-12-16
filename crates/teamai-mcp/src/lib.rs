@@ -130,6 +130,8 @@ impl McpServer {
             "teamai_issue_relation_add" => self.issue_relation_add(args),
             "teamai_issue_relation_remove" => self.issue_relation_remove(args),
             "teamai_issue_blockers" => self.issue_blockers(args),
+            "teamai_issue_label_add" => self.issue_label_add(args),
+            "teamai_issue_label_remove" => self.issue_label_remove(args),
             other => Err(format!("没有这个工具：{other}（先调 tools/list 看清单）")),
         }
     }
@@ -164,6 +166,7 @@ impl McpServer {
         let projects = self.team.projects().map_err(|e| e.to_string())?;
         let members = self.team.members().map_err(|e| e.to_string())?;
         let squads = self.team.squads().map_err(|e| e.to_string())?;
+        let labels = self.team.labels().map_err(|e| e.to_string())?;
 
         let rows: Vec<Value> = issues
             .iter()
@@ -185,6 +188,12 @@ impl McpServer {
                     "squad": i.squad_id
                         .and_then(|s| squads.iter().find(|x| x.id == s))
                         .map(|s| s.name.clone()),
+                    "labels": i
+                        .labels
+                        .iter()
+                        .filter_map(|id| labels.iter().find(|l| l.id == *id))
+                        .map(|l| l.name.clone())
+                        .collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -197,6 +206,7 @@ impl McpServer {
         let projects = self.team.projects().map_err(|e| e.to_string())?;
         let members = self.team.members().map_err(|e| e.to_string())?;
         let squads = self.team.squads().map_err(|e| e.to_string())?;
+        let labels = self.team.labels().map_err(|e| e.to_string())?;
         let squad = issue
             .squad_id
             .and_then(|id| squads.iter().find(|s| s.id == id));
@@ -269,6 +279,12 @@ impl McpServer {
                 .and_then(|m| members.iter().find(|x| x.id == m))
                 .map(|m| m.name.clone()),
             "squad": squad_json,
+            "labels": issue
+                .labels
+                .iter()
+                .filter_map(|id| labels.iter().find(|l| l.id == *id))
+                .map(|l| l.name.clone())
+                .collect::<Vec<_>>(),
             "comments": comments,
             "runs": runs,
         }))
@@ -780,6 +796,40 @@ impl McpServer {
         }))
     }
 
+    fn issue_label_add(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let raw = args
+            .get("label")
+            .and_then(Value::as_str)
+            .ok_or("必须给 label（标签名字或编号）")?;
+        let label = self.find_label(raw)?;
+        let updated = self
+            .team
+            .add_label(issue.id, label.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "labels": self.label_names(&updated),
+        }))
+    }
+
+    fn issue_label_remove(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let raw = args
+            .get("label")
+            .and_then(Value::as_str)
+            .ok_or("必须给 label（标签名字或编号）")?;
+        let label = self.find_label(raw)?;
+        let updated = self
+            .team
+            .remove_label(issue.id, label.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "labels": self.label_names(&updated),
+        }))
+    }
+
     fn issue_create(&self, args: &Value) -> Result<Value, String> {
         let title = args
             .get("title")
@@ -1163,6 +1213,30 @@ impl McpServer {
             .issue_by_key(key)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("找不到任务 {key}"))
+    }
+
+    fn find_label(&self, text: &str) -> Result<teamai_core::issue::Label, String> {
+        let labels = self.team.labels().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::LabelId>()
+            && let Some(label) = labels.iter().find(|l| l.id == id)
+        {
+            return Ok(label.clone());
+        }
+        let names: Vec<String> = labels.iter().map(|l| l.name.clone()).collect();
+        labels
+            .into_iter()
+            .find(|l| l.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到标签「{text}」，现有：{}", names.join(" / ")))
+    }
+
+    fn label_names(&self, issue: &teamai_core::issue::Issue) -> Vec<String> {
+        let labels = self.team.labels().unwrap_or_default();
+        issue
+            .labels
+            .iter()
+            .filter_map(|id| labels.iter().find(|l| l.id == *id))
+            .map(|l| l.name.clone())
+            .collect()
     }
 
     fn key_of(&self, project_id: Option<teamai_core::ids::ProjectId>, number: i64) -> String {
@@ -1616,6 +1690,30 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {"key": {"type": "string"}},
                 "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_label_add",
+            "description": "给任务加标签（按标签名字或编号）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "label": {"type": "string", "description": "标签名字或编号"}
+                },
+                "required": ["key", "label"]
+            }
+        },
+        {
+            "name": "teamai_issue_label_remove",
+            "description": "移除任务上的标签。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "label": {"type": "string", "description": "标签名字或编号"}
+                },
+                "required": ["key", "label"]
             }
         },
         {

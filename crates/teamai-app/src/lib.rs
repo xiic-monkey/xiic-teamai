@@ -1017,6 +1017,33 @@ impl Workbench {
         self.reload();
     }
 
+    fn toggle_issue_label(&mut self, issue_id: IssueId, label_id: LabelId) {
+        let Some(issue) = self.issues.iter().find(|i| i.id == issue_id) else {
+            return;
+        };
+        let adding = !issue.labels.contains(&label_id);
+        let name = self
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        let res = if adding {
+            self.team.add_label(issue_id, label_id)
+        } else {
+            self.team.remove_label(issue_id, label_id)
+        };
+        match res {
+            Ok(_) => self.say(format!(
+                "{}标签「{}」",
+                if adding { "已加" } else { "已移除" },
+                name
+            )),
+            Err(e) => self.say(format!("标签操作失败：{e}")),
+        }
+        self.reload();
+    }
+
     /// 负责人是智能体时立刻派活，不等后台调度器。
     fn claim_now(&self, issue_id: IssueId) -> bool {
         let _guard = self.rt.enter();
