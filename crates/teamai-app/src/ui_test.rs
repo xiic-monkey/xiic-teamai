@@ -1925,6 +1925,26 @@ fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
 
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
+            this.search_kind = Some("comments".into());
+            this.run_global_search(cx);
+        });
+    });
+    let filtered = vcx
+        .update(|_, cx| wb.read(cx).global_search_results.clone())
+        .unwrap();
+    assert_eq!(filtered.total, 1);
+    assert_eq!(filtered.comments.len(), 1);
+    assert!(filtered.issues.is_empty());
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.search_kind = None;
+            this.run_global_search(cx);
+        });
+    });
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
             this.open_search_issue(issue.id, cx);
         });
     });

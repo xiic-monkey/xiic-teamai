@@ -3142,9 +3142,42 @@ impl Workbench {
                     .text_sm()
                     .text_color(p.text_3)
                     .child("换个关键词试试")
-                    .into_any_element(),
+                .into_any_element(),
             );
         }
+        let mut kind_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(ui::SP_2));
+        for (label, kind) in [
+            ("全部", None),
+            ("任务", Some("issues")),
+            ("评论", Some("comments")),
+            ("项目", Some("projects")),
+            ("文档", Some("docs")),
+            ("聊天", Some("chat")),
+            ("智能体", Some("agents")),
+            ("技能", Some("skills")),
+        ] {
+            let active = self.search_kind.as_deref() == kind;
+            let key = kind.unwrap_or("all");
+            let kind_owned = kind.map(str::to_string);
+            kind_row = kind_row.child(
+                Button::new(ElementId::from(format!("search-kind-{}", key)))
+                    .compact()
+                    .label(if active {
+                        format!("● {label}")
+                    } else {
+                        label.to_string()
+                    })
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.search_kind = kind_owned.clone();
+                        this.run_global_search(cx);
+                    })),
+            );
+        }
+        blocks.push(kind_row.into_any_element());
         if !results.issues.is_empty() {
             let mut section = div()
                 .flex()

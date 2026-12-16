@@ -405,6 +405,8 @@ pub struct Workbench {
     pub(crate) search_box: Option<Entity<InputState>>,
     pub(crate) global_search_box: Option<Entity<InputState>>,
     pub(crate) global_search_results: Option<teamai_service::SearchResults>,
+    /// 全局搜索类型过滤；None 为全部。
+    pub(crate) search_kind: Option<String>,
     /// 每个会话的消息条数（侧边栏要显示）。
     pub(crate) thread_counts: std::collections::HashMap<ChatThreadId, usize>,
 
@@ -473,6 +475,7 @@ impl Workbench {
             search_box: None,
             global_search_box: None,
             global_search_results: None,
+            search_kind: None,
             thread_counts: std::collections::HashMap::new(),
             members: Vec::new(),
             labels: Vec::new(),
@@ -1495,7 +1498,10 @@ impl Workbench {
             cx.notify();
             return;
         }
-        match self.team.search(&query, 20) {
+        match self
+            .team
+            .search_filtered(&query, 20, self.search_kind.as_deref())
+        {
             Ok(results) => {
                 self.say(format!("搜索到 {} 条结果", results.total));
                 self.global_search_results = Some(results);
