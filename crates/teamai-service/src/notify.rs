@@ -7,7 +7,7 @@
 use std::time::Duration;
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use teamai_core::event::{DomainEvent, EventKind};
 use teamai_core::ids::ChannelId;
 use teamai_core::integration::{Channel, ChannelKind};
@@ -53,11 +53,15 @@ impl Team {
                 return;
             }
         };
+        let kind_type = event_type(&event.kind);
         for channel in channels {
             if !channel.enabled
                 || !supports_outbound(channel.kind)
                 || channel.room.as_deref().is_none_or(str::is_empty)
             {
+                continue;
+            }
+            if !channel_allows_event(&channel, &kind_type) {
                 continue;
             }
             let text = event.kind.summary();
@@ -342,9 +346,49 @@ fn event_type(kind: &EventKind) -> String {
         .unwrap_or_else(|| "event".into())
 }
 
+/// 渠道可用 `config.events` 限定只接收哪些事件类型（`*` 表示全部）。
+fn channel_allows_event(channel: &Channel, event_type: &str) -> bool {
+    let Some(filter) = channel.config.get("events") else {
+        return true;
+    };
+    let matches = |raw: &str| {
+        let raw = raw.trim();
+        raw == "*" || raw.eq_ignore_ascii_case(event_type)
+    };
+    match filter {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .any(matches),
+        Value::String(raw) => raw.split(',').any(matches),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_event_filter() {
+        let mut channel = Channel::new(
+            teamai_core::ids::WorkspaceId::new(),
+            ChannelKind::Webhook,
+            "事件过滤",
+        );
+        assert!(channel_allows_event(&channel, "issue_created"));
+        channel.config = json!({"events": ["comment_added", "run_finished"]});
+        assert!(!channel_allows_event(&channel, "issue_created"));
+        assert!(channel_allows_event(&channel, "comment_added"));
+        assert!(channel_allows_event(&channel, "RUN_FINISHED"));
+        channel.config = json!({"events": "issue_created, run_finished"});
+        assert!(channel_allows_event(&channel, "run_finished"));
+        assert!(!channel_allows_event(&channel, "autopilot_fired"));
+        channel.config = json!({"events": ["*"]});
+        assert!(channel_allows_event(&channel, "anything"));
+        channel.config = json!({});
+        assert!(channel_allows_event(&channel, "issue_created"));
+    }
 
     #[test]
     fn hmac_and_base64_known_vectors() {
