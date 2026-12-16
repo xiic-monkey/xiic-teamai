@@ -3749,6 +3749,43 @@ async fn 收件箱支持按类型筛选() {
 }
 
 #[tokio::test]
+async fn 任务复制接口() {
+    use teamai_core::issue::IssuePriority;
+
+    let s = start("issue-clone").await;
+    let mut new = NewIssue::new("原始任务");
+    new.body = "复制正文".into();
+    new.priority = IssuePriority::High;
+    let original = s.team.create_issue(new).unwrap();
+    let res = s
+        .client
+        .post(format!("{}/api/issues/{}/clone", s.base, original.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let body: Value = res.json().await.unwrap();
+    assert_ne!(body["id"], original.id.to_string());
+    assert_eq!(body["title"], "原始任务（副本）");
+    assert_eq!(body["body"], "复制正文");
+    assert_eq!(body["priority"], "high");
+
+    let res = s
+        .client
+        .post(format!("{}/api/issues/{}/clone", s.base, original.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({"title": "指定标题"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["title"], "指定标题");
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

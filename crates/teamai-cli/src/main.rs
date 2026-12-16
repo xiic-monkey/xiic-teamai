@@ -750,6 +750,20 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             println!("已删除任务 {key}");
             Ok(())
         }
+        "clone" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args.pos(0).ok_or("用法：teamai issue clone <KEY> [--title 新标题]")?,
+            )?;
+            let cloned = ctx.clone_issue(issue.id, args.opt("--title").as_deref())?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "已复制为 {}  {}",
+                lookup.issue_key(&cloned),
+                cloned.title
+            );
+            Ok(())
+        }
         "prs" => {
             let issue = backend::find_issue(
                 ctx,
@@ -2810,6 +2824,7 @@ fn print_help() {
   issue dispatch <KEY> [--agent 名字]
   issue cancel <KEY>
   issue rm <KEY>
+  issue clone <KEY> [--title 新标题]   复制任务（保留正文/项目/优先级/负责人/父任务/小队/标签/截止/预估）
   issue prs <KEY> | issue pr-add <KEY> <provider> <number> <url> [--integration id]
   issue pr-status <KEY> <pr_id> <draft|open|merged|closed>
   issue pr-rm <KEY> <pr_id>

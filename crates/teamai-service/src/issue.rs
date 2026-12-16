@@ -360,6 +360,33 @@ impl Team {
         Ok(())
     }
 
+    /// 复制任务：正文、项目、优先级、负责人、父任务、小队、标签、截止日期与预估
+    /// 都照抄，默认标题加「（副本）」，新任务回到排队列。
+    pub fn clone_issue(&self, id: IssueId, title: Option<&str>) -> ServiceResult<Issue> {
+        let original = self.issue(id)?;
+        let title = match title.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(title) => title.to_string(),
+            None => {
+                let base: String = original.title.chars().take(194).collect();
+                format!("{base}（副本）")
+            }
+        };
+        let new = NewIssue {
+            title,
+            body: original.body.clone(),
+            project_id: original.project_id,
+            priority: original.priority,
+            assignee: original.assignee,
+            parent: original.parent,
+            squad_id: original.squad_id,
+            labels: original.labels.clone(),
+            due_at: original.due_at,
+            estimate: original.estimate,
+            ..Default::default()
+        };
+        self.create_issue(new)
+    }
+
     // ------------------------------------------------------------ 状态
 
     pub fn move_issue(&self, id: IssueId, target: StateId) -> ServiceResult<Issue> {

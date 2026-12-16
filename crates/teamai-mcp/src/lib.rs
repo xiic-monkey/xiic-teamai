@@ -106,6 +106,7 @@ impl McpServer {
             "teamai_issue_list" => self.issue_list(args),
             "teamai_issue_get" => self.issue_get(args),
             "teamai_issue_create" => self.issue_create(args),
+            "teamai_issue_clone" => self.issue_clone(args),
             "teamai_issue_assign" => self.issue_assign(args),
             "teamai_issue_set_project" => self.issue_set_project(args),
             "teamai_issue_move" => self.issue_move(args),
@@ -2906,6 +2907,25 @@ impl McpServer {
         }))
     }
 
+    fn issue_clone(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let title = args
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let clone = self
+            .team
+            .clone_issue(issue.id, title)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": clone.id.to_string(),
+            "key": self.key_of(clone.project_id, clone.number),
+            "title": clone.title,
+            "source_key": self.key_of(issue.project_id, issue.number),
+        }))
+    }
+
     fn issue_assign(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let who = args
@@ -3624,6 +3644,18 @@ fn tool_list() -> Value {
                     "label": {"type": "string", "description": "单个标签名字或编号（也可用 labels）"}
                 },
                 "required": ["title"]
+            }
+        },
+        {
+            "name": "teamai_issue_clone",
+            "description": "复制一个任务：正文、项目、优先级、负责人、父任务、小队、标签、截止日期与预估照抄，新任务回到排队列。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "要复制的任务 KEY"},
+                    "title": {"type": "string", "description": "新任务标题，不填为原标题加「（副本）」"}
+                },
+                "required": ["key"]
             }
         },
         {

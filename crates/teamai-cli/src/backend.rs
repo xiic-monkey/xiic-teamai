@@ -461,6 +461,13 @@ impl Ctx {
         }
     }
 
+    pub fn clone_issue(&self, id: IssueId, title: Option<&str>) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.clone_issue(id, title)?),
+            Self::Remote(r) => r.clone_issue(id, title),
+        }
+    }
+
     pub fn delete_comment(&self, issue_id: IssueId, comment_id: CommentId) -> CliResult<()> {
         match self {
             Self::Local(t) => {

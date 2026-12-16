@@ -94,6 +94,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_list",
         "teamai_issue_get",
         "teamai_issue_create",
+        "teamai_issue_clone",
         "teamai_issue_move",
         "teamai_issue_comment",
         "teamai_issue_dispatch",
@@ -2249,4 +2250,35 @@ fn 收件箱支持按类型筛选工具() {
         json!({"kind": "bad-kind"}),
     );
     assert_eq!(bad["isError"], true);
+}
+
+#[test]
+fn 任务复制工具() {
+    let (_team, server) = fixture("issue-clone");
+    let created = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "原始任务", "body": "复制正文", "priority": "high"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+
+    let cloned = call(&server, "teamai_issue_clone", json!({"key": "MAIN-1"}));
+    assert_eq!(cloned["isError"], false, "{}", text_of(&cloned));
+    let cloned: Value = serde_json::from_str(&text_of(&cloned)).unwrap();
+    assert_eq!(cloned["key"], "MAIN-2");
+    assert_eq!(cloned["title"], "原始任务（副本）");
+    assert_eq!(cloned["source_key"], "MAIN-1");
+
+    let detail = call(&server, "teamai_issue_get", json!({"key": "MAIN-2"}));
+    let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert_eq!(detail["body"], "复制正文");
+
+    let custom = call(
+        &server,
+        "teamai_issue_clone",
+        json!({"key": "MAIN-1", "title": "自定义副本"}),
+    );
+    let custom: Value = serde_json::from_str(&text_of(&custom)).unwrap();
+    assert_eq!(custom["key"], "MAIN-3");
+    assert_eq!(custom["title"], "自定义副本");
 }

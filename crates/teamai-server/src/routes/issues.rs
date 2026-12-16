@@ -442,6 +442,22 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct CloneIssueBody {
+    pub title: Option<String>,
+}
+
+/// 复制一个任务（内容照抄，新任务回到排队列）。
+pub async fn clone_issue(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CloneIssueBody>,
+) -> Result<(StatusCode, Json<Issue>), ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let issue = st.team.clone_issue(id, req.title.as_deref())?;
+    Ok((StatusCode::CREATED, Json(issue)))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MoveReq {
     pub state_id: Option<String>,

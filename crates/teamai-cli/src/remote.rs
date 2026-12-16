@@ -473,6 +473,11 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn clone_issue(&self, id: IssueId, title: Option<&str>) -> CliResult<Issue> {
+        let body = json!({ "title": title });
+        self.block(self.post(&format!("/api/issues/{id}/clone"), body))
+    }
+
     pub fn delete_comment(&self, issue_id: IssueId, comment_id: CommentId) -> CliResult<()> {
         let fut = async {
             let res = self

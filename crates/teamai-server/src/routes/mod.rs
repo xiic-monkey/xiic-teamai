@@ -173,6 +173,7 @@ pub fn app(state: AppState) -> Router {
                 .delete(issues::delete),
         )
         .route("/issues/{id}/move", post(issues::move_to))
+        .route("/issues/{id}/clone", post(issues::clone_issue))
         .route(
             "/issues/{id}/comments",
             get(issues::comments).post(issues::add_comment),
