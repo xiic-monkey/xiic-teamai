@@ -1971,6 +1971,63 @@ async fn 工作区信息与重命名接口() {
 }
 
 #[tokio::test]
+async fn 项目仓库配置与推断接口() {
+    let s = start("project_repo").await;
+    let res = s
+        .post("/api/projects")
+        .json(&json!({
+            "name": " 后端 ",
+            "key": "api",
+            "description": "  服务端仓库  ",
+            "repo_url": "https://github.com/acme/backend",
+            "default_branch": "  "
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let p: Value = res.json().await.unwrap();
+    assert_eq!(p["name"], "后端");
+    assert_eq!(p["key"], "API");
+    assert_eq!(p["description"], "服务端仓库");
+    assert_eq!(p["repo_url"], "https://github.com/acme/backend");
+    assert_eq!(p["default_branch"], "main");
+    assert_eq!(p["vcs"], "git_hub");
+    let pid = p["id"].as_str().unwrap().to_string();
+
+    let res = s
+        .client
+        .patch(format!("{}/api/projects/{pid}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({
+            "repo_url": "https://gitlab.com/acme/backend",
+            "default_branch": "develop",
+            "description": "新说明"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let p: Value = res.json().await.unwrap();
+    assert_eq!(p["vcs"], "git_lab");
+    assert_eq!(p["default_branch"], "develop");
+    assert_eq!(p["description"], "新说明");
+
+    let res = s
+        .client
+        .patch(format!("{}/api/projects/{pid}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"repo_url": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let p: Value = res.json().await.unwrap();
+    assert!(p["repo_url"].is_null());
+    assert_eq!(p["vcs"], "none");
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

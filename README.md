@@ -10,7 +10,7 @@
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
-| 项目与项目文档 | 项目短码 `KEY-N` 编号；项目文档作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
+| 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
 | 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测 |
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
@@ -82,7 +82,8 @@ teamai agent new 小码 --provider mcode [--model ...] [--concurrency 2] [--runt
 teamai agent ls
 
 # 项目与文档
-teamai project new "团队工作台" TEAM
+teamai project new "团队工作台" TEAM --desc "核心产品" --repo https://github.com/acme/teamai --branch main
+teamai project edit TEAM --desc "更新说明" --repo "" --branch develop
 teamai project doc-new TEAM "架构说明" --body "前端只读 SQLite"
 teamai project docs TEAM
 teamai project doc-edit <文档id> --body "更新内容"

@@ -12,6 +12,28 @@ use teamai_core::issue::Issue;
 use teamai_core::org::{Skill, Squad};
 use teamai_core::project::{Project, ProjectDoc};
 
+/// 项目字段归一化：去空白、空仓库地址视为未设置、补默认分支、按仓库地址推断 VCS。
+pub(crate) fn normalize_project(project: &mut Project) {
+    project.name = project.name.trim().to_string();
+    project.key = project.key.trim().to_uppercase();
+    project.description = project.description.trim().to_string();
+    project.repo_url = project
+        .repo_url
+        .take()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
+    let branch = project.default_branch.trim();
+    project.default_branch = if branch.is_empty() {
+        "main".to_string()
+    } else {
+        branch.to_string()
+    };
+    project.vcs = match project.repo_url.as_deref() {
+        Some(url) => teamai_core::project::VcsProvider::from_repo_url(url),
+        None => teamai_core::project::VcsProvider::None,
+    };
+}
+
 /// 变更时间戳。所有更新都顺手刷一下，避免界面上看着「很久没动」。
 fn now() -> i64 {
     teamai_core::time::now_ms()
@@ -77,7 +99,7 @@ impl Team {
     /// 改项目：名字、短码、描述、仓库地址。
     pub fn update_project(&self, mut project: Project) -> ServiceResult<Project> {
         project.workspace_id = self.workspace().id;
-        project.key = project.key.to_uppercase();
+        normalize_project(&mut project);
         project.validate()?;
         if self
             .projects()?

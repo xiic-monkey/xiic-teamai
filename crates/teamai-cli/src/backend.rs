@@ -342,14 +342,27 @@ impl Ctx {
         name: &str,
         key: &str,
         repo_url: Option<String>,
+        description: &str,
+        default_branch: Option<String>,
     ) -> CliResult<Project> {
         match self {
             Self::Local(t) => {
                 let mut project = Project::new(t.workspace().id, name, key);
                 project.repo_url = repo_url;
+                project.description = description.to_string();
+                if let Some(branch) = default_branch {
+                    project.default_branch = branch;
+                }
                 Ok(t.create_project(project)?)
             }
-            Self::Remote(r) => r.create_project(name, key, repo_url),
+            Self::Remote(r) => r.create_project(name, key, repo_url, description, default_branch),
+        }
+    }
+
+    pub fn update_project(&self, project: Project) -> CliResult<Project> {
+        match self {
+            Self::Local(t) => Ok(t.update_project(project)?),
+            Self::Remote(r) => r.update_project(project),
         }
     }
 

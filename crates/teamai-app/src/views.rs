@@ -2747,12 +2747,45 @@ impl Workbench {
             ManageKind::Doc => ("文档正文", ""),
             ManageKind::Autopilot => ("提示词", ""),
             ManageKind::Agent => ("系统提示词", ""),
+            ManageKind::Project => ("项目描述", ""),
             _ => ("", ""),
         };
         if !text_label.is_empty()
             && let Some(state) = form.text.clone()
         {
             body = body.child(field_label(text_label, p)).child(Textarea::new(&state));
+        }
+
+        // 项目：仓库地址 + 默认分支
+        if kind == ManageKind::Project {
+            if let Some(state) = form.extra_a.clone() {
+                body = body.child(field_label("仓库地址（可选）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+            if let Some(state) = form.extra_b.clone() {
+                body = body.child(field_label("默认分支", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
         }
 
         // 智能体：模型 + 并发

@@ -349,13 +349,28 @@ impl Remote {
         name: &str,
         key: &str,
         repo_url: Option<String>,
+        description: &str,
+        default_branch: Option<String>,
     ) -> CliResult<Project> {
         let body = json!({
             "name": name,
             "key": key,
+            "description": description,
             "repo_url": repo_url,
+            "default_branch": default_branch,
         });
         self.block(self.post("/api/projects", body))
+    }
+
+    pub fn update_project(&self, project: Project) -> CliResult<Project> {
+        let body = json!({
+            "name": project.name,
+            "key": project.key,
+            "description": project.description,
+            "repo_url": project.repo_url,
+            "default_branch": project.default_branch,
+        });
+        self.block(self.patch(&format!("/api/projects/{}", project.id), body))
     }
 
     // ------------------------------------------------------------ 项目文档

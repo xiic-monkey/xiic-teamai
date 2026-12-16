@@ -516,7 +516,7 @@ impl Team {
 
     pub fn create_project(&self, mut project: teamai_core::project::Project) -> ServiceResult<teamai_core::project::Project> {
         project.workspace_id = self.workspace().id;
-        project.key = project.key.to_uppercase();
+        crate::admin::normalize_project(&mut project);
         project.validate()?;
         if self
             .projects()?

@@ -263,12 +263,43 @@ impl Team {
             .collect::<Vec<_>>()
             .join("\n\n");
         let docs = match issue.project_id {
-            Some(project_id) => self
-                .project_docs(project_id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|d| format!("## {}\n\n{}", d.title.trim(), d.body.trim()))
-                .collect(),
+            Some(project_id) => {
+                let mut out = Vec::new();
+                if let Ok(project) = self.project(project_id) {
+                    let has_repo_line = project
+                        .repo_url
+                        .as_deref()
+                        .map(|u| !u.trim().is_empty())
+                        .unwrap_or(false);
+                    if !project.description.trim().is_empty() || has_repo_line {
+                        let mut lines = Vec::new();
+                        if !project.description.trim().is_empty() {
+                            lines.push(format!("项目说明：{}", project.description.trim()));
+                        }
+                        if let Some(url) = project
+                            .repo_url
+                            .as_deref()
+                            .filter(|u| !u.trim().is_empty())
+                        {
+                            lines.push(format!("仓库地址：{}", url.trim()));
+                        }
+                        lines.push(format!("版本控制：{}", project.vcs.label()));
+                        lines.push(format!("默认分支：{}", project.default_branch.trim()));
+                        out.push(format!(
+                            "## 项目上下文：{}\n\n{}",
+                            project.name,
+                            lines.join("\n")
+                        ));
+                    }
+                }
+                out.extend(
+                    self.project_docs(project_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|d| format!("## {}\n\n{}", d.title.trim(), d.body.trim())),
+                );
+                out
+            }
             None => Vec::new(),
         };
         Ok((
@@ -367,6 +398,52 @@ mod tests {
         assert_eq!(docs.len(), 1);
         assert!(docs[0].contains("架构说明"));
         assert!(docs[0].contains("前端只读 SQLite"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prompt_context_包含项目仓库与说明() {
+        let dir = std::env::temp_dir().join(format!(
+            "teamai-prompt-project-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let team = Team::bootstrap(
+            dir.join("t.db"),
+            TeamConfig {
+                repo: dir.clone(),
+                worktree_root: dir.join("worktrees"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut project = teamai_core::project::Project::new(team.workspace().id, "后端", "API");
+        project.description = "服务端仓库".into();
+        project.repo_url = Some("https://github.com/acme/backend".into());
+        let project = team.create_project(project).unwrap();
+        team.create_project_doc(teamai_core::project::ProjectDoc::new(
+            project.id,
+            "架构说明",
+            "模块划分",
+        ))
+        .unwrap();
+        let issue = team
+            .create_issue(NewIssue::new("任务").project(project.id))
+            .unwrap();
+        let (_handoff, _skills, docs) = team.prompt_context(&issue).unwrap();
+        assert_eq!(docs.len(), 2);
+        let project_ctx = &docs[0];
+        assert!(project_ctx.contains("## 项目上下文：后端"), "{project_ctx}");
+        assert!(project_ctx.contains("项目说明：服务端仓库"), "{project_ctx}");
+        assert!(
+            project_ctx.contains("仓库地址：https://github.com/acme/backend"),
+            "{project_ctx}"
+        );
+        assert!(project_ctx.contains("版本控制：GitHub"), "{project_ctx}");
+        assert!(project_ctx.contains("默认分支：main"), "{project_ctx}");
+        assert!(docs[1].contains("架构说明"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -16,6 +16,22 @@ pub enum VcsProvider {
 }
 
 impl VcsProvider {
+    /// 从仓库地址推断托管平台；无法识别时为 `None`。
+    pub fn from_repo_url(url: &str) -> Self {
+        let u = url.to_ascii_lowercase();
+        if u.contains("github") {
+            Self::GitHub
+        } else if u.contains("gitlab") {
+            Self::GitLab
+        } else if u.contains("gitea") {
+            Self::Gitea
+        } else if u.contains("forgejo") {
+            Self::Forgejo
+        } else {
+            Self::None
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::None => "无",

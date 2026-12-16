@@ -126,6 +126,7 @@ pub struct NewProject {
     #[serde(default)]
     pub description: String,
     pub repo_url: Option<String>,
+    pub default_branch: Option<String>,
 }
 
 pub async fn create_project(
@@ -135,6 +136,9 @@ pub async fn create_project(
     let mut project = Project::new(st.team.workspace().id, req.name.trim(), req.key.trim());
     project.description = req.description;
     project.repo_url = req.repo_url;
+    if let Some(branch) = req.default_branch {
+        project.default_branch = branch;
+    }
     let project = st.team.create_project(project)?;
     Ok((StatusCode::CREATED, Json(project)))
 }
@@ -144,7 +148,9 @@ pub struct PatchProject {
     pub name: Option<String>,
     pub key: Option<String>,
     pub description: Option<String>,
-    pub repo_url: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub repo_url: Option<Option<String>>,
+    pub default_branch: Option<String>,
 }
 
 pub async fn update_project(
@@ -164,7 +170,20 @@ pub async fn update_project(
         project.description = description;
     }
     if let Some(repo_url) = req.repo_url {
-        project.repo_url = Some(repo_url);
+        project.repo_url = match repo_url {
+            Some(url) => {
+                let url = url.trim();
+                if url.is_empty() {
+                    None
+                } else {
+                    Some(url.to_string())
+                }
+            }
+            None => None,
+        };
+    }
+    if let Some(branch) = req.default_branch {
+        project.default_branch = branch;
     }
     Ok(Json(st.team.update_project(project)?))
 }

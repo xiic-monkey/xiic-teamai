@@ -1648,3 +1648,37 @@ fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     assert_eq!(team.workspace().id, first.id);
     assert_eq!(team.me().workspace_id, first.id);
 }
+
+#[gpui_kit::test]
+fn 项目仓库信息能在设置里编辑(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Project, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "后端".into();
+            form.prefill.sub = "API".into();
+            form.prefill.text = "  服务端仓库  ".into();
+            form.prefill.extra_a = " https://gitlab.com/acme/backend ".into();
+            form.prefill.extra_b = " dev ".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let project = team
+        .projects()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key == "API")
+        .expect("应保存项目");
+    assert_eq!(project.description, "服务端仓库");
+    assert_eq!(project.default_branch, "dev");
+    assert_eq!(
+        project.repo_url.as_deref(),
+        Some("https://gitlab.com/acme/backend")
+    );
+    assert_eq!(project.vcs, teamai_core::project::VcsProvider::GitLab);
+}

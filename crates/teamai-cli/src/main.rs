@@ -1026,10 +1026,57 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
         "new" => {
-            let name = args.pos(0).ok_or("用法：teamai project new <名字> <短码>")?;
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]")?;
             let key = args.pos(1).ok_or("缺少项目短码")?;
-            let project = ctx.create_project(&name, &key, args.opt("--repo"))?;
+            let desc = args.opt("--desc").unwrap_or_default();
+            let project = ctx.create_project(
+                &name,
+                &key,
+                args.opt("--repo"),
+                &desc,
+                args.opt("--branch"),
+            )?;
             println!("{}  {}（{}）", project.id, project.name, project.key);
+            Ok(())
+        }
+        "edit" => {
+            let which = args.pos(0).ok_or(
+                "用法：teamai project edit <项目> [--name 名字] [--key 短码] [--desc 描述] [--repo URL] [--branch 分支]",
+            )?;
+            let mut project = backend::find_project(ctx, &which)?;
+            if let Some(name) = args.opt("--name") {
+                project.name = name;
+            }
+            if let Some(key) = args.opt("--key") {
+                project.key = key;
+            }
+            if let Some(desc) = args.opt("--desc") {
+                project.description = desc;
+            }
+            if let Some(repo) = args.opt("--repo") {
+                project.repo_url = if repo.trim().is_empty() {
+                    None
+                } else {
+                    Some(repo)
+                };
+            }
+            if let Some(branch) = args.opt("--branch") {
+                project.default_branch = branch;
+            }
+            let project = ctx.update_project(project)?;
+            println!(
+                "已更新 {}  {}（{}）{}",
+                project.id,
+                project.name,
+                project.key,
+                project
+                    .repo_url
+                    .as_deref()
+                    .map(|u| format!(" · {u}"))
+                    .unwrap_or_default()
+            );
             Ok(())
         }
         "ls" | "list" => {
@@ -2136,7 +2183,8 @@ fn print_help() {
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
   agent ls
 
-  project new <名字> <短码> [--repo URL]
+  project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]
+  project edit <项目> [--name 名字] [--key 短码] [--desc 描述] [--repo URL] [--branch 分支]
   project ls
   project docs <项目>
   project doc-new <项目> <标题> --body <正文>

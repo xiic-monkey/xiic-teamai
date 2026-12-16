@@ -142,6 +142,28 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["project", "ls"], &mut runs, &mut ids);
     take(
         backend,
+        &[
+            "project",
+            "edit",
+            "PJ",
+            "--desc",
+            "后端项目",
+            "--repo",
+            "https://gitlab.com/acme/backend",
+            "--branch",
+            "dev",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["project", "edit", "PJ", "--desc", "后端项目改", "--repo", ""],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
         &["project", "doc-new", "PJ", "架构说明", "--body", "前端只读 SQLite"],
         &mut runs,
         &mut ids,

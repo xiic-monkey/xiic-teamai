@@ -725,7 +725,13 @@ impl Workbench {
                 "",
                 "",
             ),
-            ManageKind::Project => ("项目名", "英文短码，如 TEAM", "", "", ""),
+            ManageKind::Project => (
+                "项目名",
+                "英文短码，如 TEAM",
+                "项目描述（可选）",
+                "仓库地址（可选）",
+                "默认分支，留空默认 main",
+            ),
             ManageKind::Doc => (
                 "文档标题",
                 "项目短码（留空用第一个项目）",
@@ -1189,6 +1195,9 @@ impl Workbench {
                     Some(p) => ManagePrefill {
                         name: p.name,
                         sub: p.key,
+                        text: p.description,
+                        extra_a: p.repo_url.unwrap_or_default(),
+                        extra_b: p.default_branch,
                         ..Default::default()
                     },
                     None => ManagePrefill::default(),
@@ -1487,7 +1496,9 @@ impl Workbench {
             ManageKind::Invite => self.save_invite(&form, &name),
             ManageKind::Integration => self.save_integration(&form, &name, &sub),
             ManageKind::Channel => self.save_channel(&form, &name, &sub),
-            ManageKind::Project => self.save_project(&form, &name, &sub),
+            ManageKind::Project => {
+                self.save_project(&form, &name, &sub, &text, &extra_a, &extra_b)
+            }
             ManageKind::Doc => self.save_project_doc(&form, &name, &sub, &text),
             ManageKind::Label => self.save_label(&form, &name, &sub),
             ManageKind::Skill => self.save_skill(&form, &name, &text),
@@ -1836,6 +1847,9 @@ impl Workbench {
         form: &ManageForm,
         name: &str,
         key: &str,
+        description: &str,
+        repo_url: &str,
+        default_branch: &str,
     ) -> Result<String, String> {
         let mut project = match &form.target {
             Some(id) => {
@@ -1855,6 +1869,17 @@ impl Workbench {
             project.key = key.to_string();
         }
         project.name = name.to_string();
+        project.description = description.to_string();
+        project.repo_url = if repo_url.trim().is_empty() {
+            None
+        } else {
+            Some(repo_url.trim().to_string())
+        };
+        project.default_branch = if default_branch.trim().is_empty() {
+            "main".to_string()
+        } else {
+            default_branch.trim().to_string()
+        };
         let saved = if form.target.is_none() {
             self.team.create_project(project).map_err(|e| e.to_string())
         } else {
