@@ -2497,6 +2497,36 @@ fn 设置页能轮换webhook密钥(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情能复制任务并选中副本(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("可复制任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.clone_issue_ui(issue.id, cx);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let issues = team.issues(&teamai_store::IssueFilter::default()).unwrap();
+    assert_eq!(issues.len(), 3);
+    let copy = issues
+        .iter()
+        .find(|i| i.title == "可复制任务（副本）")
+        .expect("应创建副本");
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).selected),
+        Some(copy.id)
+    );
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("已复制为"), "{notice}");
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();

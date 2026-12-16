@@ -2029,6 +2029,14 @@ impl Workbench {
                             .justify_end()
                             .gap(px(ui::SP_2))
                             .child(
+                                Button::new(ElementId::from(format!("clone-issue-{}", issue_id)))
+                                    .compact()
+                                    .label("复制任务")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.clone_issue_ui(issue_id, cx);
+                                    })),
+                            )
+                            .child(
                                 Button::new(ElementId::from(format!(
                                     "delete-issue-{}",
                                     issue_id

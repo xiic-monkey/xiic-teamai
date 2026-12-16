@@ -1374,6 +1374,24 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 复制当前任务并自动选中新副本。
+    pub(crate) fn clone_issue_ui(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
+        match self.team.clone_issue(issue_id, None) {
+            Ok(clone) => {
+                self.selected = Some(clone.id);
+                self.confirm_delete = None;
+                self.confirm_delete_comment = None;
+                self.say(format!("已复制为 {}", self.issue_key(&clone)));
+                self.reload();
+            }
+            Err(e) => {
+                self.say(format!("复制任务失败：{e}"));
+                self.reload();
+            }
+        }
+        cx.notify();
+    }
+
     /// 进程内切换工作区：清空当前选中与详情缓存，再整体刷新。
     fn switch_workspace(&mut self, selector: &str) {
         match self.team.switch_workspace(selector) {
