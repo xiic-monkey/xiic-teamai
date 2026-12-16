@@ -296,6 +296,14 @@ impl McpServer {
             }
         }
 
+        let mut count_filter = filter.clone();
+        count_filter.limit = None;
+        count_filter.offset = 0;
+        let total = self
+            .team
+            .issues(&count_filter)
+            .map_err(|e| e.to_string())?
+            .len();
         let issues = self.team.issues(&filter).map_err(|e| e.to_string())?;
         let states = self.team.states().map_err(|e| e.to_string())?;
         let projects = self.team.projects().map_err(|e| e.to_string())?;
@@ -348,7 +356,7 @@ impl McpServer {
                 })
             })
             .collect();
-        Ok(json!({ "count": rows.len(), "issues": rows }))
+        Ok(json!({ "count": rows.len(), "total": total, "issues": rows }))
     }
 
     fn issue_get(&self, args: &Value) -> Result<Value, String> {
@@ -464,6 +472,10 @@ impl McpServer {
                     "status": r.status.label(),
                     "branch": r.branch,
                     "error": r.error,
+                    "started_at": r.started_at,
+                    "ended_at": r.ended_at,
+                    "tokens": r.usage.total_tokens(),
+                    "cost_usd": r.usage.cost_usd(),
                 })
             })
             .collect();
