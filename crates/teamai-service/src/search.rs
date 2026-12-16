@@ -95,6 +95,7 @@ impl Team {
         let needle = query.to_lowercase();
         let hit = |text: &str| text.to_lowercase().contains(&needle);
         let projects = self.projects()?;
+        let labels = self.labels()?;
 
         let mut issues = Vec::new();
         let mut comments = Vec::new();
@@ -105,7 +106,15 @@ impl Team {
                 .map(|p| p.issue_key(issue.number))
                 .unwrap_or_else(|| format!("#{}", issue.number));
             let key_hit = hit(&key) || hit(&format!("#{}", issue.number));
-            if issues.len() < limit && (hit(&issue.title) || hit(&issue.body) || key_hit) {
+            let label_hit = issue.labels.iter().any(|id| {
+                labels
+                    .iter()
+                    .find(|l| l.id == *id)
+                    .is_some_and(|l| hit(&l.name))
+            });
+            if issues.len() < limit
+                && (hit(&issue.title) || hit(&issue.body) || key_hit || label_hit)
+            {
                 issues.push(SearchIssueHit {
                     key: key.clone(),
                     issue: issue.clone(),

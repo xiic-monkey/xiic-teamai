@@ -3387,11 +3387,19 @@ impl Workbench {
         if let Some(box_) = &self.search_box {
             let q = box_.read(cx).value().trim().to_lowercase();
             if !q.is_empty() {
+                let label_names: String = issue
+                    .labels
+                    .iter()
+                    .filter_map(|id| self.labels.iter().find(|l| l.id == *id))
+                    .map(|l| l.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 let hay = format!(
-                    "{} {} {}",
+                    "{} {} {} {}",
                     issue.title,
                     self.issue_key(issue),
-                    issue.body
+                    issue.body,
+                    label_names
                 )
                 .to_lowercase();
                 if !hay.contains(&q) {

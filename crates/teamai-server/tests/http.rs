@@ -319,6 +319,16 @@ async fn 过滤与搜索按查询串生效() {
 
     let none: Vec<Value> = s.json_get("/api/issues?search=不存在的关键词").await;
     assert!(none.is_empty());
+
+    let label = s.team.create_label("紧急", "#ff0000").unwrap();
+    s.team
+        .create_issue(NewIssue::new("带标签搜索").label(label.id))
+        .unwrap();
+    let by_label: Vec<Value> = s
+        .json_get("/api/issues?search=%E7%B4%A7%E6%80%A5")
+        .await;
+    assert_eq!(by_label.len(), 1, "{by_label:?}");
+    assert_eq!(by_label[0]["title"], "带标签搜索");
 }
 
 // ---------------------------------------------------------------- 聊天
@@ -4130,6 +4140,8 @@ async fn 全局搜索接口() {
         .team
         .create_issue(NewIssue::new("全局搜索登录"))
         .unwrap();
+    let hot = s.team.create_label("热点", "#ff0000").unwrap();
+    s.team.add_label(issue.id, hot.id).unwrap();
     s.team.comment(issue.id, "登录评论").unwrap();
     let project = s.team.projects().unwrap().into_iter().next().unwrap();
     s.team
@@ -4213,6 +4225,18 @@ async fn 全局搜索接口() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["total"], 1, "{body}");
     assert_eq!(body["issues"][0]["key"], "#1");
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "热点"), ("kind", "issues")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["issues"][0]["issue"]["title"], "全局搜索登录");
 
     let res = s
         .client
