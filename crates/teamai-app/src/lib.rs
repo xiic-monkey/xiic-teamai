@@ -396,6 +396,10 @@ pub struct Workbench {
     // ---- 聊天
     pub(crate) threads: Vec<ChatThread>,
     pub(crate) active_thread: Option<ChatThreadId>,
+    /// 正在改名的会话；None 时顶部输入框用于新建会话。
+    pub(crate) rename_thread_target: Option<ChatThreadId>,
+    /// 会话删除的二次确认目标。
+    pub(crate) confirm_delete_thread: Option<ChatThreadId>,
     pub(crate) chat_messages: Vec<ChatMessage>,
     pub(crate) chat_input: Option<Entity<TextareaState>>,
     pub(crate) new_thread_title: Option<Entity<InputState>>,
@@ -441,6 +445,8 @@ impl Workbench {
             subtasks: Vec::new(),
             threads: Vec::new(),
             active_thread: None,
+            rename_thread_target: None,
+            confirm_delete_thread: None,
             chat_messages: Vec::new(),
             chat_input: None,
             new_thread_title: None,
@@ -958,13 +964,93 @@ impl Workbench {
 
     fn open_thread(&mut self, id: ChatThreadId, cx: &mut Context<Self>) {
         self.active_thread = Some(id);
+        self.rename_thread_target = None;
+        self.confirm_delete_thread = None;
         self.chat_messages = self.team.messages(id, CHAT_LIMIT).unwrap_or_default();
+        cx.notify();
+    }
+
+    pub(crate) fn begin_rename_thread(
+        &mut self,
+        id: ChatThreadId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(title) = self.threads.iter().find(|t| t.id == id).map(|t| t.title.clone()) else {
+            return;
+        };
+        self.rename_thread_target = Some(id);
+        Self::clear_input(&self.new_thread_title, window, cx, |state, window, cx| {
+            state.set_value(title.clone(), window, cx);
+        });
+        self.say("改好标题后点「保存改名」");
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_rename_thread(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rename_thread_target = None;
+        Self::clear_input(&self.new_thread_title, window, cx, |state, window, cx| {
+            state.set_value("", window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn delete_thread_ui(&mut self, id: ChatThreadId, cx: &mut Context<Self>) {
+        if self.confirm_delete_thread != Some(id) {
+            self.confirm_delete_thread = Some(id);
+            self.say("再点一次「确认删除会话」才会删除");
+            cx.notify();
+            return;
+        }
+        match self.team.delete_thread(id) {
+            Ok(()) => {
+                self.confirm_delete_thread = None;
+                if self.rename_thread_target == Some(id) {
+                    self.rename_thread_target = None;
+                }
+                if self.active_thread == Some(id) {
+                    self.active_thread = None;
+                    self.chat_messages.clear();
+                }
+                self.say("会话已删除");
+                self.reload();
+            }
+            Err(e) => {
+                self.confirm_delete_thread = None;
+                self.say(format!("删除会话失败：{e}"));
+            }
+        }
         cx.notify();
     }
 
     fn create_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = Self::read_input(&self.new_thread_title, cx, |s| s.value().to_string());
         let title = title.trim().to_string();
+        if let Some(target) = self.rename_thread_target {
+            if title.is_empty() {
+                self.say("会话标题不能为空");
+                cx.notify();
+                return;
+            }
+            match self.team.rename_thread(target, title) {
+                Ok(thread) => {
+                    self.rename_thread_target = None;
+                    self.confirm_delete_thread = None;
+                    self.say(format!("会话已改名：{}", thread.title));
+                }
+                Err(e) => self.say(format!("改名失败：{e}")),
+            }
+            Self::clear_input(&self.new_thread_title, window, cx, |s, w, cx| {
+                s.set_value("", w, cx);
+            });
+            self.reload();
+            cx.notify();
+            return;
+        }
         if title.is_empty() {
             // 空白就别拦人：按当前时间起个能认出来的名字
             let now = teamai_core::time::now_ms();

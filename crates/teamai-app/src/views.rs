@@ -2592,6 +2592,53 @@ impl Workbench {
             .and_then(|id| self.threads.iter().find(|t| t.id == id))
             .map(|t| t.title.clone())
             .unwrap_or_else(|| "选一个会话".into());
+        let active_thread = self.active_thread;
+        let renaming = active_thread.is_some() && self.rename_thread_target == active_thread;
+        let confirming_delete =
+            active_thread.is_some() && self.confirm_delete_thread == active_thread;
+        let mut title_row = div()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(title),
+            );
+        if let Some(tid) = active_thread {
+            title_row = title_row
+                .child(
+                    Button::new("chat-rename-thread")
+                        .compact()
+                        .label(if renaming { "取消改名" } else { "改名" })
+                        .on_click(cx.listener(move |this, _e, w, cx| {
+                            if this.rename_thread_target == Some(tid) {
+                                this.cancel_rename_thread(w, cx);
+                            } else {
+                                this.begin_rename_thread(tid, w, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("chat-delete-thread")
+                        .compact()
+                        .danger()
+                        .label(if confirming_delete {
+                            "确认删除会话"
+                        } else {
+                            "删除会话"
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.delete_thread_ui(tid, cx);
+                        })),
+                );
+        }
+        let new_thread_label = if self.rename_thread_target.is_some() {
+            "保存改名"
+        } else {
+            "新建会话"
+        };
 
         let mut composer = div()
             .flex_shrink_0()
@@ -2643,12 +2690,7 @@ impl Workbench {
                     .py(px(ui::SP_4))
                     .border_b_1()
                     .border_color(p.line)
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
+                    .child(title_row)
                     .child(div().flex_1())
                     .child(
                         div()
@@ -2668,7 +2710,7 @@ impl Workbench {
                     )
                     .child(
                         Button::new("chat-new-thread")
-                            .label("新建会话")
+                            .label(new_thread_label)
                             .on_click(cx.listener(|this, _e, w, cx| this.create_thread(w, cx))),
                     ),
             )

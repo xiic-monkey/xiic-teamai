@@ -1726,6 +1726,56 @@ fn 任务详情删除需要二次确认(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 聊天会话能改名并二次确认删除(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let first = team.create_thread("闲聊").unwrap();
+    let second = team.create_thread("别的事").unwrap();
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_thread(first.id, cx);
+            this.begin_rename_thread(first.id, window, cx);
+        });
+    });
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            if let Some(input) = this.new_thread_title.clone() {
+                input.update(cx, |state, cx| state.set_value("项目讨论", window, cx));
+            }
+            this.create_thread(window, cx);
+        });
+    });
+    assert_eq!(team.thread(first.id).unwrap().title, "项目讨论");
+    assert!(vcx.update(|_, cx| wb.read(cx).rename_thread_target.is_none()));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_thread_ui(first.id, cx);
+        });
+    });
+    assert!(team.thread(first.id).is_ok(), "第一次点击不应直接删除");
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).confirm_delete_thread),
+        Some(first.id)
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_thread_ui(first.id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.thread(first.id).is_err(), "第二次点击应真正删除");
+    assert!(team.thread(second.id).is_ok(), "不应删到别的会话");
+    assert!(vcx.update(|_, cx| wb.read(cx).confirm_delete_thread.is_none()));
+    assert!(vcx.update(|_, cx| wb
+        .read(cx)
+        .threads
+        .iter()
+        .all(|t| t.id != first.id)));
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();
