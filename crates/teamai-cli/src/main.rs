@@ -486,6 +486,11 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             if let Some(creator) = issue.creator {
                 println!("创建人 {}", lookup.member(Some(creator)));
             }
+            println!(
+                "创建 {} · 更新 {}",
+                teamai_core::time::format_datetime(issue.created_at),
+                teamai_core::time::format_datetime(issue.updated_at)
+            );
             if let Some(due) = issue.due_at {
                 println!("截止 {}", teamai_core::time::format_date(due));
             }

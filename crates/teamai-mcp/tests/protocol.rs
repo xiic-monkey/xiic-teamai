@@ -625,6 +625,8 @@ fn 任务关系与阻塞工具() {
     assert_eq!(detail["isError"], false, "{}", text_of(&detail));
     let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
     assert!(detail["creator"].is_string(), "{detail}");
+    assert!(detail["created_at"].is_number(), "{detail}");
+    assert!(detail["updated_at"].is_number(), "{detail}");
     assert_eq!(detail["subtasks"][0]["title"], "被阻塞任务的子任务");
     assert_eq!(detail["blockers"][0]["key"], "MAIN-1");
     assert!(detail["relations"]

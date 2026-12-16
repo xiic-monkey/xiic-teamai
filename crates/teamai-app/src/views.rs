@@ -2132,6 +2132,14 @@ impl Workbench {
                     ("负责人", assignee),
                     ("创建人", creator),
                     (
+                        "创建",
+                        teamai_core::time::format_datetime(issue.created_at),
+                    ),
+                    (
+                        "更新",
+                        teamai_core::time::format_datetime(issue.updated_at),
+                    ),
+                    (
                         "项目",
                         issue
                             .project_id
