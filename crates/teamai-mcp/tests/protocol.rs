@@ -1602,3 +1602,39 @@ fn 评论编辑工具() {
     );
     assert_eq!(empty["isError"], true);
 }
+
+#[test]
+fn 任务筛选工具() {
+    let (team, server) = fixture("issue-filter");
+    let me = team.me().id;
+    let high = team
+        .create_issue(teamai_service::NewIssue {
+            priority: teamai_core::issue::IssuePriority::High,
+            assignee: Some(me),
+            ..teamai_service::NewIssue::new("高优任务")
+        })
+        .unwrap();
+    team.create_issue(teamai_service::NewIssue::new("未指派任务"))
+        .unwrap();
+    let label = team.create_label("紧急", "#ff0000").unwrap();
+    team.add_label(high.id, label.id).unwrap();
+
+    let listed = call(&server, "teamai_issue_list", json!({"priority": "high"}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+
+    let unassigned = call(&server, "teamai_issue_list", json!({"assignee": "none"}));
+    let unassigned: Value = serde_json::from_str(&text_of(&unassigned)).unwrap();
+    assert_eq!(unassigned["count"], 1);
+    assert_eq!(unassigned["issues"][0]["title"], "未指派任务");
+
+    let by_label = call(
+        &server,
+        "teamai_issue_list",
+        json!({"label": "紧急"}),
+    );
+    let by_label: Value = serde_json::from_str(&text_of(&by_label)).unwrap();
+    assert_eq!(by_label["count"], 1);
+    assert_eq!(by_label["issues"][0]["title"], "高优任务");
+}

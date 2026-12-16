@@ -336,9 +336,26 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             Ok(())
         }
         "ls" | "list" => {
+            let (assignee, unassigned) = match args.opt("--assignee") {
+                Some(raw) if raw.is_empty() || raw == "none" || raw == "-" || raw == "unassigned" => {
+                    (None, true)
+                }
+                Some(raw) => (Some(find_member(ctx, &raw)?.id), false),
+                None => (None, false),
+            };
             let filter = IssueFilter {
                 open_only: args.has("--open"),
                 search: args.opt("--search"),
+                assignee,
+                unassigned,
+                priority: match args.opt("--priority") {
+                    Some(raw) => Some(parse_priority(&raw)?),
+                    None => None,
+                },
+                label_id: match args.opt("--label") {
+                    Some(raw) => Some(backend::find_label(ctx, &raw)?.id),
+                    None => None,
+                },
                 project_id: match args.opt("--project") {
                     Some(k) => Some(backend::find_project(ctx, &k)?.id),
                     None => None,
@@ -2561,7 +2578,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]
-  issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队]
+  issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--priority P] [--label 标签]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>

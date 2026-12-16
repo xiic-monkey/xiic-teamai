@@ -26,7 +26,10 @@ pub struct IssueQuery {
     pub project: Option<String>,
     /// 状态列编号，逗号分隔可传多个
     pub state: Option<String>,
+    /// 成员编号；none / - 表示只看未指派
     pub assignee: Option<String>,
+    pub priority: Option<String>,
+    pub label: Option<String>,
     pub squad: Option<String>,
     /// 标题或正文包含该子串
     pub search: Option<String>,
@@ -50,7 +53,20 @@ impl IssueQuery {
             }
         }
         if let Some(a) = non_empty(&self.assignee) {
-            filter.assignee = Some(parse_id::<MemberId>(a, "成员")?);
+            if a == "none" || a == "-" || a == "unassigned" {
+                filter.unassigned = true;
+            } else {
+                filter.assignee = Some(parse_id::<MemberId>(a, "成员")?);
+            }
+        }
+        if let Some(p) = non_empty(&self.priority) {
+            filter.priority = Some(
+                p.parse::<IssuePriority>()
+                    .map_err(|e| ApiError::bad_request(format!("优先级无效：{e}")))?,
+            );
+        }
+        if let Some(l) = non_empty(&self.label) {
+            filter.label_id = Some(parse_id::<LabelId>(l, "标签")?);
         }
         if let Some(s) = non_empty(&self.squad) {
             filter.squad_id = Some(parse_id::<SquadId>(s, "小队")?);

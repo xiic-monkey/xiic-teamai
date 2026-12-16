@@ -155,6 +155,9 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "ls"], &mut runs, &mut ids);
     take(backend, &["issue", "comment", "1", "评论乙"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--priority", "high"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--assignee", "我"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--assignee", "none"], &mut runs, &mut ids);
     take(backend, &["issue", "comment", "1", "临时评论"], &mut runs, &mut ids);
     let tmp_comment = ids.last().cloned().unwrap_or_default();
     take(

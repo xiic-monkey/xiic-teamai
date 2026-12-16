@@ -755,6 +755,14 @@ impl Remote {
         }
         if let Some(a) = filter.assignee {
             pairs.push(("assignee".into(), a.to_string()));
+        } else if filter.unassigned {
+            pairs.push(("assignee".into(), "none".into()));
+        }
+        if let Some(p) = filter.priority {
+            pairs.push(("priority".into(), p.as_str().into()));
+        }
+        if let Some(l) = filter.label_id {
+            pairs.push(("label".into(), l.to_string()));
         }
         if let Some(s) = filter.squad_id {
             pairs.push(("squad".into(), s.to_string()));

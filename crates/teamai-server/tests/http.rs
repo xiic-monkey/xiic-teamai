@@ -2189,6 +2189,43 @@ async fn 评论删除接口() {
 }
 
 #[tokio::test]
+async fn 任务列表筛选接口() {
+    let s = start("issue-filter").await;
+    let me = s.team.me().id;
+    let a = s
+        .team
+        .create_issue(NewIssue {
+            priority: teamai_core::issue::IssuePriority::High,
+            assignee: Some(me),
+            ..NewIssue::new("高优任务")
+        })
+        .unwrap();
+    let b = s.team.create_issue(NewIssue::new("低优未指派")).unwrap();
+    let label = s.team.create_label("紧急", "#ff0000").unwrap();
+    s.team.add_label(a.id, label.id).unwrap();
+
+    let by_priority: Vec<Value> = s.json_get("/api/issues?priority=high").await;
+    assert_eq!(by_priority.len(), 1);
+    assert_eq!(by_priority[0]["id"], a.id.to_string());
+
+    let unassigned: Vec<Value> = s.json_get("/api/issues?assignee=none").await;
+    assert_eq!(unassigned.len(), 1);
+    assert_eq!(unassigned[0]["id"], b.id.to_string());
+
+    let by_assignee: Vec<Value> = s
+        .json_get(&format!("/api/issues?assignee={me}"))
+        .await;
+    assert_eq!(by_assignee.len(), 1);
+    assert_eq!(by_assignee[0]["id"], a.id.to_string());
+
+    let by_label: Vec<Value> = s
+        .json_get(&format!("/api/issues?label={}", label.id))
+        .await;
+    assert_eq!(by_label.len(), 1);
+    assert_eq!(by_label[0]["id"], a.id.to_string());
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

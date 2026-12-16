@@ -7,7 +7,7 @@
 | 能力 | 状态 |
 |---|---|
 | 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug（CLI/HTTP/MCP/桌面端设置页「编辑工作区」）、启动时通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换（任务/智能体/项目/设置完全隔离）；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
-| 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；标题/描述/优先级/截止/预估可经桌面端「编辑任务」、CLI `issue edit`、HTTP PATCH、MCP `teamai_issue_update` 修改；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
+| 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；任务列表支持按项目/状态列/负责人（含只看未指派）/优先级/标签/小队/关键词筛选（HTTP `/api/issues`、CLI `issue ls`、MCP `teamai_issue_list`）；标题/描述/优先级/截止/预估可经桌面端「编辑任务」、CLI `issue edit`、HTTP PATCH、MCP `teamai_issue_update` 修改；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |
 | 管理对象 CLI 对齐 | 智能体 `agent edit`（模型/并发/启停/runtime）、标签 `label edit/rm`、技能 `skill edit/enable/disable/rm`、Autopilot `autopilot edit/enable/disable/rm` 均支持本机与 `--server` 一致行为 |
@@ -76,7 +76,7 @@ teamai workspace new "二队" --slug team-b
 teamai workspace edit team-b --name "二队" --slug team-b2
 teamai --workspace team-b2 issue ls
 teamai issue new "修登录超时" --body "复现步骤..." --priority high
-teamai issue ls [--open] [--search 登录] [--project MAIN] [--squad 后端组]
+teamai issue ls [--open] [--search 登录] [--project MAIN] [--squad 后端组] [--assignee 小王|none] [--priority high] [--label 紧急]
 teamai issue show 1
 teamai issue move 1 in_progress
 teamai issue assign 1 小王

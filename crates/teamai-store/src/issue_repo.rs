@@ -26,6 +26,10 @@ pub struct IssueFilter {
     pub project_id: Option<ProjectId>,
     pub state_ids: Vec<StateId>,
     pub assignee: Option<MemberId>,
+    /// 只看没有负责人的任务（与 `assignee` 互斥，优先于 assignee）。
+    pub unassigned: bool,
+    pub priority: Option<teamai_core::issue::IssuePriority>,
+    pub label_id: Option<LabelId>,
     pub squad_id: Option<SquadId>,
     /// 标题或正文包含该子串（大小写不敏感）
     pub search: Option<String>,
@@ -486,8 +490,18 @@ fn issue_conditions(filter: &IssueFilter) -> String {
             .join(",");
         sql.push_str(&format!(" AND i.state_id IN ({holes})"));
     }
-    if filter.assignee.is_some() {
+    if filter.unassigned {
+        sql.push_str(" AND i.assignee IS NULL");
+    } else if filter.assignee.is_some() {
         sql.push_str(" AND i.assignee = ?");
+    }
+    if filter.priority.is_some() {
+        sql.push_str(" AND i.priority = ?");
+    }
+    if filter.label_id.is_some() {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM issue_labels l WHERE l.issue_id = i.id AND l.label_id = ?)",
+        );
     }
     if filter.squad_id.is_some() {
         sql.push_str(" AND i.squad_id = ?");
@@ -509,8 +523,16 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     for s in &filter.state_ids {
         args.push(Value::Text(s.to_string()));
     }
-    if let Some(a) = filter.assignee {
+    if filter.unassigned {
+        // 不需要参数
+    } else if let Some(a) = filter.assignee {
         args.push(Value::Text(a.to_string()));
+    }
+    if let Some(p) = filter.priority {
+        args.push(Value::Text(p.as_str().to_string()));
+    }
+    if let Some(label) = filter.label_id {
+        args.push(Value::Text(label.to_string()));
     }
     if let Some(s) = filter.squad_id {
         args.push(Value::Text(s.to_string()));

@@ -224,6 +224,23 @@ impl McpServer {
         if let Some(squad) = args.get("squad").and_then(Value::as_str) {
             filter.squad_id = Some(self.find_squad(squad)?.id);
         }
+        if let Some(project) = args.get("project").and_then(Value::as_str) {
+            filter.project_id = Some(self.find_project(project)?.id);
+        }
+        if let Some(assignee) = args.get("assignee").and_then(Value::as_str) {
+            let assignee = assignee.trim();
+            if assignee == "none" || assignee == "-" || assignee == "unassigned" || assignee.is_empty() {
+                filter.unassigned = true;
+            } else {
+                filter.assignee = Some(self.find_member(assignee)?.id);
+            }
+        }
+        if let Some(priority) = args.get("priority").and_then(Value::as_str) {
+            filter.priority = Some(priority.parse::<IssuePriority>()?);
+        }
+        if let Some(label) = args.get("label").and_then(Value::as_str) {
+            filter.label_id = Some(self.find_label(label)?.id);
+        }
 
         let issues = self.team.issues(&filter).map_err(|e| e.to_string())?;
         let states = self.team.states().map_err(|e| e.to_string())?;
@@ -3038,7 +3055,11 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或编号"},
                     "state": {"type": "string", "description": "只看某一列：backlog/todo/in_progress/in_review/done/cancelled，或直接写列名（如「待评审」）"},
+                    "assignee": {"type": "string", "description": "按负责人过滤；none 表示只看未指派"},
+                    "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
+                    "label": {"type": "string", "description": "标签名字或编号"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）"},
