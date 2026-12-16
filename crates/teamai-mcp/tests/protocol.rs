@@ -559,6 +559,11 @@ fn 成员集成pr与用量工具() {
     assert_eq!(added["isError"], false, "{}", text_of(&added));
     let added: Value = serde_json::from_str(&text_of(&added)).unwrap();
     let pr_id = added["id"].as_str().unwrap().to_string();
+    let detail = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert_eq!(detail["pull_requests"][0]["provider"], "github");
+    assert_eq!(detail["pull_requests"][0]["number"], 12);
+    assert_eq!(detail["pull_requests"][0]["url"], "https://github.com/a/b/pull/12");
     let listed = call(&server, "teamai_issue_pr_list", json!({"key": "MAIN-1"}));
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 1);

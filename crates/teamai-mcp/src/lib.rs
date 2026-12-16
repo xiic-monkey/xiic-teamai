@@ -432,6 +432,23 @@ impl McpServer {
                 })
             })
             .collect();
+        let pull_requests: Vec<Value> = self
+            .team
+            .pull_requests(issue.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|pr| {
+                json!({
+                    "id": pr.id.to_string(),
+                    "provider": pr.provider,
+                    "number": pr.number,
+                    "url": pr.url,
+                    "status": pr.status.label(),
+                    "head": pr.head,
+                    "base": pr.base,
+                })
+            })
+            .collect();
 
         Ok(json!({
             "key": key,
@@ -463,6 +480,7 @@ impl McpServer {
             "subtasks": subtasks,
             "blockers": blockers,
             "relations": relations,
+            "pull_requests": pull_requests,
             "comments": comments,
             "runs": runs,
         }))

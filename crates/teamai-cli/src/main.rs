@@ -560,6 +560,19 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                     }
                 }
             }
+            let prs = ctx.pull_requests(issue.id).unwrap_or_default();
+            if !prs.is_empty() {
+                println!("\n关联 PR：");
+                for pr in &prs {
+                    println!(
+                        "  {} #{}  {}  {}",
+                        pr.provider,
+                        pr.number,
+                        pr.status.label(),
+                        pr.url
+                    );
+                }
+            }
 
             let runs = ctx.runs(issue.id, 5)?;
             if !runs.is_empty() {
