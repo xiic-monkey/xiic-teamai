@@ -306,6 +306,17 @@ async fn 过滤与搜索按查询串生效() {
     assert_eq!(by_key.len(), 1, "{by_key:?}");
     assert_eq!(by_key[0]["title"], "修导出");
 
+    let project = s.team.projects().unwrap().into_iter().next().unwrap();
+    let mut with_project = NewIssue::new("带项目关键词");
+    with_project.project_id = Some(project.id);
+    let with_project = s.team.create_issue(with_project).unwrap();
+    let key = format!("{}-{}", project.key, with_project.number);
+    let by_project_key: Vec<Value> = s
+        .json_get(&format!("/api/issues?search={key}"))
+        .await;
+    assert_eq!(by_project_key.len(), 1, "{by_project_key:?}");
+    assert_eq!(by_project_key[0]["title"], "带项目关键词");
+
     let none: Vec<Value> = s.json_get("/api/issues?search=不存在的关键词").await;
     assert!(none.is_empty());
 }
