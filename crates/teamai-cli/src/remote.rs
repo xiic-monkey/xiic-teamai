@@ -385,6 +385,13 @@ impl Remote {
         self.block(self.get("/api/workspaces"))
     }
 
+    pub fn switch_workspace(&self, selector: &str) -> CliResult<teamai_core::org::Workspace> {
+        self.block(self.post(
+            "/api/workspaces/switch",
+            json!({ "workspace": selector }),
+        ))
+    }
+
     pub fn create_workspace(
         &self,
         name: &str,

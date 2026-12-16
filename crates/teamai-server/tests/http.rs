@@ -2168,6 +2168,78 @@ async fn 任务列表支持筛选未挂小队() {
 }
 
 #[tokio::test]
+async fn 接口可切换当前工作区() {
+    let s = start("workspace-switch").await;
+    let original = s.team.workspace().clone();
+    let res = s
+        .client
+        .post(format!("{}/api/workspaces", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"name": "团队B", "slug": "team-b"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let created: Value = res.json().await.unwrap();
+    assert_eq!(created["slug"], "team-b");
+
+    let res = s
+        .client
+        .post(format!("{}/api/workspaces/switch", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"workspace": "team-b"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let switched: Value = res.json().await.unwrap();
+    assert_eq!(switched["slug"], "team-b");
+    assert_eq!(s.team.workspace().slug, "team-b");
+
+    let res = s
+        .client
+        .get(format!("{}/api/workspace", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["workspace"]["slug"], "team-b");
+    let issues: Vec<Value> = s.json_get("/api/issues").await;
+    assert!(issues.is_empty(), "新工作区任务应隔离：{issues:?}");
+
+    let res = s
+        .client
+        .post(format!("{}/api/workspaces/switch", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"workspace": original.id.to_string()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(s.team.workspace().id, original.id);
+
+    let res = s
+        .client
+        .post(format!("{}/api/workspaces/switch", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"workspace": "nope"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+    let res = s
+        .client
+        .post(format!("{}/api/workspaces/switch", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"workspace": "  "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 状态列可修改名称与颜色() {
     let s = start("state-edit").await;
     let states = s.team.states().unwrap();

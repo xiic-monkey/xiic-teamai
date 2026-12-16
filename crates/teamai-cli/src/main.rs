@@ -245,7 +245,15 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("已删除工作区 {}  {}  {}", ws.id, ws.slug, ws.name);
             Ok(())
         }
-        other => Err(format!("未知子命令：workspace {other}（info/ls/new/edit/rm）").into()),
+        "switch" => {
+            let which = args
+                .pos(0)
+                .ok_or("用法：teamai workspace switch <slug|编号>")?;
+            let ws = ctx.switch_workspace(&which)?;
+            println!("已切换到工作区 {}  {}  {}", ws.id, ws.slug, ws.name);
+            Ok(())
+        }
+        other => Err(format!("未知子命令：workspace {other}（info/ls/new/edit/rm/switch）").into()),
     }
 }
 
@@ -3025,6 +3033,7 @@ fn print_help() {
   ws [info]                       当前工作区总览
   ws ls                           列出所有工作区
   ws new <名字> [--slug 短名]     新建独立工作区（用 --workspace 选择）
+  ws switch <slug|编号>           远程模式下切换服务端当前工作区
   ws rm <slug|编号>               删除非当前工作区（至少保留一个）
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）

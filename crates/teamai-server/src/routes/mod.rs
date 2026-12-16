@@ -43,6 +43,7 @@ pub fn app(state: AppState) -> Router {
             "/workspaces",
             get(meta::workspaces).post(meta::create_workspace),
         )
+        .route("/workspaces/switch", post(meta::switch_workspace))
         .route(
             "/workspaces/{id}",
             delete(meta::delete_workspace).patch(meta::update_workspace_by_id),

@@ -830,6 +830,7 @@ async fn 远程模式管理工作区() {
         base: format!("http://{addr}"),
         cwd: dir.clone(),
     };
+    let original = team.workspace().clone();
 
     let out = remote.run(&["workspace", "new", "二队", "--slug", "team-b"]);
     assert!(out.output.contains("team-b"), "{}", out.output);
@@ -848,6 +849,14 @@ async fn 远程模式管理工作区() {
     let out = remote.run(&["workspace", "ls"]);
     assert!(out.output.contains("二队改"), "{}", out.output);
     assert!(out.output.contains("我的团队"), "{}", out.output);
+    let out = remote.run(&["workspace", "switch", "team-b2"]);
+    assert!(out.output.contains("已切换到工作区"), "{}", out.output);
+    assert_eq!(team.workspace().slug, "team-b2");
+    let out = remote.run(&["workspace", "info"]);
+    assert!(out.output.contains("二队改"), "{}", out.output);
+    let out = remote.run(&["workspace", "switch", &original.id.to_string()]);
+    assert!(out.output.contains("已切换到工作区"), "{}", out.output);
+    assert_eq!(team.workspace().id, original.id);
     let out = remote.run(&["workspace", "rm", "team-b2"]);
     assert!(out.output.contains("已删除工作区"), "{}", out.output);
     let out = remote.run(&["workspace", "ls"]);

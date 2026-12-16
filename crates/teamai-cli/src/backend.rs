@@ -301,6 +301,16 @@ impl Ctx {
         }
     }
 
+    pub fn switch_workspace(&self, selector: &str) -> CliResult<teamai_core::org::Workspace> {
+        match self {
+            Self::Local(_) => Err(
+                "本机模式每个命令是独立进程，请用 --workspace <slug|编号> 选择工作区；远程模式可在线切换"
+                    .into(),
+            ),
+            Self::Remote(r) => r.switch_workspace(selector),
+        }
+    }
+
     pub fn workspace_info(&self) -> CliResult<WorkspaceInfo> {
         match self {
             Self::Local(t) => {

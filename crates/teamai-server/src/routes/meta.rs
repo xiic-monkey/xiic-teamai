@@ -70,6 +70,23 @@ pub async fn create_workspace(
     Ok((StatusCode::CREATED, Json(workspace)))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct SwitchWorkspace {
+    pub workspace: String,
+}
+
+/// 切换当前进程内的工作区；后续所有 HTTP 请求都会作用在新工作区。
+pub async fn switch_workspace(
+    State(st): State<AppState>,
+    Json(req): Json<SwitchWorkspace>,
+) -> Result<Json<Workspace>, ApiError> {
+    let selector = req.workspace.trim();
+    if selector.is_empty() {
+        return Err(ApiError::bad_request("workspace 不能为空"));
+    }
+    Ok(Json(st.team.switch_workspace(selector)?))
+}
+
 pub async fn delete_workspace(
     State(st): State<AppState>,
     Path(id): Path<String>,
