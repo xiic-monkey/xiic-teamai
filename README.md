@@ -22,6 +22,7 @@
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
 | MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务、小队、项目文档、成员/令牌/智能体访问范围、项目访问白名单、集成、PR、标签、关系、Autopilot 触发历史与用量 |
 | 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗） |
+| 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 
 ## 架构
 
@@ -161,6 +162,18 @@ cargo run -p teamai-app
 ```
 
 启动直接使用本机 SQLite 与同一套 service 层；看板、收件箱、聊天、智能体与设置页均可操作。
+
+### 自托管
+
+服务端（API / WebSocket / 远程 runtime 接入）可直接用 Docker Compose 启动：
+
+```bash
+export TEAMAI_TOKEN="$(openssl rand -hex 24)"
+docker compose up -d --build
+curl http://127.0.0.1:8787/health
+```
+
+完整说明（远程 daemon、反向代理、备份、多工作区、鉴权）见 [SELF_HOSTING.md](SELF_HOSTING.md)。
 
 ## 使用自定义 Agent（任意 ACP 服务）
 

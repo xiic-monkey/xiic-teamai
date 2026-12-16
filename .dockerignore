@@ -1,0 +1,11 @@
+target/
+.git/
+.github/
+.cargo-home/
+.build-helper/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+.teamai/
+**/*.rs.bk
+.DS_Store

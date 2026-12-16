@@ -1,0 +1,24 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: teamai-server:local
+    restart: unless-stopped
+    environment:
+      # 必填：至少 8 个字符。可用 `openssl rand -hex 24` 生成。
+      TEAMAI_TOKEN: ${TEAMAI_TOKEN:?set TEAMAI_TOKEN (at least 8 characters)}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "${TEAMAI_PORT:-8787}:8787"
+    volumes:
+      - teamai-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  teamai-data:
