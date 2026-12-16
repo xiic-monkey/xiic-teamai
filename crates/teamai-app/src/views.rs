@@ -808,6 +808,20 @@ impl Workbench {
                 }
                 groups.push(self.side_group(p, "负责人", rows, cx));
 
+                let mut creator_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for m in &members {
+                    let n = self.issues.iter().filter(|i| i.creator == Some(m.id)).count() as i64;
+                    creator_rows.push(self.side_filter_row(
+                        p,
+                        &m.name,
+                        false,
+                        &format!("cr:{}", m.id),
+                        n,
+                        cx,
+                    ));
+                }
+                groups.push(self.side_group(p, "创建人", creator_rows, cx));
+
                 let mut agent_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 for a in &self.agents {
                     let n = self

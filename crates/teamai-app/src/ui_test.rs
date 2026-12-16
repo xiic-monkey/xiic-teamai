@@ -2435,6 +2435,47 @@ fn 侧栏能按项目筛选任务(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 侧栏能按创建人筛选任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let zhang = team
+        .create_member("张三", None, teamai_core::org::Role::Member)
+        .unwrap();
+    let state_id = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|st| st.category == teamai_core::workflow::StateCategory::Todo)
+        .unwrap()
+        .id;
+    let mut other = teamai_core::issue::Issue::new(
+        team.workspace().id,
+        None,
+        0,
+        "张三创建的任务",
+        state_id,
+    );
+    other.creator = Some(zhang.id);
+    team.store().insert_issue(&mut other).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert(format!("cr:{}", zhang.id));
+            let visible: Vec<String> = this
+                .issues
+                .iter()
+                .filter(|i| this.is_visible(i, cx))
+                .map(|i| i.title.clone())
+                .collect();
+            assert_eq!(visible, vec!["张三创建的任务".to_string()]);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 看板能按优先级和截止日期排序(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let mut low = NewIssue::new("低优先");

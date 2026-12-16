@@ -2971,6 +2971,11 @@ impl Workbench {
                     Some(a) if a.to_string() == mid => {}
                     _ => return false,
                 }
+            } else if let Some(mid) = f.strip_prefix("cr:") {
+                match issue.creator {
+                    Some(c) if c.to_string() == mid => {}
+                    _ => return false,
+                }
             } else if let Some(aid) = f.strip_prefix("ag:") {
                 match issue.assignee.and_then(|m| self.agent_of_member(m)) {
                     Some(a) if a.to_string() == aid => {}
