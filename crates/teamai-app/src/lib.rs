@@ -149,6 +149,7 @@ impl SettingsTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageKind {
     Issue,
+    Comment,
     Agent,
     Member,
     Invite,
@@ -170,6 +171,7 @@ impl ManageKind {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Issue => "任务编辑",
+            Self::Comment => "评论",
             Self::Agent => "智能体",
             Self::Member => "成员",
             Self::Invite => "邀请",
@@ -192,6 +194,7 @@ impl ManageKind {
     pub(crate) fn create_verb(&self) -> &'static str {
         match self {
             Self::Issue => "编辑任务",
+            Self::Comment => "编辑评论",
             Self::Agent => "新建智能体",
             Self::Member => "添加成员",
             Self::Invite => "发邀请",
@@ -719,6 +722,7 @@ impl Workbench {
                 "截止日期 YYYY-MM-DD（可选）",
                 "预估点数（可选）",
             ),
+            ManageKind::Comment => ("评论正文", "", "", "", ""),
             ManageKind::Agent => (
                 "智能体名字",
                 "provider（mcode/codex/claude/gemini/copilot/kimi/opencode/cursor）",
@@ -1203,6 +1207,20 @@ impl Workbench {
                     None => ManagePrefill::default(),
                 }
             }
+            (ManageKind::Comment, Some(id)) => {
+                let comment_id = id.split_once('|').map(|(_, c)| c).unwrap_or(id.as_str());
+                match self
+                    .comments
+                    .iter()
+                    .find(|c| c.id.to_string() == comment_id)
+                {
+                    Some(c) => ManagePrefill {
+                        name: c.body.clone(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
             (ManageKind::Agent, Some(id)) => {
                 let a = self.agents.iter().find(|a| a.id.to_string() == *id).cloned();
                 match a {
@@ -1562,6 +1580,7 @@ impl Workbench {
 
         let result: Result<String, String> = match form.kind {
             ManageKind::Issue => self.save_issue(&form, &name, &text, &extra_a, &extra_b),
+            ManageKind::Comment => self.save_comment(&form, &name),
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
@@ -1642,6 +1661,21 @@ impl Workbench {
             .set_estimate(id, estimate)
             .map_err(|e| format!("保存失败：{e}"))?;
         Ok("任务已更新".into())
+    }
+
+    fn save_comment(&self, form: &ManageForm, body: &str) -> Result<String, String> {
+        let target = form.target.as_ref().ok_or("缺少评论编号")?;
+        let (issue_raw, comment_raw) = target.split_once('|').ok_or("评论目标无效")?;
+        let issue_id: teamai_core::ids::IssueId = issue_raw
+            .parse()
+            .map_err(|_| "任务编号无效".to_string())?;
+        let comment_id: teamai_core::ids::CommentId = comment_raw
+            .parse()
+            .map_err(|_| "评论编号无效".to_string())?;
+        self.team
+            .update_comment(issue_id, comment_id, body)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        Ok("评论已更新".into())
     }
 
     fn save_agent(
@@ -2315,6 +2349,7 @@ impl Workbench {
     fn delete_manage(&mut self, kind: ManageKind, id: &str) {
         let result: Result<(), String> = match kind {
             ManageKind::Issue => Err("任务不能在这里删除".into()),
+            ManageKind::Comment => Err("评论请在评论页删除".into()),
             ManageKind::Agent => match id.parse::<teamai_core::ids::AgentId>() {
                 Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),

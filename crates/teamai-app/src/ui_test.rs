@@ -1805,3 +1805,32 @@ fn 评论能在详情里删除(cx: &mut TestAppContext) {
     重画(&mut vcx);
     assert!(team.comments(issue.id, 10).unwrap().is_empty());
 }
+
+#[gpui_kit::test]
+fn 评论能通过编辑模态修改正文(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("评论任务")).unwrap();
+    let comment = team.comment(issue.id, "旧评论").unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(issue.id);
+            this.detail_tab = crate::DetailTab::Comment;
+            this.reload();
+            this.open_manage(
+                ManageKind::Comment,
+                Some(format!("{}|{}", issue.id, comment.id)),
+                cx,
+            );
+            let form = this.manage.as_mut().unwrap();
+            assert_eq!(form.prefill.name, "旧评论");
+            form.prefill.name = "新评论".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let comments = team.comments(issue.id, 10).unwrap();
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "新评论");
+}

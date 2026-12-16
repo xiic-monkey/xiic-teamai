@@ -12,7 +12,7 @@
 | 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |
 | 管理对象 CLI 对齐 | 智能体 `agent edit`（模型/并发/启停/runtime）、标签 `label edit/rm`、技能 `skill edit/enable/disable/rm`、Autopilot `autopilot edit/enable/disable/rm` 均支持本机与 `--server` 一致行为 |
 | 删除与收件箱操作 | CLI `issue rm`、`project rm`、`inbox read <收件箱id>`（收件箱列表带编号）与 MCP `teamai_issue_delete`、`teamai_inbox_read`、`teamai_inbox_read_all`；均支持本机与 `--server`；桌面端点击单条收件箱只标记该条已读（「全部已读」按钮仍可一次清空） |
-| 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见；作者本人或管理员可编辑/删除评论（桌面端评论页删除并显示「已编辑」、CLI `issue comment-edit` / `comment-rm`、HTTP `PATCH/DELETE /api/issues/{id}/comments/{comment}`、MCP `teamai_comment_update` / `teamai_comment_delete`） |
+| 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见；作者本人或管理员可编辑/删除评论（桌面端评论页编辑弹窗/删除并显示「已编辑」、CLI `issue comment-edit` / `comment-rm`、HTTP `PATCH/DELETE /api/issues/{id}/comments/{comment}`、MCP `teamai_comment_update` / `teamai_comment_delete`） |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
 | 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测 |

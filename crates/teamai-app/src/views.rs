@@ -119,6 +119,7 @@ fn parse_hex(hex: &str) -> u32 {
 fn kind_key(kind: ManageKind) -> &'static str {
     match kind {
         ManageKind::Issue => "issue",
+        ManageKind::Comment => "comment",
         ManageKind::Agent => "agent",
         ManageKind::Member => "member",
         ManageKind::Invite => "invite",
@@ -2143,6 +2144,7 @@ impl Workbench {
             .unwrap_or_else(|| "系统".into());
         let comment_id = c.id;
         let mine = c.author == Some(self.team.me().id);
+        let issue_for_edit = self.selected;
         let mut header = div()
             .flex()
             .items_center()
@@ -2169,15 +2171,31 @@ impl Workbench {
                     )),
             );
         if mine {
-            header = header.child(
-                Button::new(ElementId::from(format!("comment-delete-{}", comment_id)))
-                    .compact()
-                    .label("删除")
-                    .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.delete_comment(comment_id);
-                        cx.notify();
-                    })),
-            );
+            header = header
+                .child(
+                    Button::new(ElementId::from(format!("comment-edit-{}", comment_id)))
+                        .compact()
+                        .label("编辑")
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            if let Some(issue_id) = issue_for_edit {
+                                this.open_manage(
+                                    ManageKind::Comment,
+                                    Some(format!("{issue_id}|{comment_id}")),
+                                    cx,
+                                );
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new(ElementId::from(format!("comment-delete-{}", comment_id)))
+                        .compact()
+                        .label("删除")
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.delete_comment(comment_id);
+                            cx.notify();
+                        })),
+                );
         }
         div()
             .id(ElementId::from(format!("comment-{}", c.id)))
@@ -2741,6 +2759,7 @@ impl Workbench {
         if let Some(state) = form.name.clone() {
             let name_label = match kind {
                 ManageKind::Issue => "标题",
+                ManageKind::Comment => "评论正文",
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
