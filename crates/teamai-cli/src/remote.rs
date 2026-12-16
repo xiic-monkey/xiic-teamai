@@ -33,6 +33,7 @@ use teamai_service::NewIssue;
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
+use crate::backend::WorkspaceInfo;
 
 pub struct Remote {
     base: String,
@@ -324,6 +325,34 @@ impl Remote {
         let fut = async {
             let payload: Value = self.get("/api/workspace").await?;
             Ok(serde_json::from_value(payload["workspace"].clone())?)
+        };
+        self.block(fut)
+    }
+
+    pub fn workspace_info(&self) -> CliResult<WorkspaceInfo> {
+        let fut = async {
+            let payload: Value = self.get("/api/workspace").await?;
+            let workspace: teamai_core::org::Workspace =
+                serde_json::from_value(payload["workspace"].clone())?;
+            let states = payload["states"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|s| s["name"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(WorkspaceInfo {
+                workspace,
+                me_name: payload["me"]["name"].as_str().unwrap_or_default().to_string(),
+                repo: payload["repo"].as_str().unwrap_or_default().to_string(),
+                issue_count: payload["issue_count"].as_u64().unwrap_or_default() as usize,
+                open_issues: payload["open_issues"].as_u64().unwrap_or_default() as usize,
+                agent_count: payload["agent_count"].as_u64().unwrap_or_default() as usize,
+                total_tokens: payload["usage"]["total_tokens"].as_i64().unwrap_or_default(),
+                cost_usd: payload["usage"]["cost_usd"].as_f64().unwrap_or_default(),
+                states,
+            })
         };
         self.block(fut)
     }

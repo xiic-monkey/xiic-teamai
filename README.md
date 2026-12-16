@@ -6,7 +6,7 @@
 
 | 能力 | 状态 |
 |---|---|
-| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug、删除非当前工作区（HTTP `GET/POST /api/workspaces`、`PATCH/DELETE /api/workspaces/{id}`；CLI `workspace ls/new/edit/rm` 支持本机与 `--server`；MCP `teamai_workspace_create`/`update`/`delete`；桌面端设置页「新建工作区」「编辑工作区」「删除」二次确认；至少保留一个且当前工作区需先切换）（任务/智能体/项目/设置完全隔离）、启动时通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
+| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug、删除非当前工作区（HTTP `GET/POST /api/workspaces`、`PATCH/DELETE /api/workspaces/{id}`；CLI `workspace info/ls/new/edit/rm` 支持本机与 `--server`；MCP `teamai_workspace_create`/`update`/`delete`；桌面端设置页「新建工作区」「编辑工作区」「删除」二次确认；至少保留一个且当前工作区需先切换）（任务/智能体/项目/设置完全隔离）、启动时通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换；成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；桌面端任务卡片显示截止徽标并高亮逾期（Done/Cancelled 不计逾期），侧栏支持「逾期」「未指派」筛选；新建任务可选填截止日期/预估点数/父任务/标签（桌面端新建表单、CLI `issue new`、MCP `teamai_issue_create`）；任务列表支持按项目/状态列/负责人（含只看未指派）/优先级/标签/小队/关键词筛选（HTTP `/api/issues`、CLI `issue ls`、MCP `teamai_issue_list`）；标题/描述/优先级/截止/预估可经桌面端「编辑任务」、CLI `issue edit`、HTTP PATCH、MCP `teamai_issue_update` 修改；负责人可经桌面端任务详情「改负责人」、CLI `issue assign`、HTTP PATCH、MCP `teamai_issue_assign` 指派/清空；任务标签可在详情页/CLI/API/MCP 挂载与移除；桌面端任务详情支持二次确认删除，CLI `issue rm`、HTTP DELETE、MCP `teamai_issue_delete` 同样可删 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |

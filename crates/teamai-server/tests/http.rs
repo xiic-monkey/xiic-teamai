@@ -2514,6 +2514,13 @@ async fn 工作区列表创建与删除接口() {
     let s = start("workspaces").await;
     let listed: Vec<Value> = s.json_get("/api/workspaces").await;
     assert_eq!(listed.len(), 1);
+    let info: Value = s.json_get("/api/workspace").await;
+    assert!(info["repo"].is_string());
+    assert_eq!(info["issue_count"], 0);
+    assert_eq!(info["open_issues"], 0);
+    assert_eq!(info["agent_count"], 0);
+    assert_eq!(info["usage"]["total_tokens"], 0);
+    assert!(info["states"].as_array().unwrap().len() >= 6);
     let res = s
         .post("/api/workspaces")
         .json(&json!({"name": "二队", "slug": "team-b"}))

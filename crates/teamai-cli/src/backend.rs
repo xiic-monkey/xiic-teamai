@@ -34,6 +34,19 @@ use teamai_store::IssueFilter;
 use crate::CliResult;
 use crate::remote::Remote;
 
+#[derive(Debug, Clone)]
+pub struct WorkspaceInfo {
+    pub workspace: teamai_core::org::Workspace,
+    pub me_name: String,
+    pub repo: String,
+    pub issue_count: usize,
+    pub open_issues: usize,
+    pub agent_count: usize,
+    pub total_tokens: i64,
+    pub cost_usd: f64,
+    pub states: Vec<String>,
+}
+
 pub enum Ctx {
     Local(Arc<Team>),
     Remote(Remote),
@@ -273,6 +286,26 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.workspaces()?),
             Self::Remote(r) => r.workspaces(),
+        }
+    }
+
+    pub fn workspace_info(&self) -> CliResult<WorkspaceInfo> {
+        match self {
+            Self::Local(t) => {
+                let usage = t.usage_total()?;
+                Ok(WorkspaceInfo {
+                    workspace: t.workspace().clone(),
+                    me_name: t.me().name.clone(),
+                    repo: t.repo().display().to_string(),
+                    issue_count: t.issues(&IssueFilter::default())?.len(),
+                    open_issues: t.open_issues()?.len(),
+                    agent_count: t.agents()?.len(),
+                    total_tokens: usage.total_tokens(),
+                    cost_usd: usage.cost_usd(),
+                    states: t.states()?.into_iter().map(|s| s.name).collect(),
+                })
+            }
+            Self::Remote(r) => r.workspace_info(),
         }
     }
 

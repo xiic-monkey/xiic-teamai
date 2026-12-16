@@ -589,6 +589,8 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     );
     take(backend, &["runtime", "ls"], &mut runs, &mut ids);
     take(backend, &["runtime", "detect"], &mut runs, &mut ids);
+    take(backend, &["workspace", "ls"], &mut runs, &mut ids);
+    take(backend, &["workspace", "info"], &mut runs, &mut ids);
 
     (runs, ids)
 }

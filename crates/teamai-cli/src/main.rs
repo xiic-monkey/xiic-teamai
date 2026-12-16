@@ -188,32 +188,21 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
         "info" | "show" => {
-            let team = ctx.team("多工作区")?;
-            let ws = team.workspace();
-            let usage = team.usage_total()?;
-            println!("工作区  {}（{}）", ws.name, ws.slug);
-            println!("ID      {}", ws.id);
-            println!("我      {}", team.me().name);
-            println!("仓库    {}", team.repo().display());
+            let info = ctx.workspace_info()?;
+            println!("工作区  {}（{}）", info.workspace.name, info.workspace.slug);
+            println!("ID      {}", info.workspace.id);
+            println!("我      {}", info.me_name);
+            println!("仓库    {}", info.repo);
             println!(
                 "任务    {} 个（未关闭 {}）",
-                team.issues(&IssueFilter::default())?.len(),
-                team.open_issues()?.len()
+                info.issue_count, info.open_issues
             );
-            println!("智能体  {} 个", team.agents()?.len());
+            println!("智能体  {} 个", info.agent_count);
             println!(
                 "累计    {} tok · ${:.4}",
-                usage.total_tokens(),
-                usage.cost_usd()
+                info.total_tokens, info.cost_usd
             );
-            println!(
-                "状态列  {}",
-                team.states()?
-                    .iter()
-                    .map(|s| s.name.clone())
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            );
+            println!("状态列  {}", info.states.join(" / "));
             Ok(())
         }
         "ls" | "list" => {

@@ -25,11 +25,20 @@ pub async fn health() -> Json<Value> {
 /// 客户端握手用：一次拿齐工作区、我是谁、状态列、成员。
 pub async fn workspace(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
     let team = &st.team;
+    let usage = team.usage_total()?;
     Ok(Json(json!({
         "workspace": team.workspace(),
         "me": team.me(),
         "states": team.states()?,
         "members": team.members()?,
+        "repo": team.repo().display().to_string(),
+        "issue_count": team.issues(&teamai_store::IssueFilter::default())?.len(),
+        "open_issues": team.open_issues()?.len(),
+        "agent_count": team.agents()?.len(),
+        "usage": {
+            "total_tokens": usage.total_tokens(),
+            "cost_usd": usage.cost_usd(),
+        },
     })))
 }
 
