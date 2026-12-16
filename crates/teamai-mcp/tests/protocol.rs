@@ -131,6 +131,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_member_agent_access_list",
         "teamai_member_agent_access_set",
         "teamai_member_agent_access_remove",
+        "teamai_autopilot_fires",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -735,4 +736,31 @@ fn 成员可运行智能体范围工具() {
     );
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["configured"], false);
+}
+
+#[test]
+fn 自动驾驶触发历史工具() {
+    let (team, server) = fixture("autopilot-fires");
+    let auto = teamai_core::automation::Autopilot::new(team.workspace().id, "巡检", "看看构建");
+    let auto = team.create_autopilot(auto).unwrap();
+    let fired = team.fire_autopilot(auto.id).unwrap();
+    assert!(fired.is_some());
+
+    let res = call(
+        &server,
+        "teamai_autopilot_fires",
+        json!({"autopilot": "巡检", "limit": 5}),
+    );
+    assert_eq!(res["isError"], false, "{}", text_of(&res));
+    let res: Value = serde_json::from_str(&text_of(&res)).unwrap();
+    assert_eq!(res["count"], 1);
+    assert_eq!(res["fires"][0]["ok"], true);
+    assert!(res["fires"][0]["issue_id"].is_string());
+
+    let missing = call(
+        &server,
+        "teamai_autopilot_fires",
+        json!({"autopilot": "不存在"}),
+    );
+    assert_eq!(missing["isError"], true);
 }

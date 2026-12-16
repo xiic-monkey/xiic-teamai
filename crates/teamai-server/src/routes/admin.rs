@@ -5,12 +5,12 @@
 //! 就得把它们开成 HTTP 接口。
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use teamai_core::agent::{Agent, AgentStatus};
-use teamai_core::automation::{Autopilot, TriggerKind};
+use teamai_core::automation::{Autopilot, AutopilotFire, TriggerKind};
 use teamai_core::ids::{AgentId, AutopilotId, LabelId, ProjectId, RuntimeId, SkillId};
 use teamai_core::issue::Label;
 use teamai_core::org::Skill;
@@ -448,4 +448,19 @@ pub async fn fire_autopilot(
     let id: AutopilotId = parse_id(&id, "Autopilot")?;
     let issue = st.team.fire_autopilot(id)?;
     Ok(Json(json!({ "issue_id": issue })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct FireQuery {
+    pub limit: Option<usize>,
+}
+
+pub async fn autopilot_fires(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FireQuery>,
+) -> Result<Json<Vec<AutopilotFire>>, ApiError> {
+    let id: AutopilotId = parse_id(&id, "Autopilot")?;
+    let limit = q.limit.unwrap_or(20);
+    Ok(Json(st.team.autopilot_fires(id, limit)?))
 }

@@ -509,6 +509,14 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn autopilot_fires(
+        &self,
+        id: teamai_core::ids::AutopilotId,
+        limit: usize,
+    ) -> CliResult<Vec<teamai_core::automation::AutopilotFire>> {
+        self.block(self.get(&format!("/api/autopilots/{id}/fires?limit={limit}")))
+    }
+
     pub fn create_squad(
         &self,
         name: &str,

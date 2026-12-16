@@ -1780,6 +1780,46 @@ async fn 成员智能体访问范围与派发权限() {
 }
 
 #[tokio::test]
+async fn 自动驾驶触发历史接口() {
+    let s = start("autopilot_fires").await;
+    let auto = s
+        .team
+        .create_autopilot(teamai_core::automation::Autopilot::new(
+            s.team.workspace().id,
+            "巡检",
+            "检查构建",
+        ))
+        .unwrap();
+    let res = s
+        .post(&format!("/api/autopilots/{}/fire", auto.id))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let fired: Value = res.json().await.unwrap();
+    let issue_id = fired["issue_id"].as_str().unwrap().to_string();
+
+    let fires: Vec<Value> = s
+        .json_get(&format!("/api/autopilots/{}/fires?limit=5", auto.id))
+        .await;
+    assert_eq!(fires.len(), 1);
+    assert_eq!(fires[0]["ok"], true);
+    assert_eq!(fires[0]["issue_id"], issue_id);
+    assert_eq!(fires[0]["autopilot_id"], auto.id.to_string());
+
+    let missing = s
+        .get(&format!(
+            "/api/autopilots/{}/fires",
+            teamai_core::ids::AutopilotId::new()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

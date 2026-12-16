@@ -129,6 +129,7 @@ impl McpServer {
             "teamai_member_agent_access_list" => self.member_agent_access_list(args),
             "teamai_member_agent_access_set" => self.member_agent_access_set(args),
             "teamai_member_agent_access_remove" => self.member_agent_access_remove(args),
+            "teamai_autopilot_fires" => self.autopilot_fires(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_channel_list" => self.channel_list(),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
@@ -820,6 +821,49 @@ impl McpServer {
             "agent_id": agent.id.to_string(),
             "agent_name": agent.name,
             "removed": true,
+        }))
+    }
+
+    fn autopilot_fires(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("autopilot")
+            .and_then(Value::as_str)
+            .ok_or("必须给 autopilot（Autopilot 编号或名字）")?;
+        let autopilots = self.team.autopilots().map_err(|e| e.to_string())?;
+        let id = raw
+            .parse::<teamai_core::ids::AutopilotId>()
+            .ok()
+            .filter(|id| autopilots.iter().any(|a| a.id == *id))
+            .or_else(|| {
+                autopilots
+                    .iter()
+                    .find(|a| a.name == raw || a.name.eq_ignore_ascii_case(raw))
+                    .map(|a| a.id)
+            })
+            .ok_or_else(|| format!("找不到 Autopilot「{raw}」"))?;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20) as usize;
+        let fires = self
+            .team
+            .autopilot_fires(id, limit)
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = fires
+            .iter()
+            .map(|f| {
+                json!({
+                    "at": f.at,
+                    "ok": f.ok,
+                    "issue_id": f.issue_id.map(|i| i.to_string()),
+                    "detail": f.detail,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "autopilot": id.to_string(),
+            "count": rows.len(),
+            "fires": rows,
         }))
     }
 
@@ -1898,6 +1942,18 @@ fn tool_list() -> Value {
                     "agent": {"type": "string"}
                 },
                 "required": ["member", "agent"]
+            }
+        },
+        {
+            "name": "teamai_autopilot_fires",
+            "description": "查看 Autopilot 最近的触发历史（成功/失败、生成任务、详情）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "autopilot": {"type": "string", "description": "Autopilot 编号或名字"},
+                    "limit": {"type": "integer", "description": "最多返回条数，默认 20"}
+                },
+                "required": ["autopilot"]
             }
         },
         {

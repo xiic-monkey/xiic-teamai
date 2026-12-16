@@ -3606,6 +3606,39 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                let mut fire_rows: Vec<(String, String)> = Vec::new();
+                for a in &self.autopilots {
+                    if let Some(fires) = self.autopilot_fires.get(&a.id) {
+                        for f in fires {
+                            let issue = f
+                                .issue_id
+                                .and_then(|id| self.issues.iter().find(|i| i.id == id))
+                                .map(|i| format!(" · {}", self.issue_key(i)))
+                                .unwrap_or_default();
+                            let detail = f
+                                .detail
+                                .clone()
+                                .map(|d| format!(" · {d}"))
+                                .unwrap_or_default();
+                            fire_rows.push((
+                                format!(
+                                    "{} · {}",
+                                    a.name,
+                                    teamai_core::time::format_datetime(f.at)
+                                ),
+                                format!(
+                                    "{}{}{}",
+                                    if f.ok { "成功" } else { "失败" },
+                                    issue,
+                                    detail
+                                ),
+                            ));
+                        }
+                    }
+                }
+                if !fire_rows.is_empty() {
+                    blocks.push(push_block("最近触发记录（每台最多 5 条）", fire_rows, p));
+                }
             }
             SettingsTab::Agents => {
                 blocks.push(self.manage_list(

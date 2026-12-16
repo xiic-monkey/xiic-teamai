@@ -47,6 +47,21 @@ impl Team {
         Ok(())
     }
 
+    pub fn autopilot_fires(
+        &self,
+        id: AutopilotId,
+        limit: usize,
+    ) -> ServiceResult<Vec<AutopilotFire>> {
+        let autopilot = self
+            .store()
+            .get_autopilot(id)?
+            .ok_or_else(|| ServiceError::not_found("Autopilot", id))?;
+        if autopilot.workspace_id != self.workspace().id {
+            return Err(ServiceError::not_found("Autopilot", id));
+        }
+        Ok(self.store().list_autopilot_fires(id, limit.clamp(1, 200))?)
+    }
+
     /// 立刻触发一次。返回新建的任务（没有配项目/标题时也会建）。
     pub fn fire_autopilot(self: &Arc<Self>, id: AutopilotId) -> ServiceResult<Option<IssueId>> {
         let mut autopilot = self

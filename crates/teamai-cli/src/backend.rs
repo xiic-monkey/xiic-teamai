@@ -536,6 +536,17 @@ impl Ctx {
         }
     }
 
+    pub fn autopilot_fires(
+        &self,
+        id: teamai_core::ids::AutopilotId,
+        limit: usize,
+    ) -> CliResult<Vec<teamai_core::automation::AutopilotFire>> {
+        match self {
+            Self::Local(t) => Ok(t.autopilot_fires(id, limit)?),
+            Self::Remote(r) => r.autopilot_fires(id, limit),
+        }
+    }
+
     pub fn add_squad_member(&self, id: SquadId, member: MemberId) -> CliResult<()> {
         match self {
             Self::Local(t) => Ok(t.add_squad_member(id, member)?),

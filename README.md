@@ -15,7 +15,7 @@
 | 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时探测本机 provider CLI，并支持手动重新探测 |
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
 | 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
-| Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`） |
+| Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |
 | 聊天与收件箱 | 工作区会话、`@智能体` 从聊天派活、未读计数与已读处理 |
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；PR 状态可在任务详情查看 |
@@ -105,6 +105,7 @@ teamai squad add-member 后端组 小码
 teamai autopilot new 每日巡检 --prompt "检查构建失败" --cron "0 9 * * *"
 teamai autopilot new 外部通知 --prompt "处理外部事件" --webhook
 teamai autopilot fire <autopilot id>
+teamai autopilot fires <autopilot id> [--limit 10]
 
 # 集成、渠道与 PR 回链
 teamai integration new GitHub github --base-url https://api.github.com

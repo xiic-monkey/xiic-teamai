@@ -1629,6 +1629,41 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
             }
             Ok(())
         }
+        "fires" => {
+            let id = args.pos(0).ok_or("用法：teamai autopilot fires <id> [--limit N]")?;
+            let id = id
+                .parse()
+                .map_err(|_| format!("无法解析的 Autopilot id: {id}"))?;
+            let limit = args
+                .opt("--limit")
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(20);
+            let fires = ctx.autopilot_fires(id, limit)?;
+            let lookup = ctx.lookup()?;
+            if fires.is_empty() {
+                println!("（没有触发记录）");
+            }
+            for f in fires {
+                let status = if f.ok { "成功" } else { "失败" };
+                let issue = f
+                    .issue_id
+                    .and_then(|iid| ctx.issue(iid).ok())
+                    .map(|i| lookup.issue_key(&i))
+                    .unwrap_or_else(|| "-".into());
+                let detail = f
+                    .detail
+                    .map(|d| format!(" · {d}"))
+                    .unwrap_or_default();
+                println!(
+                    "{}  {}  {}{}",
+                    teamai_core::time::format_datetime(f.at),
+                    status,
+                    issue,
+                    detail
+                );
+            }
+            Ok(())
+        }
         other => Err(format!("未知子命令：autopilot {other}").into()),
     }
 }
@@ -2072,7 +2107,7 @@ fn print_help() {
   squad add-member <小队> <成员> | squad rm-member <小队> <成员>
   squad dispatch <小队> <KEY>      把任务交给小队（队长是智能体则立刻派活）
   autopilot new <名字> --prompt P [--cron "0 9 * * *" | --webhook] [--agent 名字] [--project 短码] [--squad 小队]
-  autopilot ls | autopilot fire <id>
+  autopilot ls | autopilot fire <id> | autopilot fires <id> [--limit N]
   chat new <标题>
   chat ls
   chat send <会话id> <正文>

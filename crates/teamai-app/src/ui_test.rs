@@ -1449,3 +1449,33 @@ fn 智能体访问范围能在设置里管理(cx: &mut TestAppContext) {
     assert!(team.member_agent_access(wang.id).unwrap().is_empty());
     assert!(vcx.update(|_, cx| wb.read(cx).agent_access.is_empty()));
 }
+
+#[gpui_kit::test]
+fn 自动驾驶触发历史能在设置里展示(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let auto = team
+        .create_autopilot(teamai_core::automation::Autopilot::new(
+            team.workspace().id,
+            "巡检",
+            "看看构建",
+        ))
+        .unwrap();
+    let fired = team.fire_autopilot(auto.id).unwrap();
+    assert!(fired.is_some());
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let fires = vcx.update(|_, cx| {
+        wb.read(cx)
+            .autopilot_fires
+            .get(&auto.id)
+            .cloned()
+            .unwrap_or_default()
+    });
+    assert_eq!(fires.len(), 1);
+    assert!(fires[0].ok);
+}

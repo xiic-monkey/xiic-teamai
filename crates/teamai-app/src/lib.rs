@@ -18,7 +18,7 @@ use gpui_kit::{Context, Render, ScrollHandle, Window, WindowOptions, div, px};
 use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::agent::{Agent, AgentStatus, Runtime};
-use teamai_core::automation::{Autopilot, ChatMessage, ChatThread, TriggerKind};
+use teamai_core::automation::{Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind};
 use teamai_core::ids::{AgentId, ChatThreadId, LabelId, MemberId, ProjectId, SquadId};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{Run, RunLogEntry};
@@ -322,6 +322,9 @@ pub struct Workbench {
     pub(crate) project_access: Vec<ProjectAccess>,
     /// 成员可运行智能体的访问范围白名单。
     pub(crate) agent_access: Vec<AgentAccess>,
+    /// 每个 Autopilot 最近几次触发记录。
+    pub(crate) autopilot_fires:
+        std::collections::HashMap<teamai_core::ids::AutopilotId, Vec<AutopilotFire>>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -423,6 +426,7 @@ impl Workbench {
             project_docs: Vec::new(),
             project_access: Vec::new(),
             agent_access: Vec::new(),
+            autopilot_fires: std::collections::HashMap::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -470,6 +474,11 @@ impl Workbench {
             .map(|s| (s.id, self.team.squad_members(s.id).unwrap_or_default()))
             .collect();
         self.autopilots = self.team.autopilots().unwrap_or_default();
+        self.autopilot_fires = self
+            .autopilots
+            .iter()
+            .map(|a| (a.id, self.team.autopilot_fires(a.id, 5).unwrap_or_default()))
+            .collect();
         self.runtimes = self.team.runtimes().unwrap_or_default();
         self.integrations = self.team.integrations().unwrap_or_default();
         self.channels = self.team.channels().unwrap_or_default();
