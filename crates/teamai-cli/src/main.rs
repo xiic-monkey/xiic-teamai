@@ -2289,6 +2289,21 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
             println!("已发送 {}", message.id);
             Ok(())
         }
+        Some("rename") => {
+            let id = args.pos(1).ok_or("用法：chat rename <会话id> <新标题>")?;
+            let title = args.pos(2).ok_or("用法：chat rename <会话id> <新标题>")?;
+            let thread = backend::find_thread(ctx, &id)?;
+            let updated = ctx.rename_thread(thread.id, &title)?;
+            println!("会话已改名 {} · {}", updated.id, updated.title);
+            Ok(())
+        }
+        Some("rm") | Some("delete") => {
+            let id = args.pos(1).ok_or("用法：chat rm <会话id>")?;
+            let thread = backend::find_thread(ctx, &id)?;
+            ctx.delete_thread(thread.id)?;
+            println!("已删除会话 {}", thread.id);
+            Ok(())
+        }
         Some("show") => {
             let id = args.pos(1).ok_or("用法：chat show <会话id>")?;
             let thread = backend::find_thread(ctx, &id)?;
@@ -2327,7 +2342,7 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
             println!("已派给 {}：任务 #{}，运行 {}", agent.name, issue.number, run);
             Ok(())
         }
-        Some(other) => Err(format!("chat 不认识 {other}（可用 new|ls|send|show|dispatch）").into()),
+        Some(other) => Err(format!("chat 不认识 {other}（可用 new|ls|send|show|rename|rm|dispatch）").into()),
     }
 }
 
@@ -2709,6 +2724,8 @@ fn print_help() {
   chat ls
   chat send <会话id> <正文>
   chat show <会话id>
+  chat rename <会话id> <新标题>
+  chat rm <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
   inbox [--unread] | inbox read <收件箱id> | inbox --read-all
   run <KEY> [--agent 名字]        前台跑一次并跟日志

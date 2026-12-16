@@ -20,11 +20,11 @@
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收 |
 | 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
 | Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |
-| 聊天与收件箱 | 工作区会话、`@智能体` 从聊天派活、未读计数与已读处理 |
+| 聊天与收件箱 | 工作区会话创建/列表/查看消息/发消息/改名/删除（HTTP `PATCH`/`DELETE /api/chat/threads/{id}`、CLI `chat rename` / `chat rm`、MCP `teamai_chat_*`）、`@智能体` 从聊天派活；收件箱未读计数与已读处理 |
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；PR 回链支持外部 Webhook 主动同步状态（`POST /webhooks/pull-requests/{任务KEY}/{PR编号}`，`X-Teamai-Secret` 或 `?secret=` 对比关联集成的 `config.webhook_secret`/`config.secret`，支持 `{"status":"open|draft|merged|closed"}` 与 GitHub `pull_request` 负载）；渠道出站支持通用 Webhook、Slack、飞书、钉钉、企业微信（`room` 存 `http(s)://` Webhook 地址；Webhook 的 `config.secret` 作为 `X-Teamai-Secret` 头，飞书/钉钉的 `config.secret` 自动加签）与 Telegram（`room` 存 chat_id，`config.token` 存 Bot Token，`config.api_base` 可覆盖 API 地址），并按各平台消息结构发送；常驻进程（服务端 / 桌面端 / `teamai mcp`）订阅事件总线，对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；通用 Webhook 渠道支持入站 `POST /webhooks/channels/{id}`（`X-Teamai-Secret` 或 `?secret=` 对比 `config.secret`；`config.project` 指定项目、`config.agent` 指定接手机器人并自动派发；仅启用的 Webhook 渠道）；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；微信个人号无官方群机器人出站接口，PR 状态可在任务详情查看 |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
-| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/指派负责人/评论/改评论/删评论/派活/评审/取消运行）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换）与审计事件、用量 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/指派负责人/评论/改评论/删评论/派活/评审/取消运行）、聊天（会话创建/列表/改名/删除、消息读取/发送/派活）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换）与审计事件、用量 |
 | 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息） |
 | 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 

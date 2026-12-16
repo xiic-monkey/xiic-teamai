@@ -19,6 +19,7 @@ use teamai_core::integration::{
 use teamai_core::issue::{IssuePriority, Label, RelationKind};
 use teamai_core::org::{Role, Skill};
 use teamai_core::project::Project;
+use teamai_core::ids::ChatThreadId;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team};
 use teamai_store::IssueFilter;
@@ -169,6 +170,13 @@ impl McpServer {
             "teamai_workspace_create" => self.workspace_create(args),
             "teamai_workspace_list" => self.workspace_list(),
             "teamai_workspace_switch" => self.workspace_switch(args),
+            "teamai_chat_thread_list" => self.chat_thread_list(),
+            "teamai_chat_thread_create" => self.chat_thread_create(args),
+            "teamai_chat_thread_rename" => self.chat_thread_rename(args),
+            "teamai_chat_thread_delete" => self.chat_thread_delete(args),
+            "teamai_chat_message_list" => self.chat_message_list(args),
+            "teamai_chat_send" => self.chat_send(args),
+            "teamai_chat_dispatch" => self.chat_dispatch(args),
             "teamai_events" => self.events(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_integration_create" => self.integration_create(args),
@@ -713,6 +721,182 @@ impl McpServer {
             "name": ws.name,
             "slug": ws.slug,
             "switched": true,
+        }))
+    }
+
+    fn chat_thread_from_args(&self, args: &Value) -> Result<teamai_core::automation::ChatThread, String> {
+        let raw = args
+            .get("thread")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 thread（会话编号）")?;
+        let id: ChatThreadId = raw
+            .trim()
+            .parse()
+            .map_err(|_| format!("会话编号无效：{raw}"))?;
+        self.team.thread(id).map_err(|e| e.to_string())
+    }
+
+    fn chat_thread_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .threads()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|t| {
+                let count = self.team.messages(t.id, 500).map(|m| m.len()).unwrap_or(0);
+                json!({
+                    "id": t.id.to_string(),
+                    "title": t.title,
+                    "participants": t.participants.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
+                    "message_count": count,
+                    "created_at": t.created_at,
+                    "updated_at": t.updated_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "threads": rows }))
+    }
+
+    fn chat_thread_create(&self, args: &Value) -> Result<Value, String> {
+        let title = args
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or("必须给 title（会话标题）")?;
+        let thread = self
+            .team
+            .create_thread(title)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": thread.id.to_string(),
+            "title": thread.title,
+            "created_at": thread.created_at,
+        }))
+    }
+
+    fn chat_thread_rename(&self, args: &Value) -> Result<Value, String> {
+        let thread = self.chat_thread_from_args(args)?;
+        let title = args
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or("必须给 title（新标题）")?;
+        let thread = self
+            .team
+            .rename_thread(thread.id, title)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": thread.id.to_string(),
+            "title": thread.title,
+            "renamed": true,
+        }))
+    }
+
+    fn chat_thread_delete(&self, args: &Value) -> Result<Value, String> {
+        let thread = self.chat_thread_from_args(args)?;
+        self.team
+            .delete_thread(thread.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": thread.id.to_string(), "deleted": true }))
+    }
+
+    fn chat_message_list(&self, args: &Value) -> Result<Value, String> {
+        let thread = self.chat_thread_from_args(args)?;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(200)
+            .clamp(1, 2000) as usize;
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = self
+            .team
+            .messages(thread.id, limit)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|m| {
+                let author = m
+                    .author
+                    .and_then(|id| members.iter().find(|x| x.id == id))
+                    .map(|x| x.name.clone());
+                json!({
+                    "id": m.id.to_string(),
+                    "thread_id": m.thread_id.to_string(),
+                    "author": m.author.map(|a| a.to_string()),
+                    "author_name": author,
+                    "body": m.body,
+                    "created_at": m.created_at,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "thread": thread.id.to_string(),
+            "title": thread.title,
+            "count": rows.len(),
+            "messages": rows,
+        }))
+    }
+
+    fn chat_send(&self, args: &Value) -> Result<Value, String> {
+        let thread = self.chat_thread_from_args(args)?;
+        let body = args
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or("必须给 body（消息正文）")?;
+        let message = self
+            .team
+            .send_message(thread.id, body)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": message.id.to_string(),
+            "thread": message.thread_id.to_string(),
+            "body": message.body,
+            "created_at": message.created_at,
+        }))
+    }
+
+    fn chat_dispatch(&self, args: &Value) -> Result<Value, String> {
+        let thread = self.chat_thread_from_args(args)?;
+        let raw_message = args
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("message_id").and_then(Value::as_str))
+            .ok_or("必须给 message（消息编号）")?;
+        let message_id: teamai_core::ids::ChatMessageId = raw_message
+            .trim()
+            .parse()
+            .map_err(|_| format!("消息编号无效：{raw_message}"))?;
+        let messages = self
+            .team
+            .messages(thread.id, 500)
+            .map_err(|e| e.to_string())?;
+        let message = messages
+            .into_iter()
+            .find(|m| m.id == message_id)
+            .ok_or_else(|| format!("找不到消息：{raw_message}"))?;
+        let agent = match args
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(name) => self.find_agent(name)?,
+            None => self
+                .team
+                .agents()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .next()
+                .ok_or("还没有智能体，先用 teamai_agent_create 加一个")?,
+        };
+        let (issue_id, run_id) = self
+            .team
+            .dispatch_from_chat(thread.id, message.id, agent.id)
+            .map_err(|e| e.to_string())?;
+        let issue = self.team.issue(issue_id).map_err(|e| e.to_string())?;
+        Ok(json!({
+            "issue_id": issue_id.to_string(),
+            "key": self.key_of(issue.project_id, issue.number),
+            "run_id": run_id.to_string(),
+            "agent": agent.name,
         }))
     }
 
@@ -3936,6 +4120,78 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {"workspace": {"type": "string"}},
                 "required": ["workspace"]
+            }
+        },
+        {
+            "name": "teamai_chat_thread_list",
+            "description": "列出工作区的聊天会话（标题、参与人、消息数、最近活跃）。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_chat_thread_create",
+            "description": "新建一个聊天会话，不建任务。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"title": {"type": "string", "description": "会话标题"}},
+                "required": ["title"]
+            }
+        },
+        {
+            "name": "teamai_chat_thread_rename",
+            "description": "修改聊天会话标题。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread": {"type": "string", "description": "会话编号"},
+                    "title": {"type": "string"}
+                },
+                "required": ["thread", "title"]
+            }
+        },
+        {
+            "name": "teamai_chat_thread_delete",
+            "description": "删除聊天会话及其消息。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"thread": {"type": "string", "description": "会话编号"}},
+                "required": ["thread"]
+            }
+        },
+        {
+            "name": "teamai_chat_message_list",
+            "description": "读取会话里的聊天消息（按时间正序）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread": {"type": "string", "description": "会话编号"},
+                    "limit": {"type": "integer", "description": "最多返回条数，默认 200"}
+                },
+                "required": ["thread"]
+            }
+        },
+        {
+            "name": "teamai_chat_send",
+            "description": "向聊天会话发消息；@成员 会进对方收件箱。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread": {"type": "string", "description": "会话编号"},
+                    "body": {"type": "string", "description": "消息正文"}
+                },
+                "required": ["thread", "body"]
+            }
+        },
+        {
+            "name": "teamai_chat_dispatch",
+            "description": "把一条聊天消息变成任务并派给智能体；不填 agent 时取第一个智能体。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "thread": {"type": "string", "description": "会话编号"},
+                    "message": {"type": "string", "description": "消息编号"},
+                    "agent": {"type": "string", "description": "智能体编号或名字，可选"}
+                },
+                "required": ["thread", "message"]
             }
         },
         {

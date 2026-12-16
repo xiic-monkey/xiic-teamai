@@ -140,6 +140,13 @@ fn 工具清单覆盖读写与排障() {
         "teamai_workspace_list",
         "teamai_workspace_switch",
         "teamai_workspace_create",
+        "teamai_chat_thread_list",
+        "teamai_chat_thread_create",
+        "teamai_chat_thread_rename",
+        "teamai_chat_thread_delete",
+        "teamai_chat_message_list",
+        "teamai_chat_send",
+        "teamai_chat_dispatch",
         "teamai_events",
         "teamai_autopilot_list",
         "teamai_autopilot_create",
@@ -1766,4 +1773,74 @@ fn 工作区新建与可选切换工具() {
     let info = call(&server, "teamai_workspace_info", json!({}));
     let info: Value = serde_json::from_str(&text_of(&info)).unwrap();
     assert_eq!(info["slug"], "team-c");
+}
+
+#[test]
+fn 聊天会话与消息工具() {
+    let (_team, server) = fixture("chat-tools");
+    let created = call(
+        &server,
+        "teamai_chat_thread_create",
+        json!({"title": "闲聊"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let thread = created["id"].as_str().unwrap().to_string();
+
+    let listed = call(&server, "teamai_chat_thread_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["threads"][0]["title"], "闲聊");
+
+    let sent = call(
+        &server,
+        "teamai_chat_send",
+        json!({"thread": thread, "body": "大家好"}),
+    );
+    assert_eq!(sent["isError"], false, "{}", text_of(&sent));
+    let sent: Value = serde_json::from_str(&text_of(&sent)).unwrap();
+    assert_eq!(sent["body"], "大家好");
+    let message = sent["id"].as_str().unwrap().to_string();
+
+    let messages = call(
+        &server,
+        "teamai_chat_message_list",
+        json!({"thread": thread}),
+    );
+    let messages: Value = serde_json::from_str(&text_of(&messages)).unwrap();
+    assert_eq!(messages["count"], 1);
+    assert_eq!(messages["messages"][0]["body"], "大家好");
+    assert_eq!(messages["messages"][0]["id"], message);
+
+    let renamed = call(
+        &server,
+        "teamai_chat_thread_rename",
+        json!({"thread": thread, "title": "项目讨论"}),
+    );
+    assert_eq!(renamed["isError"], false, "{}", text_of(&renamed));
+    let renamed: Value = serde_json::from_str(&text_of(&renamed)).unwrap();
+    assert_eq!(renamed["title"], "项目讨论");
+
+    let bad = call(
+        &server,
+        "teamai_chat_dispatch",
+        json!({"thread": thread, "message": "not-an-id"}),
+    );
+    assert_eq!(bad["isError"], true);
+
+    let deleted = call(
+        &server,
+        "teamai_chat_thread_delete",
+        json!({"thread": thread}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_chat_thread_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+    let gone = call(
+        &server,
+        "teamai_chat_message_list",
+        json!({"thread": thread}),
+    );
+    assert_eq!(gone["isError"], true);
 }

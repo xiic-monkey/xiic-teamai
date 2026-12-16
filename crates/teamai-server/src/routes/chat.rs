@@ -53,6 +53,25 @@ pub async fn create_thread(
     Ok((StatusCode::CREATED, Json(thread)))
 }
 
+pub async fn rename(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<NewThread>,
+) -> Result<Json<ChatThread>, ApiError> {
+    let id: ChatThreadId = parse_id(&id, "会话")?;
+    let title = non_empty_str(&req.title).ok_or_else(|| ApiError::bad_request("会话标题不能为空"))?;
+    Ok(Json(st.team.rename_thread(id, title)?))
+}
+
+pub async fn delete(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: ChatThreadId = parse_id(&id, "会话")?;
+    st.team.delete_thread(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct NewMessage {
     pub body: String,

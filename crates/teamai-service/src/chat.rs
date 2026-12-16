@@ -46,6 +46,31 @@ impl Team {
         Ok(thread)
     }
 
+    /// 改会话标题，不改变最近活跃排序。
+    pub fn rename_thread(
+        &self,
+        id: ChatThreadId,
+        title: impl Into<String>,
+    ) -> ServiceResult<ChatThread> {
+        let title = title.into().trim().to_string();
+        if title.is_empty() {
+            return Err(ServiceError::invalid("会话标题不能为空"));
+        }
+        let mut thread = self.thread(id)?;
+        thread.title = title;
+        self.store().update_thread(&thread)?;
+        Ok(thread)
+    }
+
+    /// 删除会话及其消息（外键级联）。
+    pub fn delete_thread(&self, id: ChatThreadId) -> ServiceResult<()> {
+        let _ = self.thread(id)?;
+        if !self.store().delete_thread(id)? {
+            return Err(ServiceError::not_found("会话", id));
+        }
+        Ok(())
+    }
+
     /// 发一条消息。`@人` 进对方收件箱；`@智能体` 顺手建任务并派出去。
     pub fn send_message(
         self: &std::sync::Arc<Self>,

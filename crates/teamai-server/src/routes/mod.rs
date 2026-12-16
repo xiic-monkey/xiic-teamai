@@ -214,7 +214,10 @@ pub fn app(state: AppState) -> Router {
             "/chat/threads",
             get(chat::threads).post(chat::create_thread),
         )
-        .route("/chat/threads/{id}", get(chat::thread))
+        .route(
+            "/chat/threads/{id}",
+            get(chat::thread).patch(chat::rename).delete(chat::delete),
+        )
         .route(
             "/chat/threads/{id}/messages",
             get(chat::messages).post(chat::send),

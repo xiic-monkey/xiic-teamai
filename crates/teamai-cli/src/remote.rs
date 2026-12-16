@@ -1017,6 +1017,33 @@ impl Remote {
         self.block(self.post("/api/chat/threads", json!({ "title": title })))
     }
 
+    pub fn rename_thread(&self, id: ChatThreadId, title: &str) -> CliResult<ChatThread> {
+        let fut = async {
+            let res = self
+                .auth(
+                    self.client
+                        .patch(self.url(&format!("/api/chat/threads/{id}")))
+                        .json(&json!({ "title": title })),
+                )
+                .send()
+                .await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
+    }
+
+    pub fn delete_thread(&self, id: ChatThreadId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/chat/threads/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
     pub fn send_message(&self, thread: ChatThreadId, body: &str) -> CliResult<ChatMessage> {
         self.block(self.post(
             &format!("/api/chat/threads/{thread}/messages"),

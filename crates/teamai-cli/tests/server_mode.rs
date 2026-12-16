@@ -179,6 +179,12 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     let thread = ids.last().cloned().unwrap_or_default();
     let send_args = vec!["chat", "send", thread.as_str(), "消息丁"];
     take(backend, &send_args, &mut runs, &mut ids);
+    take(backend, &["chat", "new", "临时会话"], &mut runs, &mut ids);
+    let temp = ids.last().cloned().unwrap_or_default();
+    let rename_args = vec!["chat", "rename", temp.as_str(), "临时会话改"];
+    take(backend, &rename_args, &mut runs, &mut ids);
+    take(backend, &["chat", "show", temp.as_str()], &mut runs, &mut ids);
+    take(backend, &["chat", "rm", temp.as_str()], &mut runs, &mut ids);
 
     take(backend, &["inbox", "--unread"], &mut runs, &mut ids);
     take(backend, &["usage"], &mut runs, &mut ids);

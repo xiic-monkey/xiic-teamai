@@ -1186,6 +1186,20 @@ impl Ctx {
         }
     }
 
+    pub fn rename_thread(&self, id: ChatThreadId, title: &str) -> CliResult<ChatThread> {
+        match self {
+            Self::Local(t) => Ok(t.rename_thread(id, title)?),
+            Self::Remote(r) => r.rename_thread(id, title),
+        }
+    }
+
+    pub fn delete_thread(&self, id: ChatThreadId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_thread(id)?),
+            Self::Remote(r) => r.delete_thread(id),
+        }
+    }
+
     pub fn send_message(&self, thread: ChatThreadId, body: &str) -> CliResult<ChatMessage> {
         match self {
             Self::Local(t) => Ok(t.send_message(thread, body)?),

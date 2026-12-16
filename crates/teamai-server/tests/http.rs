@@ -2463,6 +2463,32 @@ async fn 任务创建与更新支持易读值() {
 }
 
 #[tokio::test]
+async fn 聊天会话改名与删除接口() {
+    let s = start("chat-rename-delete").await;
+    let thread = s.team.create_thread("闲聊").unwrap();
+    let res = s
+        .patch(&format!("/api/chat/threads/{}", thread.id))
+        .json(&json!({"title": "项目讨论"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let renamed: Value = res.json().await.unwrap();
+    assert_eq!(renamed["title"], "项目讨论");
+    assert_eq!(s.team.thread(thread.id).unwrap().title, "项目讨论");
+
+    let res = s
+        .client
+        .delete(format!("{}/api/chat/threads/{}", s.base, thread.id))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    assert!(s.team.thread(thread.id).is_err());
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(
