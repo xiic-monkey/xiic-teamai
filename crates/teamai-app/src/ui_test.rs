@@ -259,7 +259,7 @@ fn 新建任务能带上项目与负责人(cx: &mut TestAppContext) {
 
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
-            this.create_issue("带上项目".into(), String::new(), None, None);
+            this.create_issue("带上项目".into(), String::new(), None, None, "");
             cx.notify();
         })
     });
@@ -278,12 +278,19 @@ fn 新建任务能带上项目与负责人(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn 新建任务能带上截止日期与预估点数(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let parent = team.create_issue(NewIssue::new("父任务")).unwrap();
     重画(&mut vcx);
     let due = teamai_core::time::parse_date_ms("2026-12-31");
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
             this.open_compose(cx);
-            this.create_issue("带截止日期".into(), String::new(), due, Some(4));
+            this.create_issue(
+                "带截止日期".into(),
+                String::new(),
+                due,
+                Some(4),
+                &format!("#{}", parent.number),
+            );
             cx.notify();
         })
     });
@@ -296,6 +303,7 @@ fn 新建任务能带上截止日期与预估点数(cx: &mut TestAppContext) {
         .expect("应建出这条任务");
     assert_eq!(created.due_at, due);
     assert_eq!(created.estimate, Some(4));
+    assert_eq!(created.parent, Some(parent.id));
 }
 
 #[gpui_kit::test]

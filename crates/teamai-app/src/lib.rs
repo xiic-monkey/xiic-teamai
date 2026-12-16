@@ -387,6 +387,8 @@ pub struct Workbench {
     pub(crate) new_body: Option<Entity<TextareaState>>,
     pub(crate) new_due: Option<Entity<InputState>>,
     pub(crate) new_estimate: Option<Entity<InputState>>,
+    /// 新建任务时填的父任务 KEY（可选）。
+    pub(crate) new_parent: Option<Entity<InputState>>,
     pub(crate) new_priority: IssuePriority,
     /// 新建任务时选的项目。
     pub(crate) new_project: Option<ProjectId>,
@@ -456,6 +458,7 @@ impl Workbench {
             new_body: None,
             new_due: None,
             new_estimate: None,
+            new_parent: None,
             new_priority: IssuePriority::None,
             new_project: None,
             new_assignee: None,
@@ -719,6 +722,11 @@ impl Workbench {
                 InputState::new(window, cx).placeholder("预估点数（整数，可选）")
             }));
         }
+        if self.new_parent.is_none() {
+            self.new_parent = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("父任务 KEY（可选，如 MAIN-1）")
+            }));
+        }
         if self.chat_input.is_none() {
             self.chat_input = Some(cx.new(|cx| {
                 let mut state =
@@ -963,7 +971,14 @@ impl Workbench {
                 }
             }
         };
-        self.create_issue(title, body.trim().to_string(), due_at, estimate);
+        let parent_key = Self::read_input(&self.new_parent, cx, |s| s.value().to_string());
+        self.create_issue(
+            title,
+            body.trim().to_string(),
+            due_at,
+            estimate,
+            parent_key.trim(),
+        );
         cx.notify();
     }
 
@@ -977,11 +992,26 @@ impl Workbench {
         body: String,
         due_at: Option<i64>,
         estimate: Option<i32>,
+        parent_key: &str,
     ) {
         let mut new = NewIssue::new(title).body(body);
         new.priority = self.new_priority;
         new.due_at = due_at;
         new.estimate = estimate;
+        if !parent_key.is_empty() && parent_key != "none" && parent_key != "-" && parent_key != "0"
+        {
+            match self.team.issue_by_key(parent_key) {
+                Ok(Some(parent)) => new.parent = Some(parent.id),
+                Ok(None) => {
+                    self.say(format!("找不到父任务：{parent_key}"));
+                    return;
+                }
+                Err(e) => {
+                    self.say(format!("父任务无效：{e}"));
+                    return;
+                }
+            }
+        }
         new.project_id = self.new_project;
         new.squad_id = self.new_squad;
         new.labels = self.new_labels.iter().copied().collect();
@@ -1019,6 +1049,7 @@ impl Workbench {
         self.new_body = None;
         self.new_due = None;
         self.new_estimate = None;
+        self.new_parent = None;
         self.new_priority = IssuePriority::None;
         self.new_project = None;
         self.new_assignee = None;

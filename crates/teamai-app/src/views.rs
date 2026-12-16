@@ -303,6 +303,20 @@ impl Workbench {
                     .child(TextInput::new(&state).w_full()),
             );
         }
+        if let Some(state) = self.new_parent.clone() {
+            body = body.child(field_label("父任务 KEY（可选）", p)).child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&state).w_full()),
+            );
+        }
 
         let mut prio_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
         for prio in [
