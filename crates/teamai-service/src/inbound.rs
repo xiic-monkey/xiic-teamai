@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use serde_json::{Value, json};
 use teamai_core::ids::{ChannelId, RunId};
 use teamai_core::integration::{Channel, ChannelKind};
 use teamai_core::issue::Issue;
@@ -43,6 +44,49 @@ impl Team {
         secret: &str,
         text: &str,
     ) -> ServiceResult<(Issue, Option<RunId>)> {
+        let channel = self.authorized_webhook_channel(channel_id, secret)?;
+        self.ingest_channel_text(&channel, text)
+    }
+
+    /// 通用 Webhook 入站：支持可选 `event_id` 去重，并返回统一结果结构。
+    pub fn ingest_channel_webhook_event(
+        self: &Arc<Self>,
+        channel_id: ChannelId,
+        secret: &str,
+        text: &str,
+        event_id: Option<&str>,
+    ) -> ServiceResult<Value> {
+        let channel = self.authorized_webhook_channel(channel_id, secret)?;
+        if self.duplicate_inbound(channel_id, event_id)? {
+            return Ok(json!({
+                "ok": true,
+                "ignored": true,
+                "reason": "重复事件，已忽略",
+            }));
+        }
+        let (issue, run) = self.ingest_channel_text(&channel, text)?;
+        self.remember_inbound(channel_id, event_id)?;
+        let key = self
+            .projects()?
+            .into_iter()
+            .find(|p| Some(p.id) == issue.project_id)
+            .map(|p| p.issue_key(issue.number))
+            .unwrap_or_else(|| format!("#{}", issue.number));
+        Ok(json!({
+            "ok": true,
+            "ignored": false,
+            "issue_id": issue.id.to_string(),
+            "key": key,
+            "title": issue.title,
+            "run_id": run.map(|r| r.to_string()),
+        }))
+    }
+
+    fn authorized_webhook_channel(
+        &self,
+        channel_id: ChannelId,
+        secret: &str,
+    ) -> ServiceResult<Channel> {
         let channel = self.channel(channel_id)?;
         if channel.kind != ChannelKind::Webhook {
             return Err(ServiceError::invalid(
@@ -64,7 +108,7 @@ impl Team {
         if !secret_matches(expected, secret.trim()) {
             return Err(ServiceError::Forbidden("Webhook 密钥不正确".into()));
         }
-        self.ingest_channel_text(&channel, text)
+        Ok(channel)
     }
 
     /// 把渠道消息落成任务（可选按配置派给智能体）；Slack 入站等复用这段。

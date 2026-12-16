@@ -35,6 +35,7 @@ pub struct WeComQuery {
 pub struct ChannelWebhookBody {
     pub text: Option<String>,
     pub message: Option<String>,
+    pub event_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -83,21 +84,12 @@ pub async fn ingest_channel(
         .or(q.secret)
         .unwrap_or_default();
     let text = body.text.or(body.message).unwrap_or_default();
-    let (issue, run) = st.team.ingest_channel_message(id, &secret, &text)?;
-    let key = st
-        .team
-        .projects()?
-        .into_iter()
-        .find(|p| Some(p.id) == issue.project_id)
-        .map(|p| format!("{}-{}", p.key, issue.number))
-        .unwrap_or_else(|| format!("#{}", issue.number));
-    Ok(Json(json!({
-        "ok": true,
-        "issue_id": issue.id.to_string(),
-        "key": key,
-        "title": issue.title,
-        "run_id": run.map(|r| r.to_string()),
-    })))
+    Ok(Json(st.team.ingest_channel_webhook_event(
+        id,
+        &secret,
+        &text,
+        body.event_id.as_deref(),
+    )?))
 }
 
 /// POST /webhooks/channels/{id}/slack

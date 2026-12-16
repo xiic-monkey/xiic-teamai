@@ -3690,7 +3690,10 @@ async fn 渠道入站webhook创建任务() {
         .client
         .post(&hook_url)
         .header("X-Teamai-Secret", "in-secret")
-        .json(&json!({"text": "修登录\n复现步骤在这里"}))
+        .json(&json!({
+            "event_id": "generic-ev-1",
+            "text": "修登录\n复现步骤在这里"
+        }))
         .send()
         .await
         .unwrap();
@@ -3704,6 +3707,26 @@ async fn 渠道入站webhook创建任务() {
     assert_eq!(issue.title, "修登录");
     assert_eq!(issue.body, "修登录\n复现步骤在这里");
     assert!(payload["run_id"].is_null());
+
+    let res = s
+        .client
+        .post(&hook_url)
+        .header("X-Teamai-Secret", "in-secret")
+        .json(&json!({
+            "event_id": "generic-ev-1",
+            "text": "修登录\n复现步骤在这里"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(payload["reason"], "重复事件，已忽略");
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        1
+    );
 
     // 错误密钥 / 缺密钥
     let res = s
