@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use teamai_core::automation::ChatMessage;
-use teamai_core::ids::ChatThreadId;
+use teamai_core::ids::{ChatThreadId, IssueId};
 use teamai_core::issue::{Comment, Issue};
 use teamai_core::project::ProjectDoc;
 
@@ -40,6 +40,7 @@ pub struct SearchChatHit {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchCommentHit {
+    pub issue_id: IssueId,
     pub issue_key: String,
     pub issue_title: String,
     pub comment: Comment,
@@ -77,6 +78,7 @@ impl Team {
                     }
                     if hit(&comment.body) {
                         comments.push(SearchCommentHit {
+                            issue_id: issue.id,
                             issue_key: key.clone(),
                             issue_title: issue.title.clone(),
                             comment,

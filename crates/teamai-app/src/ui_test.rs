@@ -1885,6 +1885,7 @@ fn 任务详情能改项目并重新编号(cx: &mut TestAppContext) {
 fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("搜索登录问题")).unwrap();
+    team.comment(issue.id, "登录评论").unwrap();
     let project = team.projects().unwrap().into_iter().next().unwrap();
     team.create_project_doc(teamai_core::project::ProjectDoc::new(
         project.id,
@@ -1915,10 +1916,12 @@ fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
     let results = vcx
         .update(|_, cx| wb.read(cx).global_search_results.clone())
         .expect("应执行过搜索");
-    assert_eq!(results.total, 3);
+    assert_eq!(results.total, 4);
     assert_eq!(results.issues[0].issue.title, "搜索登录问题");
     assert_eq!(results.docs[0].doc.title, "登录配置");
     assert_eq!(results.chat_messages[0].message.body, "登录失败");
+    assert_eq!(results.comments[0].issue_id, issue.id);
+    assert_eq!(results.comments[0].comment.body, "登录评论");
 
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
@@ -1930,6 +1933,43 @@ fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
         vcx.update(|_, cx| wb.read(cx).selected),
         Some(issue.id)
     );
+}
+
+#[gpui_kit::test]
+fn 评论删除需要二次确认(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("评论确认")).unwrap();
+    let comment = team.comment(issue.id, "待删评论").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.reload_detail();
+            this.request_delete_comment(comment.id, cx);
+        });
+    });
+    assert!(team
+        .comments(issue.id, 20)
+        .unwrap()
+        .iter()
+        .any(|c| c.id == comment.id));
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).confirm_delete_comment),
+        Some(comment.id)
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.request_delete_comment(comment.id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(team
+        .comments(issue.id, 20)
+        .unwrap()
+        .iter()
+        .all(|c| c.id != comment.id));
+    assert!(vcx.update(|_, cx| wb.read(cx).confirm_delete_comment.is_none()));
 }
 
 #[gpui_kit::test]

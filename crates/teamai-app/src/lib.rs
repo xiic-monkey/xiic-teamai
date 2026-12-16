@@ -318,6 +318,8 @@ pub struct Workbench {
     pub(crate) selected: Option<IssueId>,
     /// 任务详情删除按钮的二次确认目标。
     pub(crate) confirm_delete: Option<IssueId>,
+    /// 评论删除的二次确认目标。
+    pub(crate) confirm_delete_comment: Option<teamai_core::ids::CommentId>,
     /// 工作区删除的二次确认目标。
     pub(crate) confirm_delete_workspace: Option<teamai_core::ids::WorkspaceId>,
     pub(crate) latest_run: Option<Run>,
@@ -426,6 +428,7 @@ impl Workbench {
             pending: Vec::new(),
             selected: None,
             confirm_delete: None,
+            confirm_delete_comment: None,
             confirm_delete_workspace: None,
             latest_run: None,
             logs: Vec::new(),
@@ -650,6 +653,7 @@ impl Workbench {
         }
         self.selected = Some(id);
         self.confirm_delete = None;
+        self.confirm_delete_comment = None;
         self.logs.clear();
         self.last_log_seq = 0;
         self.follow_tail = true;
@@ -1516,6 +1520,23 @@ impl Workbench {
             }
             Err(e) => self.say(format!("删除评论失败：{e}")),
         }
+    }
+
+    /// 评论删除按钮：第一次只进入确认态，第二次才真正删除。
+    pub(crate) fn request_delete_comment(
+        &mut self,
+        comment_id: teamai_core::ids::CommentId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.confirm_delete_comment != Some(comment_id) {
+            self.confirm_delete_comment = Some(comment_id);
+            self.say("再点一次「确认删除」才会删除评论");
+            cx.notify();
+            return;
+        }
+        self.confirm_delete_comment = None;
+        self.delete_comment(comment_id);
+        cx.notify();
     }
 
     // ------------------------------------------------------------ 管理对象

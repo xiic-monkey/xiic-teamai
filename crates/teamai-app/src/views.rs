@@ -2390,6 +2390,7 @@ impl Workbench {
             .unwrap_or_else(|| "系统".into());
         let comment_id = c.id;
         let mine = c.author == Some(self.team.me().id);
+        let confirming_delete = self.confirm_delete_comment == Some(comment_id);
         let issue_for_edit = self.selected;
         let mut header = div()
             .flex()
@@ -2436,10 +2437,14 @@ impl Workbench {
                 .child(
                     Button::new(ElementId::from(format!("comment-delete-{}", comment_id)))
                         .compact()
-                        .label("删除")
+                        .danger()
+                        .label(if confirming_delete {
+                            "确认删除"
+                        } else {
+                            "删除"
+                        })
                         .on_click(cx.listener(move |this, _e, _w, cx| {
-                            this.delete_comment(comment_id);
-                            cx.notify();
+                            this.request_delete_comment(comment_id, cx);
                         })),
                 );
         }
@@ -2916,6 +2921,7 @@ impl Workbench {
                         .child(format!("项目文档（{}）", results.docs.len())),
                 );
             for hit in results.docs {
+                let doc_id = hit.doc.id;
                 let preview: String = hit
                     .doc
                     .body
@@ -2927,6 +2933,7 @@ impl Workbench {
                     .collect();
                 section = section.child(
                     div()
+                        .id(ElementId::from(format!("search-doc-{}", doc_id)))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
@@ -2936,6 +2943,13 @@ impl Workbench {
                         .border_1()
                         .border_color(p.line)
                         .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.view = View::Settings;
+                            this.settings_tab = SettingsTab::Docs;
+                            this.reload();
+                            cx.notify();
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -3010,9 +3024,12 @@ impl Workbench {
                         .child(format!("评论（{}）", results.comments.len())),
                 );
             for hit in results.comments {
+                let issue_id = hit.issue_id;
+                let comment_id = hit.comment.id;
                 let preview: String = hit.comment.body.chars().take(120).collect();
                 section = section.child(
                     div()
+                        .id(ElementId::from(format!("search-comment-{}", comment_id)))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
@@ -3022,6 +3039,10 @@ impl Workbench {
                         .border_1()
                         .border_color(p.line)
                         .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.open_search_issue(issue_id, cx);
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -4923,6 +4944,7 @@ fn inbox_icon(item: &InboxItem) -> IconName {
         teamai_core::collab::InboxKind::ReviewRequested => IconName::CircleCheckBig,
         teamai_core::collab::InboxKind::Mentioned => IconName::MessageCircle,
         teamai_core::collab::InboxKind::PermissionNeeded => IconName::TriangleAlert,
+        teamai_core::collab::InboxKind::Overdue => IconName::TriangleAlert,
         _ => IconName::Bell,
     }
 }
