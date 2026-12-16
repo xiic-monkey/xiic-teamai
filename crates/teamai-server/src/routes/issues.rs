@@ -24,12 +24,14 @@ use crate::state::AppState;
 pub struct IssueQuery {
     /// 项目短码或编号
     pub project: Option<String>,
-    /// 状态列编号，逗号分隔可传多个
+    /// 状态列编号、名字或类别，逗号分隔可传多个
     pub state: Option<String>,
-    /// 成员编号；none / - 表示只看未指派
+    /// 成员编号、名字或「我」；none / - 表示只看未指派
     pub assignee: Option<String>,
     pub priority: Option<String>,
+    /// 标签名字或编号
     pub label: Option<String>,
+    /// 小队名字或编号
     pub squad: Option<String>,
     /// 标题或正文包含该子串
     pub search: Option<String>,
@@ -39,16 +41,27 @@ pub struct IssueQuery {
 }
 
 impl IssueQuery {
+    #[cfg(test)]
     fn to_filter(&self) -> Result<IssueFilter, ApiError> {
+        self.resolve(None)
+    }
+
+    fn resolve(&self, team: Option<&teamai_service::Team>) -> Result<IssueFilter, ApiError> {
         let mut filter = IssueFilter::default();
         if let Some(p) = non_empty(&self.project) {
-            filter.project_id = Some(parse_id::<ProjectId>(p, "项目")?);
+            filter.project_id = Some(match team {
+                Some(team) => resolve_project(team, p)?,
+                None => parse_id::<ProjectId>(p, "项目")?,
+            });
         }
         if let Some(s) = non_empty(&self.state) {
             for part in s.split(',') {
                 let part = part.trim();
                 if !part.is_empty() {
-                    filter.state_ids.push(parse_id::<StateId>(part, "状态列")?);
+                    filter.state_ids.push(match team {
+                        Some(team) => resolve_state(team, part)?,
+                        None => parse_id::<StateId>(part, "状态列")?,
+                    });
                 }
             }
         }
@@ -56,7 +69,10 @@ impl IssueQuery {
             if a == "none" || a == "-" || a == "unassigned" {
                 filter.unassigned = true;
             } else {
-                filter.assignee = Some(parse_id::<MemberId>(a, "成员")?);
+                filter.assignee = Some(match team {
+                    Some(team) => resolve_member(team, a)?,
+                    None => parse_id::<MemberId>(a, "成员")?,
+                });
             }
         }
         if let Some(p) = non_empty(&self.priority) {
@@ -66,16 +82,110 @@ impl IssueQuery {
             );
         }
         if let Some(l) = non_empty(&self.label) {
-            filter.label_id = Some(parse_id::<LabelId>(l, "标签")?);
+            filter.label_id = Some(match team {
+                Some(team) => resolve_label(team, l)?,
+                None => parse_id::<LabelId>(l, "标签")?,
+            });
         }
         if let Some(s) = non_empty(&self.squad) {
-            filter.squad_id = Some(parse_id::<SquadId>(s, "小队")?);
+            filter.squad_id = Some(match team {
+                Some(team) => resolve_squad(team, s)?,
+                None => parse_id::<SquadId>(s, "小队")?,
+            });
         }
         filter.search = non_empty(&self.search).map(|s| s.to_string());
         filter.open_only = flag(self.open_only.as_deref());
         filter.limit = self.limit;
         Ok(filter)
     }
+}
+
+fn resolve_project(team: &teamai_service::Team, raw: &str) -> Result<ProjectId, ApiError> {
+    let projects = team.projects()?;
+    if let Ok(id) = raw.parse::<ProjectId>()
+        && projects.iter().any(|p| p.id == id)
+    {
+        return Ok(id);
+    }
+    projects
+        .into_iter()
+        .find(|p| {
+            p.key.eq_ignore_ascii_case(raw) || p.name == raw || p.id.to_string() == raw
+        })
+        .map(|p| p.id)
+        .ok_or_else(|| ApiError::bad_request(format!("找不到项目：{raw}")))
+}
+
+fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<StateId, ApiError> {
+    let states = team.states()?;
+    if let Ok(id) = raw.parse::<StateId>()
+        && states.iter().any(|s| s.id == id)
+    {
+        return Ok(id);
+    }
+    let category = match raw.to_ascii_lowercase().as_str() {
+        "backlog" => Some(StateCategory::Backlog),
+        "todo" => Some(StateCategory::Todo),
+        "in_progress" | "in-progress" => Some(StateCategory::InProgress),
+        "in_review" | "in-review" => Some(StateCategory::InReview),
+        "done" => Some(StateCategory::Done),
+        "cancelled" | "canceled" => Some(StateCategory::Cancelled),
+        _ => None,
+    };
+    states
+        .into_iter()
+        .find(|s| {
+            s.name == raw
+                || s.name.eq_ignore_ascii_case(raw)
+                || category.is_some_and(|c| s.category == c)
+        })
+        .map(|s| s.id)
+        .ok_or_else(|| ApiError::bad_request(format!("找不到状态列：{raw}")))
+}
+
+fn resolve_member(team: &teamai_service::Team, raw: &str) -> Result<MemberId, ApiError> {
+    if raw == "我" || raw.eq_ignore_ascii_case("me") {
+        return Ok(team.me().id);
+    }
+    let members = team.members()?;
+    if let Ok(id) = raw.parse::<MemberId>()
+        && members.iter().any(|m| m.id == id)
+    {
+        return Ok(id);
+    }
+    members
+        .into_iter()
+        .find(|m| m.name == raw || m.name.eq_ignore_ascii_case(raw))
+        .map(|m| m.id)
+        .ok_or_else(|| ApiError::bad_request(format!("找不到成员：{raw}")))
+}
+
+fn resolve_label(team: &teamai_service::Team, raw: &str) -> Result<LabelId, ApiError> {
+    let labels = team.labels()?;
+    if let Ok(id) = raw.parse::<LabelId>()
+        && labels.iter().any(|l| l.id == id)
+    {
+        return Ok(id);
+    }
+    labels
+        .into_iter()
+        .find(|l| l.name == raw || l.name.eq_ignore_ascii_case(raw))
+        .map(|l| l.id)
+        .ok_or_else(|| ApiError::bad_request(format!("找不到标签：{raw}")))
+}
+
+fn resolve_squad(team: &teamai_service::Team, raw: &str) -> Result<SquadId, ApiError> {
+    let squads = team.squads()?;
+    if let Ok(id) = raw.parse::<SquadId>()
+        && squads.iter().any(|s| s.id == id)
+    {
+        return Ok(id);
+    }
+    squads
+        .into_iter()
+        .find(|s| s.name == raw || s.name.eq_ignore_ascii_case(raw))
+        .map(|s| s.id)
+        .ok_or_else(|| ApiError::bad_request(format!("找不到小队：{raw}")))
 }
 
 pub async fn list(
@@ -85,7 +195,7 @@ pub async fn list(
 ) -> Result<Json<Vec<Issue>>, ApiError> {
     let issues = st
         .team
-        .issues(&q.to_filter()?)?
+        .issues(&q.resolve(Some(&st.team))?)?
         .into_iter()
         .filter(|i| match i.project_id {
             Some(pid) => st

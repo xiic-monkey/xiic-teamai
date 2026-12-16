@@ -2306,6 +2306,58 @@ async fn 任务列表筛选接口() {
 }
 
 #[tokio::test]
+async fn 任务列表筛选支持短码名字与我() {
+    let s = start("issue-filter-names").await;
+    let project = s
+        .team
+        .create_project(teamai_core::project::Project::new(
+            s.team.workspace().id,
+            "筛选项目",
+            "FLT",
+        ))
+        .unwrap();
+    let squad = s
+        .team
+        .create_squad(teamai_core::org::Squad::new(s.team.workspace().id, "前端组"))
+        .unwrap();
+    let mut new = NewIssue::new("被筛选的任务");
+    new.project_id = Some(project.id);
+    new.priority = teamai_core::issue::IssuePriority::High;
+    new.assignee = Some(s.team.me().id);
+    let a = s.team.create_issue(new).unwrap();
+    let mut new = NewIssue::new("未指派任务");
+    new.project_id = Some(project.id);
+    new.squad_id = Some(squad.id);
+    let b = s.team.create_issue(new).unwrap();
+    let label = s.team.create_label("紧急", "#ff0000").unwrap();
+    s.team.add_label(a.id, label.id).unwrap();
+
+    let ids = |rows: Vec<Value>| -> Vec<String> {
+        rows.into_iter()
+            .map(|r| r["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for query in ["project=FLT", "project=筛选项目"] {
+        let rows: Vec<Value> = s.json_get(&format!("/api/issues?{query}")).await;
+        assert_eq!(ids(rows).len(), 2, "{query}");
+    }
+    let rows: Vec<Value> = s.json_get("/api/issues?state=todo").await;
+    assert_eq!(ids(rows).len(), 2);
+    let rows: Vec<Value> = s.json_get("/api/issues?assignee=我").await;
+    assert_eq!(ids(rows), vec![a.id.to_string()]);
+    let rows: Vec<Value> = s.json_get("/api/issues?assignee=none").await;
+    assert_eq!(ids(rows), vec![b.id.to_string()]);
+    let rows: Vec<Value> = s.json_get("/api/issues?label=紧急").await;
+    assert_eq!(ids(rows), vec![a.id.to_string()]);
+    let rows: Vec<Value> = s.json_get("/api/issues?squad=前端组").await;
+    assert_eq!(ids(rows), vec![b.id.to_string()]);
+    let rows: Vec<Value> = s
+        .json_get("/api/issues?project=FLT&assignee=我&label=紧急&state=todo")
+        .await;
+    assert_eq!(ids(rows), vec![a.id.to_string()]);
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(
