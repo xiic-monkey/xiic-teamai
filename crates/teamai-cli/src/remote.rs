@@ -320,6 +320,67 @@ impl Remote {
         self.block(self.post("/api/skills/sync", json!({})))
     }
 
+    pub fn current_workspace(&self) -> CliResult<teamai_core::org::Workspace> {
+        let fut = async {
+            let payload: Value = self.get("/api/workspace").await?;
+            Ok(serde_json::from_value(payload["workspace"].clone())?)
+        };
+        self.block(fut)
+    }
+
+    pub fn workspaces(&self) -> CliResult<Vec<teamai_core::org::Workspace>> {
+        self.block(self.get("/api/workspaces"))
+    }
+
+    pub fn create_workspace(
+        &self,
+        name: &str,
+        slug: Option<&str>,
+    ) -> CliResult<teamai_core::org::Workspace> {
+        self.block(self.post(
+            "/api/workspaces",
+            json!({ "name": name, "slug": slug }),
+        ))
+    }
+
+    pub fn update_workspace(
+        &self,
+        selector: &str,
+        name: Option<&str>,
+        slug: Option<&str>,
+    ) -> CliResult<teamai_core::org::Workspace> {
+        let fut = async {
+            let res = self
+                .auth(
+                    self.client
+                        .patch(self.url(&format!("/api/workspaces/{selector}")))
+                        .json(&json!({ "name": name, "slug": slug })),
+                )
+                .send()
+                .await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
+    }
+
+    pub fn delete_workspace(&self, selector: &str) -> CliResult<teamai_core::org::Workspace> {
+        let selector = selector.trim();
+        let ws = self
+            .workspaces()?
+            .into_iter()
+            .find(|w| w.id.to_string() == selector || w.slug == selector)
+            .ok_or_else(|| format!("找不到工作区：{selector}"))?;
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/workspaces/{selector}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(ws)
+        };
+        self.block(fut)
+    }
+
     pub fn squads(&self) -> CliResult<Vec<Squad>> {
         self.block(self.get("/api/squads"))
     }

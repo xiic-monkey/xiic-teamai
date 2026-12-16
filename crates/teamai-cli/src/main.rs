@@ -186,9 +186,9 @@ impl<'a> Args<'a> {
 fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("info");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
-    let team = ctx.team("多工作区")?;
     match sub {
         "info" | "show" => {
+            let team = ctx.team("多工作区")?;
             let ws = team.workspace();
             let usage = team.usage_total()?;
             println!("工作区  {}（{}）", ws.name, ws.slug);
@@ -217,8 +217,9 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "ls" | "list" => {
-            for w in team.workspaces()? {
-                let current = if w.id == team.workspace().id { "  *" } else { "" };
+            let current_id = ctx.current_workspace()?.id;
+            for w in ctx.workspaces()? {
+                let current = if w.id == current_id { "  *" } else { "" };
                 println!("{}  {}  {}{}", w.id, w.slug, w.name, current);
             }
             Ok(())
@@ -227,7 +228,7 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             let name = args
                 .pos(0)
                 .ok_or("用法：teamai workspace new <名字> [--slug 短名]")?;
-            let ws = team.create_workspace(&name, args.opt("--slug").as_deref())?;
+            let ws = ctx.create_workspace(&name, args.opt("--slug").as_deref())?;
             println!("{}  {}  {}", ws.id, ws.slug, ws.name);
             println!("用 --workspace {} 选择该工作区", ws.slug);
             Ok(())
@@ -241,7 +242,7 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             if name.is_none() && slug.is_none() {
                 return Err("至少提供 --name 或 --slug".into());
             }
-            let ws = team.update_workspace(&which, name.as_deref(), slug.as_deref())?;
+            let ws = ctx.update_workspace(&which, name.as_deref(), slug.as_deref())?;
             println!("{}  {}  {}", ws.id, ws.slug, ws.name);
             Ok(())
         }
@@ -249,7 +250,7 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             let which = args
                 .pos(0)
                 .ok_or("用法：teamai workspace rm <slug|编号>")?;
-            let ws = team.delete_workspace(&which)?;
+            let ws = ctx.delete_workspace(&which)?;
             println!("已删除工作区 {}  {}  {}", ws.id, ws.slug, ws.name);
             Ok(())
         }

@@ -2522,14 +2522,24 @@ async fn 工作区列表创建与删除接口() {
         .unwrap();
     assert_eq!(res.status(), 201);
     let created: Value = res.json().await.unwrap();
-    let id = created["id"].as_str().unwrap().to_string();
     assert_eq!(created["slug"], "team-b");
     let listed: Vec<Value> = s.json_get("/api/workspaces").await;
     assert_eq!(listed.len(), 2);
 
     let res = s
+        .patch("/api/workspaces/team-b")
+        .json(&json!({"name": "二队改", "slug": "team-b2"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let renamed: Value = res.json().await.unwrap();
+    assert_eq!(renamed["name"], "二队改");
+    assert_eq!(renamed["slug"], "team-b2");
+
+    let res = s
         .client
-        .delete(format!("{}/api/workspaces/{id}", s.base))
+        .delete(format!("{}/api/workspaces/team-b2", s.base))
         .bearer_auth(TOKEN)
         .send()
         .await

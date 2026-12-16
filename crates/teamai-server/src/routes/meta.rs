@@ -69,6 +69,20 @@ pub async fn delete_workspace(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn update_workspace_by_id(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateWorkspace>,
+) -> Result<Json<Workspace>, ApiError> {
+    if req.name.is_none() && req.slug.is_none() {
+        return Err(ApiError::bad_request("需要 name 或 slug 之一"));
+    }
+    let ws = st
+        .team
+        .update_workspace(&id, req.name.as_deref(), req.slug.as_deref())?;
+    Ok(Json(ws))
+}
+
 /// 修改当前工作区的名字或短名；同步更新进程内缓存。
 pub async fn update_workspace(
     State(st): State<AppState>,

@@ -737,6 +737,59 @@ async fn 本地与远程后端给出同样的结果() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn 远程模式管理工作区() {
+    let dir = std::env::temp_dir().join(format!(
+        "teamai-workspace-cli-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let team = Team::bootstrap(
+        dir.join("remote.db"),
+        TeamConfig {
+            repo: dir.clone(),
+            worktree_root: dir.join("wt"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let router = teamai_server::app(team.clone(), TOKEN);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let remote = Backend::Remote {
+        base: format!("http://{addr}"),
+        cwd: dir.clone(),
+    };
+
+    let out = remote.run(&["workspace", "new", "二队", "--slug", "team-b"]);
+    assert!(out.output.contains("team-b"), "{}", out.output);
+    assert!(out.output.contains("二队"), "{}", out.output);
+    let out = remote.run(&[
+        "workspace",
+        "edit",
+        "team-b",
+        "--name",
+        "二队改",
+        "--slug",
+        "team-b2",
+    ]);
+    assert!(out.output.contains("二队改"), "{}", out.output);
+    assert!(out.output.contains("team-b2"), "{}", out.output);
+    let out = remote.run(&["workspace", "ls"]);
+    assert!(out.output.contains("二队改"), "{}", out.output);
+    assert!(out.output.contains("我的团队"), "{}", out.output);
+    let out = remote.run(&["workspace", "rm", "team-b2"]);
+    assert!(out.output.contains("已删除工作区"), "{}", out.output);
+    let out = remote.run(&["workspace", "ls"]);
+    assert!(!out.output.contains("team-b2"), "{}", out.output);
+    assert_eq!(team.workspaces().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 远程模式下不能用本机专属命令，报错要说清楚是哪个命令。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn 远程模式拒绝本机专属命令并说明原因() {

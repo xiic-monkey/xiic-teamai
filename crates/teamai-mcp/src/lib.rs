@@ -640,10 +640,16 @@ impl McpServer {
         if name.is_none() && slug.is_none() {
             return Err("至少给 name 或 slug 之一".into());
         }
-        let current = self.team.workspace().id.to_string();
+        let default_selector = self.team.workspace().id.to_string();
+        let selector = args
+            .get("workspace")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&default_selector);
         let ws = self
             .team
-            .update_workspace(&current, name, slug)
+            .update_workspace(selector, name, slug)
             .map_err(|e| e.to_string())?;
         Ok(json!({
             "id": ws.id.to_string(),
@@ -4121,10 +4127,11 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_workspace_update",
-            "description": "修改当前工作区名字或短名（至少给一个）。",
+            "description": "修改工作区名字或短名（至少给一个）；不传 workspace 时修改当前工作区。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "workspace": {"type": "string", "description": "slug 或编号，可选"},
                     "name": {"type": "string"},
                     "slug": {"type": "string"}
                 }

@@ -262,6 +262,50 @@ impl Ctx {
         }
     }
 
+    pub fn current_workspace(&self) -> CliResult<teamai_core::org::Workspace> {
+        match self {
+            Self::Local(t) => Ok(t.workspace().clone()),
+            Self::Remote(r) => r.current_workspace(),
+        }
+    }
+
+    pub fn workspaces(&self) -> CliResult<Vec<teamai_core::org::Workspace>> {
+        match self {
+            Self::Local(t) => Ok(t.workspaces()?),
+            Self::Remote(r) => r.workspaces(),
+        }
+    }
+
+    pub fn create_workspace(
+        &self,
+        name: &str,
+        slug: Option<&str>,
+    ) -> CliResult<teamai_core::org::Workspace> {
+        match self {
+            Self::Local(t) => Ok(t.create_workspace(name, slug)?),
+            Self::Remote(r) => r.create_workspace(name, slug),
+        }
+    }
+
+    pub fn update_workspace(
+        &self,
+        selector: &str,
+        name: Option<&str>,
+        slug: Option<&str>,
+    ) -> CliResult<teamai_core::org::Workspace> {
+        match self {
+            Self::Local(t) => Ok(t.update_workspace(selector, name, slug)?),
+            Self::Remote(r) => r.update_workspace(selector, name, slug),
+        }
+    }
+
+    pub fn delete_workspace(&self, selector: &str) -> CliResult<teamai_core::org::Workspace> {
+        match self {
+            Self::Local(t) => Ok(t.delete_workspace(selector)?),
+            Self::Remote(r) => r.delete_workspace(selector),
+        }
+    }
+
     pub fn squads(&self) -> CliResult<Vec<Squad>> {
         match self {
             Self::Local(t) => Ok(t.squads()?),
