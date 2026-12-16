@@ -231,6 +231,10 @@ pub fn app(state: AppState) -> Router {
         .route("/runtime/ws", get(crate::runtime::handler))
         .route("/webhooks/autopilots/{id}", post(webhook::fire_autopilot))
         .route("/webhooks/channels/{id}", post(webhook::ingest_channel))
+        .route(
+            "/webhooks/pull-requests/{key}/{number}",
+            post(webhook::sync_pull_request),
+        )
         .nest("/api", api)
         .with_state(state)
 }

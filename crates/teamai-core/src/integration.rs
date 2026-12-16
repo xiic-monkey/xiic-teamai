@@ -78,6 +78,15 @@ pub enum PullRequestStatus {
 }
 
 impl PullRequestStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::Open => "open",
+            Self::Merged => "merged",
+            Self::Closed => "closed",
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Self::Draft => "草稿",

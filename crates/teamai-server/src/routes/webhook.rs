@@ -10,6 +10,7 @@ use axum::http::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use teamai_core::ids::{AutopilotId, ChannelId};
+use teamai_core::integration::PullRequestStatus;
 
 use crate::error::{ApiError, parse_id};
 use crate::state::AppState;
@@ -23,6 +24,13 @@ pub struct WebhookQuery {
 pub struct ChannelWebhookBody {
     pub text: Option<String>,
     pub message: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PullRequestWebhookBody {
+    pub status: Option<String>,
+    pub action: Option<String>,
+    pub pull_request: Option<Value>,
 }
 
 /// POST /webhooks/autopilots/{id}
@@ -79,4 +87,69 @@ pub async fn ingest_channel(
         "title": issue.title,
         "run_id": run.map(|r| r.to_string()),
     })))
+}
+
+/// POST /webhooks/pull-requests/{key}/{number}
+///
+/// 外部代码托管平台（或 CI）更新任务关联 PR 的状态。密钥取 PR 关联集成的
+/// `config.webhook_secret` / `config.secret`，可放 `X-Teamai-Secret` 或 `?secret=`。
+/// body 可直接给 `{"status":"merged"}`，也兼容 GitHub 的
+/// `{"action":"closed","pull_request":{"merged":true,"state":"closed"}}`。
+pub async fn sync_pull_request(
+    State(st): State<AppState>,
+    Path((key, number)): Path<(String, i64)>,
+    Query(q): Query<WebhookQuery>,
+    headers: HeaderMap,
+    Json(body): Json<PullRequestWebhookBody>,
+) -> Result<Json<Value>, ApiError> {
+    let secret = headers
+        .get("x-teamai-secret")
+        .or_else(|| headers.get("x-webhook-secret"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or(q.secret)
+        .unwrap_or_default();
+    let status = pull_request_status(&body)?;
+    let pr = st
+        .team
+        .ingest_pull_request_webhook(&key, number, &secret, status)?;
+    Ok(Json(json!({
+        "ok": true,
+        "issue_id": pr.issue_id.to_string(),
+        "pull_request_id": pr.id.to_string(),
+        "number": pr.number,
+        "status": pr.status.as_str(),
+    })))
+}
+
+fn pull_request_status(body: &PullRequestWebhookBody) -> Result<Option<PullRequestStatus>, ApiError> {
+    if let Some(raw) = body.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let status = match raw.to_ascii_lowercase().as_str() {
+            "draft" => PullRequestStatus::Draft,
+            "open" | "opened" => PullRequestStatus::Open,
+            "merged" => PullRequestStatus::Merged,
+            "closed" => PullRequestStatus::Closed,
+            _ => return Err(ApiError::bad_request(format!("未知 PR 状态：{raw}"))),
+        };
+        return Ok(Some(status));
+    }
+    if let Some(pr) = body.pull_request.as_ref() {
+        if pr.get("merged").and_then(Value::as_bool) == Some(true) {
+            return Ok(Some(PullRequestStatus::Merged));
+        }
+        if let Some(state) = pr.get("state").and_then(Value::as_str) {
+            match state.to_ascii_lowercase().as_str() {
+                "open" => return Ok(Some(PullRequestStatus::Open)),
+                "closed" => return Ok(Some(PullRequestStatus::Closed)),
+                _ => {}
+            }
+        }
+        if pr.get("draft").and_then(Value::as_bool) == Some(true) {
+            return Ok(Some(PullRequestStatus::Draft));
+        }
+    }
+    if body.action.as_deref() == Some("closed") {
+        return Ok(Some(PullRequestStatus::Closed));
+    }
+    Ok(None)
 }

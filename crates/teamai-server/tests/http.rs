@@ -2189,6 +2189,86 @@ async fn 评论删除接口() {
 }
 
 #[tokio::test]
+async fn pr_webhook_同步合并请求状态() {
+    use teamai_core::integration::{Integration, IntegrationKind, PullRequest, PullRequestStatus};
+    use teamai_core::project::Project;
+
+    let s = start("pr-webhook").await;
+    let project = s
+        .team
+        .create_project(Project::new(s.team.workspace().id, "Webhook项目", "WHK"))
+        .unwrap();
+    let mut new = NewIssue::new("PR Webhook 任务");
+    new.project_id = Some(project.id);
+    let issue = s.team.create_issue(new).unwrap();
+    let mut integration = Integration::new(
+        s.team.workspace().id,
+        IntegrationKind::GitHub,
+        "GitHub 集成",
+    );
+    integration.config = json!({"webhook_secret": "pr-secret"});
+    let integration = s.team.create_integration(integration).unwrap();
+    let mut pr = PullRequest::new(
+        issue.id,
+        "github",
+        7,
+        "https://github.com/acme/repo/pull/7",
+    );
+    pr.integration_id = Some(integration.id);
+    let pr = s.team.link_pull_request(pr).unwrap();
+
+    let url = format!("{}/webhooks/pull-requests/WHK-1/7", s.base);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Teamai-Secret", "pr-secret")
+        .json(&json!({"status": "merged"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["status"], "merged");
+    assert_eq!(
+        s.team.pull_request(issue.id, pr.id).unwrap().status,
+        PullRequestStatus::Merged
+    );
+
+    // GitHub 风格 payload + query secret
+    let res = s
+        .client
+        .post(&url)
+        .query(&[("secret", "pr-secret")])
+        .json(&json!({
+            "action": "closed",
+            "pull_request": {"state": "closed", "merged": false}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        s.team.pull_request(issue.id, pr.id).unwrap().status,
+        PullRequestStatus::Closed
+    );
+
+    // 密钥错误
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Teamai-Secret", "wrong")
+        .json(&json!({"status": "merged"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(
+        s.team.pull_request(issue.id, pr.id).unwrap().status,
+        PullRequestStatus::Closed
+    );
+}
+
+#[tokio::test]
 async fn 任务列表筛选接口() {
     let s = start("issue-filter").await;
     let me = s.team.me().id;

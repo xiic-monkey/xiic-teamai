@@ -44,6 +44,7 @@ mod member;
 mod notify;
 mod permission;
 mod project_access;
+mod pr_webhook;
 mod relation;
 mod remote;
 mod token;
