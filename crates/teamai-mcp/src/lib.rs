@@ -373,6 +373,50 @@ impl McpServer {
             })
             .collect();
 
+        let subtasks: Vec<Value> = self
+            .team
+            .issue_children(issue.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| {
+                let state = states.iter().find(|s| s.id == child.state_id);
+                json!({
+                    "key": self.key_of(child.project_id, child.number),
+                    "title": child.title,
+                    "state": state.map(|s| s.name.clone()),
+                    "category": state.map(|s| enum_name(s.category)),
+                })
+            })
+            .collect();
+        let blockers: Vec<Value> = self
+            .team
+            .open_blockers(issue.id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| self.team.issue(id).ok())
+            .map(|blocker| {
+                json!({
+                    "key": self.key_of(blocker.project_id, blocker.number),
+                    "title": blocker.title,
+                })
+            })
+            .collect();
+        let relations: Vec<Value> = self
+            .team
+            .issue_relations(issue.id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rel| {
+                let peer_id = if rel.from == issue.id { rel.to } else { rel.from };
+                let peer = self.team.issue(peer_id).ok()?;
+                Some(json!({
+                    "kind": rel.kind.label(),
+                    "key": self.key_of(peer.project_id, peer.number),
+                    "title": peer.title,
+                }))
+            })
+            .collect();
+
         let runs: Vec<Value> = self
             .team
             .runs(issue.id, 5)
@@ -413,6 +457,9 @@ impl McpServer {
                 "key": self.key_of(p.project_id, p.number),
                 "title": p.title,
             })),
+            "subtasks": subtasks,
+            "blockers": blockers,
+            "relations": relations,
             "comments": comments,
             "runs": runs,
         }))
