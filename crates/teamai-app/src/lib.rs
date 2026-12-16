@@ -726,6 +726,19 @@ impl Workbench {
         self.notice = Some(msg.into());
     }
 
+    /// 切换侧栏筛选；点「全部 / all」时清空所有筛选。
+    pub(crate) fn toggle_filter(&mut self, key: &str) {
+        if key == "all" {
+            self.filters.clear();
+            return;
+        }
+        if self.filters.contains(key) {
+            self.filters.remove(key);
+        } else {
+            self.filters.insert(key.to_string());
+        }
+    }
+
     // ------------------------------------------------------------ 输入状态
 
     /// 惰性创建输入状态。输入框需要 `Window`，所以只能在渲染路径里建。

@@ -1162,11 +1162,7 @@ impl Workbench {
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .on_click(cx.listener(move |this, _e, _w, cx| {
-                if this.filters.contains(&key) {
-                    this.filters.remove(&key);
-                } else {
-                    this.filters.insert(key.clone());
-                }
+                this.toggle_filter(&key);
                 cx.notify();
             }))
             .child(

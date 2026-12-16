@@ -1057,6 +1057,27 @@ fn 看板侧栏可按状态列筛选任务(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏点全部任务可清空筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let label = team.create_label("紧急", "#ff0000").unwrap();
+    let _ = team
+        .create_issue(NewIssue::new("带标签任务").label(label.id))
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.toggle_filter(&format!("lb:{}", label.id));
+            this.toggle_filter("pr:high");
+            assert_eq!(this.filters.len(), 2);
+            this.toggle_filter("all");
+            assert!(this.filters.is_empty());
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情加载评审记录(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();
