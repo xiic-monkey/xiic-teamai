@@ -129,6 +129,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Squad => "squad",
         ManageKind::Autopilot => "autopilot",
         ManageKind::AgentAccess => "agent-access",
+        ManageKind::Token => "token",
     }
 }
 
@@ -2685,6 +2686,7 @@ impl Workbench {
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
+                ManageKind::Token => "成员",
                 _ => "名字",
             };
             body = body.child(field_label(name_label, p)).child(
@@ -2712,6 +2714,7 @@ impl Workbench {
             ManageKind::Agent => ("provider", ""),
             ManageKind::Squad => ("描述", ""),
             ManageKind::AgentAccess => ("智能体", ""),
+            ManageKind::Token => ("令牌说明", ""),
             _ => ("", ""),
         };
         if !sub_label.is_empty()
@@ -3460,6 +3463,31 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Token,
+                    self.member_tokens
+                        .iter()
+                        .map(|t| {
+                            let member_name = self
+                                .members
+                                .iter()
+                                .find(|m| m.id == t.member_id)
+                                .map(|m| m.name.clone())
+                                .unwrap_or_else(|| t.member_id.to_string());
+                            let used = t
+                                .last_used_at
+                                .map(teamai_core::time::format_datetime)
+                                .unwrap_or_else(|| "从未使用".into());
+                            (
+                                t.id.to_string(),
+                                format!("{member_name} · {}", t.name),
+                                format!("最近使用 {used}"),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
             }
             SettingsTab::Projects => {
                 blocks.push(self.manage_list(
@@ -3930,7 +3958,7 @@ impl Workbench {
                             ),
                     )
                     .children(extra);
-            if kind != ManageKind::Invite {
+            if kind != ManageKind::Invite && kind != ManageKind::Token {
                 row = row.child(
                         Button::new(ElementId::from(format!("edit-{}", id)))
                             .compact()
@@ -3944,7 +3972,11 @@ impl Workbench {
                 Button::new(ElementId::from(format!("del-{}", id)))
                     .compact()
                     .danger()
-                    .label(if kind == ManageKind::Invite { "撤销" } else { "删除" })
+                    .label(if kind == ManageKind::Invite || kind == ManageKind::Token {
+                        "撤销"
+                    } else {
+                        "删除"
+                    })
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         this.delete_manage(kind, &del_id);
                         cx.notify();

@@ -129,6 +129,9 @@ impl McpServer {
             "teamai_member_agent_access_list" => self.member_agent_access_list(args),
             "teamai_member_agent_access_set" => self.member_agent_access_set(args),
             "teamai_member_agent_access_remove" => self.member_agent_access_remove(args),
+            "teamai_member_token_list" => self.member_token_list(),
+            "teamai_member_token_create" => self.member_token_create(args),
+            "teamai_member_token_remove" => self.member_token_remove(args),
             "teamai_autopilot_fires" => self.autopilot_fires(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_channel_list" => self.channel_list(),
@@ -822,6 +825,63 @@ impl McpServer {
             "agent_name": agent.name,
             "removed": true,
         }))
+    }
+
+    fn member_token_list(&self) -> Result<Value, String> {
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let tokens = self.team.member_tokens().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = tokens
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id.to_string(),
+                    "member_id": t.member_id.to_string(),
+                    "member_name": members.iter().find(|m| m.id == t.member_id).map(|m| m.name.clone()),
+                    "name": t.name,
+                    "created_at": t.created_at,
+                    "last_used_at": t.last_used_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "tokens": rows }))
+    }
+
+    fn member_token_create(&self, args: &Value) -> Result<Value, String> {
+        let member = self.find_member(
+            args.get("member")
+                .and_then(Value::as_str)
+                .ok_or("必须给 member（成员名字或编号）")?,
+        )?;
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("MCP 令牌");
+        let (info, raw) = self
+            .team
+            .create_member_token(member.id, name)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": info.id.to_string(),
+            "member_id": member.id.to_string(),
+            "member_name": member.name,
+            "name": info.name,
+            "token": raw,
+            "notice": "令牌明文只返回这一次",
+        }))
+    }
+
+    fn member_token_remove(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（令牌编号）")?;
+        let id: teamai_core::ids::TokenId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的令牌编号：{raw}"))?;
+        self.team
+            .revoke_member_token(id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": id.to_string(), "removed": true }))
     }
 
     fn autopilot_fires(&self, args: &Value) -> Result<Value, String> {
@@ -1942,6 +2002,32 @@ fn tool_list() -> Value {
                     "agent": {"type": "string"}
                 },
                 "required": ["member", "agent"]
+            }
+        },
+        {
+            "name": "teamai_member_token_list",
+            "description": "列出人类成员的个人访问令牌元数据（不含哈希与明文）。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_member_token_create",
+            "description": "为人类成员签发个人访问令牌；明文只返回这一次。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "member": {"type": "string", "description": "成员名字或编号"},
+                    "name": {"type": "string", "description": "令牌说明，默认 MCP 令牌"}
+                },
+                "required": ["member"]
+            }
+        },
+        {
+            "name": "teamai_member_token_remove",
+            "description": "撤销一个成员访问令牌。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+                "required": ["id"]
             }
         },
         {

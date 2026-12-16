@@ -132,6 +132,9 @@ fn 工具清单覆盖读写与排障() {
         "teamai_member_agent_access_set",
         "teamai_member_agent_access_remove",
         "teamai_autopilot_fires",
+        "teamai_member_token_list",
+        "teamai_member_token_create",
+        "teamai_member_token_remove",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -763,4 +766,41 @@ fn 自动驾驶触发历史工具() {
         json!({"autopilot": "不存在"}),
     );
     assert_eq!(missing["isError"], true);
+}
+
+#[test]
+fn 成员访问令牌工具() {
+    let (team, server) = fixture("tokens-mcp");
+    team.create_member(
+        "小王",
+        Some("wang@example.com".into()),
+        teamai_core::org::Role::Member,
+    )
+    .unwrap();
+    let created = call(
+        &server,
+        "teamai_member_token_create",
+        json!({"member": "小王", "name": "CI"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert!(created["token"].as_str().unwrap().starts_with("tmt_"));
+    assert_eq!(created["name"], "CI");
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let listed = call(&server, "teamai_member_token_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["tokens"][0]["member_name"], "小王");
+    assert!(listed["tokens"][0].get("token").is_none());
+
+    let removed = call(
+        &server,
+        "teamai_member_token_remove",
+        json!({"id": id}),
+    );
+    assert_eq!(removed["isError"], false, "{}", text_of(&removed));
+    let listed = call(&server, "teamai_member_token_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
 }

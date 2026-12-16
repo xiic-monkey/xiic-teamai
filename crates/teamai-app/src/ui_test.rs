@@ -1479,3 +1479,50 @@ fn 自动驾驶触发历史能在设置里展示(cx: &mut TestAppContext) {
     assert_eq!(fires.len(), 1);
     assert!(fires[0].ok);
 }
+
+#[gpui_kit::test]
+fn 访问令牌能在设置里签发和撤销(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let wang = team
+        .create_member(
+            "小王",
+            Some("wang@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::Token, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "小王".into();
+            form.prefill.sub = "CI".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let tokens = team.member_tokens().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].member_id, wang.id);
+    assert_eq!(tokens[0].name, "CI");
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).member_tokens.len()),
+        1
+    );
+    let notice = vcx.update(|_, cx| wb.read(cx).notice.clone().unwrap_or_default());
+    assert!(notice.contains("tmt_"), "签发后应显示一次明文：{notice}");
+
+    let token_id = tokens[0].id.to_string();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_manage(ManageKind::Token, &token_id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.member_tokens().unwrap().is_empty());
+    assert!(vcx.update(|_, cx| wb.read(cx).member_tokens.is_empty()));
+}

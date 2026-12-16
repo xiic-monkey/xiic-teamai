@@ -27,7 +27,7 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
-use teamai_core::org::{AgentAccess, Invitation, Member, Role, Skill, Squad};
+use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Skill, Squad};
 use teamai_core::project::{Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
@@ -157,6 +157,7 @@ pub enum ManageKind {
     Squad,
     Autopilot,
     AgentAccess,
+    Token,
 }
 
 impl ManageKind {
@@ -174,6 +175,7 @@ impl ManageKind {
             Self::Squad => "小队",
             Self::Autopilot => "Autopilot",
             Self::AgentAccess => "智能体访问范围",
+            Self::Token => "访问令牌",
         }
     }
 
@@ -192,6 +194,7 @@ impl ManageKind {
             Self::Squad => "新建小队",
             Self::Autopilot => "新建 Autopilot",
             Self::AgentAccess => "授权智能体",
+            Self::Token => "签发令牌",
         }
     }
 }
@@ -325,6 +328,8 @@ pub struct Workbench {
     /// 每个 Autopilot 最近几次触发记录。
     pub(crate) autopilot_fires:
         std::collections::HashMap<teamai_core::ids::AutopilotId, Vec<AutopilotFire>>,
+    /// 成员个人访问令牌（只含元数据，不含明文）。
+    pub(crate) member_tokens: Vec<MemberToken>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -427,6 +432,7 @@ impl Workbench {
             project_access: Vec::new(),
             agent_access: Vec::new(),
             autopilot_fires: std::collections::HashMap::new(),
+            member_tokens: Vec::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -503,6 +509,7 @@ impl Workbench {
             .into_iter()
             .flat_map(|id| self.team.member_agent_access(id).unwrap_or_default())
             .collect();
+        self.member_tokens = self.team.member_tokens().unwrap_or_default();
         self.thread_counts = self
             .threads
             .iter()
@@ -723,6 +730,7 @@ impl Workbench {
                 "webhook 密钥，留空自动生成",
             ),
             ManageKind::AgentAccess => ("成员名字/编号", "智能体名字/编号", "", "", ""),
+            ManageKind::Token => ("成员名字/编号", "令牌说明（可选）", "", "", ""),
         };
         let _ = &form;
         if form.name.is_none() {
@@ -1411,6 +1419,7 @@ impl Workbench {
                 self.save_autopilot(&form, &name, &text, &extra_a, &extra_b)
             }
             ManageKind::AgentAccess => self.save_agent_access(&form, &name, &sub),
+            ManageKind::Token => self.save_member_token(&name, &sub),
         };
 
         match result {
@@ -1604,6 +1613,32 @@ impl Workbench {
             .set_agent_access(member.id, agent.id)
             .map_err(|e| format!("授权失败：{e}"))?;
         Ok(format!("已允许 {} 运行 {}", member.name, agent.name))
+    }
+
+    fn save_member_token(&self, member_text: &str, name: &str) -> Result<String, String> {
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let member = members
+            .into_iter()
+            .find(|m| {
+                !m.is_agent()
+                    && (m.id.to_string() == member_text
+                        || m.name == member_text
+                        || m.email.as_deref() == Some(member_text))
+            })
+            .ok_or_else(|| format!("找不到成员 {member_text}"))?;
+        let token_name = if name.trim().is_empty() {
+            "界面签发"
+        } else {
+            name.trim()
+        };
+        let (info, raw) = self
+            .team
+            .create_member_token(member.id, token_name)
+            .map_err(|e| format!("签发失败：{e}"))?;
+        Ok(format!(
+            "已签发令牌 {}（{}）给 {}，明文：{}（只显示这一次）",
+            info.id, info.name, member.name, raw
+        ))
     }
 
     /// 接受一条待处理邀请：单令牌本地模式没有受邀人登录，直接用邮箱前缀当成员名；
@@ -2035,6 +2070,13 @@ impl Workbench {
                     _ => Err("id 无效".into()),
                 },
                 None => Err("id 无效".into()),
+            },
+            ManageKind::Token => match id.parse::<teamai_core::ids::TokenId>() {
+                Ok(id) => self
+                    .team
+                    .revoke_member_token(id)
+                    .map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
             },
         };
         match result {
