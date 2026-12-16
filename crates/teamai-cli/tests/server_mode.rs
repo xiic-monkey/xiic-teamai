@@ -159,6 +159,12 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     let tmp_comment = ids.last().cloned().unwrap_or_default();
     take(
         backend,
+        &["issue", "comment-edit", "1", tmp_comment.as_str(), "修改后的临时评论"],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
         &["issue", "comment-rm", "1", tmp_comment.as_str()],
         &mut runs,
         &mut ids,

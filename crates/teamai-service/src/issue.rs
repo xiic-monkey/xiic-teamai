@@ -451,6 +451,45 @@ impl Team {
         Ok(())
     }
 
+    /// 修改一条评论正文：作者本人或管理员可改；空正文拒绝。
+    pub fn update_comment(
+        &self,
+        issue_id: IssueId,
+        comment_id: CommentId,
+        body: impl Into<String>,
+    ) -> ServiceResult<Comment> {
+        let _ = self.issue(issue_id)?;
+        let body = body.into();
+        if body.trim().is_empty() {
+            return Err(ServiceError::invalid("评论不能为空"));
+        }
+        let mut comment = self
+            .store()
+            .list_comments(issue_id, 100_000)?
+            .into_iter()
+            .find(|c| c.id == comment_id)
+            .ok_or_else(|| ServiceError::not_found("评论", comment_id))?;
+        let allowed =
+            comment.author == Some(self.me().id) || self.me().role.can_manage_workspace();
+        if !allowed {
+            return Err(ServiceError::Forbidden("只能修改自己的评论".into()));
+        }
+        let updated_at = teamai_core::time::now_ms();
+        if !self.store().update_comment(comment_id, &body, updated_at)? {
+            return Err(ServiceError::not_found("评论", comment_id));
+        }
+        comment.body = body;
+        comment.updated_at = updated_at;
+        self.store().publish(
+            DomainEvent::new(
+                self.workspace().id,
+                EventKind::IssueUpdated { issue: issue_id },
+            )
+            .with_issue(issue_id),
+        )?;
+        Ok(comment)
+    }
+
     fn mentioned_members(&self, comment: &Comment) -> ServiceResult<Vec<MemberId>> {
         Ok(comment.mentions(&self.members()?))
     }

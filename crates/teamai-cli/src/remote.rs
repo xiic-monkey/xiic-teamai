@@ -385,6 +385,18 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn update_comment(
+        &self,
+        issue_id: IssueId,
+        comment_id: CommentId,
+        body: &str,
+    ) -> CliResult<Comment> {
+        self.block(self.patch(
+            &format!("/api/issues/{issue_id}/comments/{comment_id}"),
+            json!({ "body": body }),
+        ))
+    }
+
     pub fn create_project(
         &self,
         name: &str,

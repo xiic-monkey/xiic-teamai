@@ -2133,6 +2133,37 @@ async fn 评论删除接口() {
 
     let res = s
         .client
+        .patch(format!(
+            "{}/api/issues/{}/comments/{}",
+            s.base, issue.id, comment_id
+        ))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "body": "修改后的评论" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let updated: Value = res.json().await.unwrap();
+    assert_eq!(updated["body"], "修改后的评论");
+    assert_eq!(
+        s.team.comments(issue.id, 10).unwrap()[0].body,
+        "修改后的评论"
+    );
+    let res = s
+        .client
+        .patch(format!(
+            "{}/api/issues/{}/comments/{}",
+            s.base, issue.id, comment_id
+        ))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "body": "   " }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    let res = s
+        .client
         .delete(format!(
             "{}/api/issues/{}/comments/{}",
             s.base, issue.id, comment_id

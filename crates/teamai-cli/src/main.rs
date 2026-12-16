@@ -540,6 +540,26 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             println!("已删除评论");
             Ok(())
         }
+        "comment-edit" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue comment-edit <KEY> <评论id> <新正文>")?,
+            )?;
+            let raw = args
+                .pos(1)
+                .ok_or("用法：teamai issue comment-edit <KEY> <评论id> <新正文>")?;
+            let comment_id: teamai_core::ids::CommentId = raw
+                .parse()
+                .map_err(|_| format!("无法解析的评论编号：{raw}"))?;
+            let body = args
+                .pos(2)
+                .ok_or("用法：teamai issue comment-edit <KEY> <评论id> <新正文>")?;
+            let updated = ctx.update_comment(issue.id, comment_id, &body)?;
+            println!("已更新评论 {}", updated.id);
+            Ok(())
+        }
         "review" => {
             let issue = backend::find_issue(
                 ctx,
@@ -2548,6 +2568,7 @@ fn print_help() {
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>
   issue comment-rm <KEY> <评论id>
+  issue comment-edit <KEY> <评论id> <新正文>
   issue review <KEY> approve|changes|comment [--body 正文]
   issue dispatch <KEY> [--agent 名字]
   issue cancel <KEY>

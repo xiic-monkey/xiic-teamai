@@ -373,6 +373,18 @@ impl Ctx {
         }
     }
 
+    pub fn update_comment(
+        &self,
+        issue_id: IssueId,
+        comment_id: CommentId,
+        body: &str,
+    ) -> CliResult<Comment> {
+        match self {
+            Self::Local(t) => Ok(t.update_comment(issue_id, comment_id, body)?),
+            Self::Remote(r) => r.update_comment(issue_id, comment_id, body),
+        }
+    }
+
     pub fn create_project(
         &self,
         name: &str,

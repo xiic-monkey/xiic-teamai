@@ -108,6 +108,7 @@ impl McpServer {
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
             "teamai_comment_delete" => self.comment_delete(args),
+            "teamai_comment_update" => self.comment_update(args),
             "teamai_issue_update" => self.issue_update(args),
             "teamai_issue_delete" => self.issue_delete(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
@@ -312,6 +313,7 @@ impl McpServer {
                         .map(|m| m.name.clone()),
                     "body": c.body,
                     "at": c.created_at,
+                    "updated_at": c.updated_at,
                 })
             })
             .collect();
@@ -2452,6 +2454,33 @@ impl McpServer {
         }))
     }
 
+    fn comment_update(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let raw = args
+            .get("comment_id")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 comment_id（评论编号）")?;
+        let id: teamai_core::ids::CommentId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的评论编号：{raw}"))?;
+        let body = args
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or("必须给 body（新正文）")?;
+        let updated = self
+            .team
+            .update_comment(issue.id, id, body)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "comment_id": updated.id.to_string(),
+            "body": updated.body,
+            "updated_at": updated.updated_at,
+            "updated": true,
+        }))
+    }
+
     fn issue_update(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let mut changed = false;
@@ -3076,6 +3105,19 @@ fn tool_list() -> Value {
                     "comment_id": {"type": "string", "description": "评论编号（teamai_issue_get 的 comments[].id）"}
                 },
                 "required": ["key", "comment_id"]
+            }
+        },
+        {
+            "name": "teamai_comment_update",
+            "description": "修改一条评论正文（作者本人或管理员）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "comment_id": {"type": "string", "description": "评论编号（teamai_issue_get 的 comments[].id）"},
+                    "body": {"type": "string", "description": "新的评论正文"}
+                },
+                "required": ["key", "comment_id", "body"]
             }
         },
         {

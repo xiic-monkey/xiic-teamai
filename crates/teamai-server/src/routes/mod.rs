@@ -163,7 +163,7 @@ pub fn app(state: AppState) -> Router {
         )
         .route(
             "/issues/{id}/comments/{comment}",
-            delete(issues::delete_comment),
+            axum::routing::patch(issues::update_comment).delete(issues::delete_comment),
         )
         .route("/issues/{id}/runs", get(issues::runs))
         .route("/issues/{id}/activities", get(issues::activities))

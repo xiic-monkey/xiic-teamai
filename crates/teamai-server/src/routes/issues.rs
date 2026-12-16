@@ -342,6 +342,17 @@ pub async fn delete_comment(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn update_comment(
+    State(st): State<AppState>,
+    Path((id, comment)): Path<(String, String)>,
+    Json(req): Json<NewComment>,
+) -> Result<Json<Comment>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    let comment: CommentId = parse_id(&comment, "评论")?;
+    let updated = st.team.update_comment(id, comment, req.body)?;
+    Ok(Json(updated))
+}
+
 // ---------------------------------------------------------------- 运行与评审
 
 pub async fn runs(

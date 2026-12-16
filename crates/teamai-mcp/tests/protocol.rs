@@ -179,6 +179,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_pr_remove",
         "teamai_run_cancel",
         "teamai_comment_delete",
+        "teamai_comment_update",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1564,4 +1565,40 @@ fn 评论删除工具() {
         json!({"key": "MAIN-1", "comment_id": comment_id}),
     );
     assert_eq!(again["isError"], true);
+}
+
+#[test]
+fn 评论编辑工具() {
+    let (_team, server) = fixture("comment-update");
+    let created = call(&server, "teamai_issue_create", json!({"title": "编辑评论任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let commented = call(
+        &server,
+        "teamai_issue_comment",
+        json!({"key": "MAIN-1", "body": "旧评论"}),
+    );
+    let commented: Value = serde_json::from_str(&text_of(&commented)).unwrap();
+    let comment_id = commented["comment_id"].as_str().unwrap().to_string();
+
+    let updated = call(
+        &server,
+        "teamai_comment_update",
+        json!({"key": "MAIN-1", "comment_id": comment_id, "body": "新评论"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["body"], "新评论");
+    assert_eq!(updated["updated"], true);
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["comments"][0]["id"], comment_id);
+    assert_eq!(fetched["comments"][0]["body"], "新评论");
+
+    let empty = call(
+        &server,
+        "teamai_comment_update",
+        json!({"key": "MAIN-1", "comment_id": comment_id, "body": "  "}),
+    );
+    assert_eq!(empty["isError"], true);
 }

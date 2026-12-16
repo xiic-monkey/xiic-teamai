@@ -428,6 +428,14 @@ impl Store {
         Ok(n > 0)
     }
 
+    pub fn update_comment(&self, id: CommentId, body: &str, updated_at: i64) -> StoreResult<bool> {
+        let n = self.db().execute(
+            "UPDATE comments SET body=?2, updated_at=?3 WHERE id=?1",
+            params![id.to_string(), body, updated_at],
+        )?;
+        Ok(n > 0)
+    }
+
     // ------------------------------------------------------------ 活动流
 
     pub fn insert_activity(&self, a: &Activity) -> StoreResult<()> {

@@ -2158,9 +2158,14 @@ impl Workbench {
                 div()
                     .text_xs()
                     .text_color(p.text_3)
-                    .child(teamai_core::time::humanize(
-                        c.created_at,
-                        teamai_core::time::now_ms(),
+                    .child(format!(
+                        "{}{}",
+                        teamai_core::time::humanize(c.created_at, teamai_core::time::now_ms()),
+                        if c.updated_at > c.created_at {
+                            " · 已编辑"
+                        } else {
+                            ""
+                        }
                     )),
             );
         if mine {
