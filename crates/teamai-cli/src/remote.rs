@@ -24,7 +24,7 @@ use teamai_core::integration::{
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
 use teamai_core::org::{Invitation, Member, MemberToken, Role, Squad};
-use teamai_core::project::{Project, ProjectDoc};
+use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::NewIssue;
@@ -366,6 +366,40 @@ impl Remote {
             let res = self
                 .auth(self.client.delete(self.url(&format!(
                     "/api/projects/{project_id}/docs/{doc_id}"
+                ))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn project_access(&self, project_id: ProjectId) -> CliResult<Vec<ProjectAccess>> {
+        self.block(self.get(&format!("/api/projects/{project_id}/access")))
+    }
+
+    pub fn set_project_access(
+        &self,
+        project_id: ProjectId,
+        member_id: MemberId,
+        level: AccessLevel,
+    ) -> CliResult<ProjectAccess> {
+        self.block(self.post(
+            &format!("/api/projects/{project_id}/access"),
+            json!({ "member_id": member_id.to_string(), "level": level }),
+        ))
+    }
+
+    pub fn remove_project_access(
+        &self,
+        project_id: ProjectId,
+        member_id: MemberId,
+    ) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/projects/{project_id}/access/{member_id}"
                 ))))
                 .send()
                 .await?;

@@ -110,6 +110,9 @@ impl McpServer {
             "teamai_project_doc_create" => self.project_doc_create(args),
             "teamai_project_doc_update" => self.project_doc_update(args),
             "teamai_project_doc_delete" => self.project_doc_delete(args),
+            "teamai_project_access_list" => self.project_access_list(args),
+            "teamai_project_access_set" => self.project_access_set(args),
+            "teamai_project_access_remove" => self.project_access_remove(args),
             "teamai_squad_list" => self.squad_list(),
             "teamai_squad_create" => self.squad_create(args),
             "teamai_squad_update" => self.squad_update(args),
@@ -444,6 +447,87 @@ impl McpServer {
             .delete_project_doc(doc.project_id, doc.id)
             .map_err(|e| e.to_string())?;
         Ok(json!({ "id": doc.id.to_string(), "deleted": true }))
+    }
+
+    fn project_access_list(&self, args: &Value) -> Result<Value, String> {
+        let project = self.find_project(
+            args.get("project")
+                .and_then(Value::as_str)
+                .ok_or("必须给 project（项目短码、名字或 id）")?,
+        )?;
+        let access = self
+            .team
+            .project_access(project.id)
+            .map_err(|e| e.to_string())?;
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = access
+            .iter()
+            .map(|a| {
+                json!({
+                    "member_id": a.member_id.to_string(),
+                    "member_name": members.iter().find(|m| m.id == a.member_id).map(|m| m.name.clone()),
+                    "level": a.level.as_str(),
+                    "level_label": a.level.label(),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "project": project.key,
+            "count": rows.len(),
+            "access": rows,
+        }))
+    }
+
+    fn project_access_set(&self, args: &Value) -> Result<Value, String> {
+        let project = self.find_project(
+            args.get("project")
+                .and_then(Value::as_str)
+                .ok_or("必须给 project（项目短码、名字或 id）")?,
+        )?;
+        let member_name = args
+            .get("member")
+            .and_then(Value::as_str)
+            .ok_or("必须给 member（成员名字或编号）")?;
+        let member = self.find_member(member_name)?;
+        let level: teamai_core::project::AccessLevel = args
+            .get("level")
+            .and_then(Value::as_str)
+            .unwrap_or("read")
+            .parse()?;
+        let access = self
+            .team
+            .set_project_access(project.id, member.id, level)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "project": project.key,
+            "member_id": member.id.to_string(),
+            "member_name": member.name,
+            "level": access.level.as_str(),
+            "level_label": access.level.label(),
+            "saved": true,
+        }))
+    }
+
+    fn project_access_remove(&self, args: &Value) -> Result<Value, String> {
+        let project = self.find_project(
+            args.get("project")
+                .and_then(Value::as_str)
+                .ok_or("必须给 project（项目短码、名字或 id）")?,
+        )?;
+        let member_name = args
+            .get("member")
+            .and_then(Value::as_str)
+            .ok_or("必须给 member（成员名字或编号）")?;
+        let member = self.find_member(member_name)?;
+        self.team
+            .remove_project_access(project.id, member.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "project": project.key,
+            "member_id": member.id.to_string(),
+            "member_name": member.name,
+            "removed": true,
+        }))
     }
 
     fn squad_list(&self) -> Result<Value, String> {
@@ -1535,6 +1619,40 @@ fn tool_list() -> Value {
                     "id": {"type": "string", "description": "文档编号"}
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_project_access_list",
+            "description": "列出项目访问白名单；没有记录时按工作区角色兜底。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"project": {"type": "string", "description": "项目短码、名字或编号"}},
+                "required": ["project"]
+            }
+        },
+        {
+            "name": "teamai_project_access_set",
+            "description": "设置成员对项目的访问级别：read / write / admin。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string"},
+                    "member": {"type": "string", "description": "人类成员名字或编号"},
+                    "level": {"type": "string", "description": "read/write/admin，默认 read"}
+                },
+                "required": ["project", "member"]
+            }
+        },
+        {
+            "name": "teamai_project_access_remove",
+            "description": "移除成员的某项目访问白名单记录。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string"},
+                    "member": {"type": "string"}
+                },
+                "required": ["project", "member"]
             }
         },
         {

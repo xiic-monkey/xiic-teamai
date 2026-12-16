@@ -3447,6 +3447,28 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                if !self.project_access.is_empty() {
+                    let rows: Vec<(String, String)> = self
+                        .project_access
+                        .iter()
+                        .map(|a| {
+                            let key = self
+                                .projects
+                                .iter()
+                                .find(|p| p.id == a.project_id)
+                                .map(|p| p.key.clone())
+                                .unwrap_or_else(|| a.project_id.to_string());
+                            let name = self
+                                .members
+                                .iter()
+                                .find(|m| m.id == a.member_id)
+                                .map(|m| m.name.clone())
+                                .unwrap_or_else(|| a.member_id.to_string());
+                            (format!("{key} · {name}"), a.level.label().to_string())
+                        })
+                        .collect();
+                    blocks.push(push_block("项目访问白名单", rows, p));
+                }
             }
             SettingsTab::Docs => {
                 blocks.push(self.manage_list(

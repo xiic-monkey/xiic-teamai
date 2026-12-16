@@ -24,7 +24,7 @@ use teamai_core::integration::{
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
 use teamai_core::org::{Invitation, Member, MemberToken, Role, Squad};
-use teamai_core::project::{Project, ProjectDoc};
+use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, Team};
@@ -382,6 +382,36 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.delete_project_doc(project_id, doc_id)?),
             Self::Remote(r) => r.delete_project_doc(project_id, doc_id),
+        }
+    }
+
+    pub fn project_access(&self, project_id: ProjectId) -> CliResult<Vec<ProjectAccess>> {
+        match self {
+            Self::Local(t) => Ok(t.project_access(project_id)?),
+            Self::Remote(r) => r.project_access(project_id),
+        }
+    }
+
+    pub fn set_project_access(
+        &self,
+        project_id: ProjectId,
+        member_id: MemberId,
+        level: AccessLevel,
+    ) -> CliResult<ProjectAccess> {
+        match self {
+            Self::Local(t) => Ok(t.set_project_access(project_id, member_id, level)?),
+            Self::Remote(r) => r.set_project_access(project_id, member_id, level),
+        }
+    }
+
+    pub fn remove_project_access(
+        &self,
+        project_id: ProjectId,
+        member_id: MemberId,
+    ) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.remove_project_access(project_id, member_id)?),
+            Self::Remote(r) => r.remove_project_access(project_id, member_id),
         }
     }
 

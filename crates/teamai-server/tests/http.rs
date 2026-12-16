@@ -1478,6 +1478,190 @@ async fn 父子任务接口() {
 }
 
 #[tokio::test]
+async fn 项目访问白名单与接口权限() {
+    let s = start("project_access").await;
+    let project = s.team.projects().unwrap().into_iter().next().unwrap();
+    let pid = project.id.to_string();
+    let other = s
+        .team
+        .create_member(
+            "白名单成员",
+            Some("other@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let member = s
+        .team
+        .create_member(
+            "受限成员",
+            Some("member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let issue = s
+        .team
+        .create_issue(NewIssue {
+            project_id: Some(project.id),
+            ..NewIssue::new("项目任务")
+        })
+        .unwrap();
+
+    // 人类成员签发个人令牌
+    let res = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": member.id.to_string(), "name": "test"}))
+        .send()
+        .await
+        .unwrap();
+    let v: Value = res.json().await.unwrap();
+    let member_token = v["token"].as_str().unwrap().to_string();
+
+    let req = |method: reqwest::Method, path: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {member_token}"))
+    };
+
+    // 空白名单按工作区角色兜底：可读项目文档
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/projects/{pid}/docs"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // owner 给另一个成员开白名单后，受限成员不在名单里应被拒绝
+    let res = s
+        .post(&format!("/api/projects/{pid}/access"))
+        .json(&json!({"member_id": other.id.to_string(), "level": "read"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let listed: Vec<Value> = s.json_get(&format!("/api/projects/{pid}/access")).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["level"], "read");
+
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/projects/{pid}/docs"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/issues/{}", issue.id))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    // 白名单管理本身只对管理员开放
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/projects/{pid}/access"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // 授予白名单只读：可读但写被拒绝
+    let res = s
+        .post(&format!("/api/projects/{pid}/access"))
+        .json(&json!({"member_id": member.id.to_string(), "level": "read"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/projects/{pid}/docs"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/issues/{}", issue.id))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        req(reqwest::Method::POST, &format!("/api/projects/{pid}/docs"))
+            .json(&json!({"title": "无权文档", "body": "x"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // 升级为可写后可以建文档
+    let res = s
+        .post(&format!("/api/projects/{pid}/access"))
+        .json(&json!({"member_id": member.id.to_string(), "level": "write"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    assert_eq!(
+        req(reqwest::Method::POST, &format!("/api/projects/{pid}/docs"))
+            .json(&json!({"title": "可写文档", "body": "内容"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        201
+    );
+
+    // 撤销受限成员后，它不再在名单里
+    let res = s
+        .client
+        .delete(format!(
+            "{}/api/projects/{pid}/access/{}",
+            s.base, member.id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/projects/{pid}/docs"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    // 清空白名单后恢复按工作区角色兜底
+    let res = s
+        .client
+        .delete(format!("{}/api/projects/{pid}/access/{}", s.base, other.id))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    assert_eq!(
+        req(reqwest::Method::GET, &format!("/api/projects/{pid}/docs"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

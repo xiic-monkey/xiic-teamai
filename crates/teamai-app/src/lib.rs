@@ -28,7 +28,7 @@ use teamai_core::integration::{
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
 use teamai_core::org::{Invitation, Member, Role, Skill, Squad};
-use teamai_core::project::{Project, ProjectDoc};
+use teamai_core::project::{Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
 
@@ -315,6 +315,8 @@ pub struct Workbench {
     pub(crate) invitations: Vec<Invitation>,
     /// 所有项目挂的上下文文档（随 reload 刷新）。
     pub(crate) project_docs: Vec<ProjectDoc>,
+    /// 所有项目的访问白名单（设置页只读展示，管理走 API/CLI/MCP）。
+    pub(crate) project_access: Vec<ProjectAccess>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -414,6 +416,7 @@ impl Workbench {
             channels: Vec::new(),
             invitations: Vec::new(),
             project_docs: Vec::new(),
+            project_access: Vec::new(),
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -469,6 +472,11 @@ impl Workbench {
             .projects
             .iter()
             .flat_map(|p| self.team.project_docs(p.id).unwrap_or_default())
+            .collect();
+        let project_ids: Vec<_> = self.projects.iter().map(|p| p.id).collect();
+        self.project_access = project_ids
+            .into_iter()
+            .flat_map(|id| self.team.project_access(id).unwrap_or_default())
             .collect();
         self.thread_counts = self
             .threads

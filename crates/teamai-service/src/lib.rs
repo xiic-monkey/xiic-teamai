@@ -39,6 +39,7 @@ mod issue;
 mod lease;
 mod member;
 mod permission;
+mod project_access;
 mod relation;
 mod remote;
 mod token;

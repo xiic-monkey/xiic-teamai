@@ -206,6 +206,28 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut runs,
         &mut ids,
     );
+    take(backend, &["project", "access", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "grant", "PJ", "访客", "read"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "access", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "grant", "PJ", "访客", "write"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "access", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "revoke", "PJ", "访客"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "access", "PJ"], &mut runs, &mut ids);
     take(backend, &["member", "rm", member_id.as_str()], &mut runs, &mut ids);
     take(backend, &["squad", "rm-member", "后端组", "小码"], &mut runs, &mut ids);
     take(backend, &["squad", "edit", "后端组", "--desc", "改描述"], &mut runs, &mut ids);

@@ -1039,6 +1039,53 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("已删除：{}  {}", doc.id, doc.title);
             Ok(())
         }
+        "access" => {
+            let project =
+                backend::find_project(ctx, &args.pos(0).ok_or("用法：teamai project access <项目>")?)?;
+            let access = ctx.project_access(project.id)?;
+            let members = ctx.members()?;
+            if access.is_empty() {
+                println!("（项目 {} 没有访问白名单，按工作区角色兜底）", project.key);
+            }
+            for a in access {
+                let name = members
+                    .iter()
+                    .find(|m| m.id == a.member_id)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_else(|| a.member_id.to_string());
+                println!("{}  {}  {}", project.key, name, a.level.label());
+            }
+            Ok(())
+        }
+        "grant" => {
+            let project = backend::find_project(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai project grant <项目> <成员> <read|write|admin>")?,
+            )?;
+            let member = find_member(ctx, &args.pos(1).ok_or("缺少成员名字/编号")?)?;
+            let level: teamai_core::project::AccessLevel = args
+                .pos(2)
+                .ok_or("缺少访问级别：read / write / admin")?
+                .parse()
+                .map_err(|e: String| e)?;
+            let access = ctx.set_project_access(project.id, member.id, level)?;
+            println!("{}  {}  {}", project.key, member.name, access.level.label());
+            Ok(())
+        }
+        "revoke" => {
+            let project = backend::find_project(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai project revoke <项目> <成员>")?,
+            )?;
+            let member = find_member(ctx, &args.pos(1).ok_or("缺少成员名字/编号")?)?;
+            ctx.remove_project_access(project.id, member.id)?;
+            println!("已移除 {} 对项目 {} 的访问权限", member.name, project.key);
+            Ok(())
+        }
         other => Err(format!("未知子命令：project {other}").into()),
     }
 }
@@ -1955,6 +2002,7 @@ fn print_help() {
   project doc-new <项目> <标题> --body <正文>
   project doc-edit <文档id> [--title 标题] [--body 正文]
   project doc-rm <文档id>
+  project access <项目> | project grant <项目> <成员> <read|write|admin> | project revoke <项目> <成员>
   member [ls]                     成员列表
   member new <名字> [--email 邮箱] [--role member]
   member edit <成员id|名字> [--name 名字] [--email 邮箱] [--role 角色]

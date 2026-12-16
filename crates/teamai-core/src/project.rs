@@ -125,6 +125,37 @@ pub enum AccessLevel {
     Admin,
 }
 
+impl AccessLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Admin => "admin",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Read => "只读",
+            Self::Write => "可写",
+            Self::Admin => "管理员",
+        }
+    }
+}
+
+impl std::str::FromStr for AccessLevel {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "read" | "reader" | "view" | "只读" => Ok(Self::Read),
+            "write" | "writer" | "edit" | "可写" => Ok(Self::Write),
+            "admin" | "manage" | "管理员" => Ok(Self::Admin),
+            other => Err(format!("未知访问级别：{other}（read/write/admin）")),
+        }
+    }
+}
+
 /// 项目级白名单。没有记录时按工作区角色兜底。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectAccess {

@@ -13,6 +13,7 @@ pub mod issues;
 pub mod members;
 pub mod meta;
 pub mod perm;
+pub mod project_access;
 pub mod relations;
 pub mod runs;
 pub mod squads;
@@ -64,6 +65,14 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/projects/{id}/docs/{doc}",
             get(docs::get).patch(docs::update).delete(docs::delete),
+        )
+        .route(
+            "/projects/{id}/access",
+            get(project_access::list).post(project_access::set),
+        )
+        .route(
+            "/projects/{id}/access/{member}",
+            delete(project_access::remove),
         )
         .route("/labels", get(meta::labels).post(admin::create_label))
         .route(

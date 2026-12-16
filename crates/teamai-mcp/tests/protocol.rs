@@ -125,6 +125,9 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_label_remove",
         "teamai_issue_set_parent",
         "teamai_issue_subtasks",
+        "teamai_project_access_list",
+        "teamai_project_access_set",
+        "teamai_project_access_remove",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -614,4 +617,56 @@ fn 父子任务工具() {
     let subtasks = call(&server, "teamai_issue_subtasks", json!({"key": "MAIN-1"}));
     let subtasks: Value = serde_json::from_str(&text_of(&subtasks)).unwrap();
     assert_eq!(subtasks["count"], 0);
+}
+
+#[test]
+fn 项目访问白名单工具() {
+    let (team, server) = fixture("project-access");
+    let member = team
+        .create_member(
+            "小王",
+            Some("wang@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let empty = call(
+        &server,
+        "teamai_project_access_list",
+        json!({"project": "MAIN"}),
+    );
+    let empty: Value = serde_json::from_str(&text_of(&empty)).unwrap();
+    assert_eq!(empty["count"], 0);
+
+    let set = call(
+        &server,
+        "teamai_project_access_set",
+        json!({"project": "MAIN", "member": "小王", "level": "write"}),
+    );
+    assert_eq!(set["isError"], false, "{}", text_of(&set));
+    let set: Value = serde_json::from_str(&text_of(&set)).unwrap();
+    assert_eq!(set["level"], "write");
+    assert_eq!(set["level_label"], "可写");
+
+    let listed = call(
+        &server,
+        "teamai_project_access_list",
+        json!({"project": "MAIN"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["access"][0]["member_id"], member.id.to_string());
+
+    let removed = call(
+        &server,
+        "teamai_project_access_remove",
+        json!({"project": "MAIN", "member": "小王"}),
+    );
+    assert_eq!(removed["isError"], false, "{}", text_of(&removed));
+    let listed = call(
+        &server,
+        "teamai_project_access_list",
+        json!({"project": "MAIN"}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
 }

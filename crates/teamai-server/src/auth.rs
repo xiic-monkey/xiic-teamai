@@ -7,6 +7,9 @@ use axum::extract::{Request, State};
 use axum::http::{Method, header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use teamai_core::ids::{IssueId, ProjectId};
+use teamai_core::org::Member;
+use teamai_core::project::AccessLevel;
 
 use crate::state::AppState;
 
@@ -19,13 +22,20 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
         return unauthorized();
     };
     if let Some(reason) = authorize(&member, req.method(), req.uri().path()) {
-        return (
-            StatusCode::FORBIDDEN,
-            axum::Json(serde_json::json!({ "error": reason })),
-        )
-            .into_response();
+        return forbidden(reason);
+    }
+    if let Some(reason) = project_gate(&state, &member, req.method(), req.uri().path()) {
+        return forbidden(reason);
     }
     next.run(req).await
+}
+
+fn forbidden(reason: &'static str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        axum::Json(serde_json::json!({ "error": reason })),
+    )
+        .into_response()
 }
 
 fn unauthorized() -> Response {
@@ -50,7 +60,9 @@ fn authorize(member: &teamai_core::org::Member, method: &Method, path: &str) -> 
     let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     // axum 的 nest 在中间件里可能已经把 `/api` 前缀剥掉，这里统一去掉再判断。
     let path = path.strip_prefix("/api").unwrap_or(path);
-    let sensitive = path == "/tokens" || path.starts_with("/tokens/");
+    let sensitive = path == "/tokens"
+        || path.starts_with("/tokens/")
+        || (path.starts_with("/projects/") && path.split('/').nth(3) == Some("access"));
     let admin_path = write && admin_prefix(path);
     if (sensitive || admin_path) && !member.role.can_manage_workspace() {
         return Some("需要管理员权限");
@@ -61,7 +73,48 @@ fn authorize(member: &teamai_core::org::Member, method: &Method, path: &str) -> 
     None
 }
 
+/// 项目白名单：owner/admin 不受限；普通成员/访客如果项目配置了白名单，
+/// 必须显式在名单里，且只读级别不能执行写操作。项目路径与项目下任务路径都生效。
+fn project_gate(
+    state: &AppState,
+    member: &Member,
+    method: &Method,
+    raw_path: &str,
+) -> Option<&'static str> {
+    if member.role.can_manage_workspace() {
+        return None;
+    }
+    let path = raw_path.strip_prefix("/api").unwrap_or(raw_path);
+    let project_id = if let Some(rest) = path.strip_prefix("/projects/") {
+        let seg = rest.split('/').next()?;
+        seg.parse::<ProjectId>().ok()?
+    } else if let Some(rest) = path.strip_prefix("/issues/") {
+        let seg = rest.split('/').next()?;
+        let issue_id = seg.parse::<IssueId>().ok()?;
+        state.team.store().get_issue(issue_id).ok().flatten()?.project_id?
+    } else {
+        return None;
+    };
+    let entries = state.team.store().list_project_access(project_id).ok()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let Some(entry) = entries.iter().find(|a| a.member_id == member.id) else {
+        return Some("没有该项目访问权限");
+    };
+    let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if write && entry.level == AccessLevel::Read {
+        return Some("该项目只授予只读访问权限");
+    }
+    None
+}
+
 fn admin_prefix(path: &str) -> bool {
+    // 项目文档的写权限由项目访问白名单（或工作区角色）决定；
+    // 项目本身及访问白名单的写操作才只给管理员。
+    if path.starts_with("/projects/") && path.split('/').nth(3) == Some("docs") {
+        return false;
+    }
     [
         "/members",
         "/invitations",

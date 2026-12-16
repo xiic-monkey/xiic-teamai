@@ -1369,3 +1369,33 @@ fn 父子任务能在详情里展示(cx: &mut TestAppContext) {
     });
     assert_eq!(parent_of_child, Some(parent.id));
 }
+
+#[gpui_kit::test]
+fn 项目访问白名单能在设置里展示(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    let wang = team
+        .create_member(
+            "小王",
+            Some("wang@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    team.set_project_access(
+        project.id,
+        wang.id,
+        teamai_core::project::AccessLevel::Write,
+    )
+    .unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let access = vcx.update(|_, cx| wb.read(cx).project_access.clone());
+    assert_eq!(access.len(), 1);
+    assert_eq!(access[0].member_id, wang.id);
+}
