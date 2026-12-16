@@ -2117,3 +2117,23 @@ fn 任务列表支持逾期筛选工具() {
     assert_eq!(listed["count"], 1, "{listed}");
     assert_eq!(listed["issues"][0]["title"], "逾期工具任务");
 }
+
+#[test]
+fn 任务列表支持排序工具() {
+    let (_team, server) = fixture("issue-sort");
+    for (title, priority) in [("低优先", "low"), ("高优先", "urgent")] {
+        let created = call(
+            &server,
+            "teamai_issue_create",
+            json!({"title": title, "priority": priority}),
+        );
+        assert_eq!(created["isError"], false, "{}", text_of(&created));
+    }
+    let listed = call(&server, "teamai_issue_list", json!({"sort": "priority"}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 2);
+    assert_eq!(listed["issues"][0]["title"], "高优先");
+    let bad = call(&server, "teamai_issue_list", json!({"sort": "bad"}));
+    assert_eq!(bad["isError"], true);
+}

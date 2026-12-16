@@ -20,6 +20,45 @@ i.created_at,i.updated_at,i.closed_at";
 const LABEL_COLS: &str = "id,workspace_id,name,color";
 const COMMENT_COLS: &str = "id,issue_id,author,body,created_at,updated_at";
 
+/// 任务列表排序方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueSort {
+    /// 看板默认：状态列顺序、列内位置、编号
+    #[default]
+    Board,
+    /// 优先级从高到低，再按看板顺序
+    Priority,
+    /// 有截止日期的在前，按日期升序；无截止日期的在后
+    Due,
+    /// 最近创建在前
+    Created,
+    /// 最近更新在前
+    Updated,
+}
+
+impl IssueSort {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "board" | "default" => Some(Self::Board),
+            "priority" => Some(Self::Priority),
+            "due" | "due_at" | "due_date" => Some(Self::Due),
+            "created" | "created_at" => Some(Self::Created),
+            "updated" | "updated_at" => Some(Self::Updated),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Board => "board",
+            Self::Priority => "priority",
+            Self::Due => "due",
+            Self::Created => "created",
+            Self::Updated => "updated",
+        }
+    }
+}
+
 /// 任务列表过滤条件。空条件 = 全部。
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilter {
@@ -37,6 +76,8 @@ pub struct IssueFilter {
     pub open_only: bool,
     /// 只看已过截止日期且未关闭的任务
     pub overdue: bool,
+    /// 列表排序方式，默认看板顺序
+    pub sort: IssueSort,
     pub limit: Option<usize>,
 }
 
@@ -608,7 +649,21 @@ fn build_issue_query(workspace_id: WorkspaceId, filter: &IssueFilter) -> (String
          WHERE i.workspace_id = ?"
     );
     sql.push_str(&issue_conditions(filter));
-    sql.push_str(" ORDER BY COALESCE(s.position,999), i.position, i.number");
+    let order = match filter.sort {
+        IssueSort::Board => "COALESCE(s.position,999), i.position, i.number".to_string(),
+        IssueSort::Priority => {
+            "CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, COALESCE(s.position,999), i.position, i.number"
+                .to_string()
+        }
+        IssueSort::Due => {
+            "CASE WHEN i.due_at IS NULL THEN 1 ELSE 0 END, i.due_at, COALESCE(s.position,999), i.number"
+                .to_string()
+        }
+        IssueSort::Created => "i.created_at DESC, i.number DESC".to_string(),
+        IssueSort::Updated => "i.updated_at DESC, i.number DESC".to_string(),
+    };
+    sql.push_str(" ORDER BY ");
+    sql.push_str(&order);
     let mut args = issue_args(workspace_id, filter);
     if let Some(limit) = filter.limit {
         sql.push_str(" LIMIT ?");

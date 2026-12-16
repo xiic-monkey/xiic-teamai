@@ -422,6 +422,11 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             let filter = IssueFilter {
                 open_only: args.has("--open"),
                 overdue: args.has("--overdue"),
+                sort: match args.opt("--sort") {
+                    Some(raw) => teamai_store::IssueSort::parse(&raw)
+                        .ok_or_else(|| format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）"))?,
+                    None => teamai_store::IssueSort::Board,
+                },
                 search: args.opt("--search"),
                 assignee,
                 unassigned,
@@ -2756,7 +2761,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
-  issue ls [--open] [--overdue] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--priority P] [--label 标签]
+  issue ls [--open] [--overdue] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--priority P] [--label 标签] [--sort board|priority|due|created|updated]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>

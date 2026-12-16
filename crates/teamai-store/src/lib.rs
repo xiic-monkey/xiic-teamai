@@ -26,7 +26,7 @@ mod issue_repo;
 mod org_repo;
 mod project_repo;
 
-pub use issue_repo::IssueFilter;
+pub use issue_repo::{IssueFilter, IssueSort};
 
 #[derive(Debug, Error)]
 pub enum StoreError {

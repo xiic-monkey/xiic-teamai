@@ -3518,6 +3518,72 @@ async fn 全局搜索覆盖项目智能体技能() {
 }
 
 #[tokio::test]
+async fn 任务列表支持排序() {
+    use teamai_core::issue::IssuePriority;
+
+    let s = start("issue-sort").await;
+    let mut low = NewIssue::new("低优先");
+    low.priority = IssuePriority::Low;
+    s.team.create_issue(low).unwrap();
+    let mut high = NewIssue::new("高优先");
+    high.priority = IssuePriority::Urgent;
+    s.team.create_issue(high).unwrap();
+    let mut early = NewIssue::new("截止早");
+    early.priority = IssuePriority::Medium;
+    early.due_at = Some(teamai_core::time::parse_date_ms("2020-01-01").unwrap());
+    s.team.create_issue(early).unwrap();
+    let mut late = NewIssue::new("截止晚");
+    late.priority = IssuePriority::High;
+    late.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    s.team.create_issue(late).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("sort", "priority")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let titles: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["高优先", "截止晚", "截止早", "低优先"]);
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("sort", "due")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let titles: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(&titles[..2], &["截止早", "截止晚"]);
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("sort", "bad")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 全局搜索接口() {
     let s = start("search").await;
     let issue = s

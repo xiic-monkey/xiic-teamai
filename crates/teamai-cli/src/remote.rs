@@ -879,6 +879,9 @@ impl Remote {
         if filter.overdue {
             pairs.push(("overdue".into(), "1".into()));
         }
+        if filter.sort != teamai_store::IssueSort::Board {
+            pairs.push(("sort".into(), filter.sort.as_str().into()));
+        }
         if let Some(p) = filter.project_id {
             pairs.push(("project".into(), p.to_string()));
         }

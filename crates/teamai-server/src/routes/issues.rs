@@ -11,7 +11,7 @@ use teamai_core::ids::{CommentId, IssueId, LabelId, MemberId, ProjectId, SquadId
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority};
 use teamai_core::workflow::StateCategory;
 use teamai_service::NewIssue;
-use teamai_store::IssueFilter;
+use teamai_store::{IssueFilter, IssueSort};
 
 use crate::error::{ApiError, parse_id};
 use crate::auth::CurrentMember;
@@ -39,6 +39,8 @@ pub struct IssueQuery {
     pub open_only: Option<String>,
     /// 只看已逾期且未关闭的任务
     pub overdue: Option<String>,
+    /// 排序：board（默认）/ priority / due / created / updated
+    pub sort: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -98,6 +100,13 @@ impl IssueQuery {
         filter.search = non_empty(&self.search).map(|s| s.to_string());
         filter.open_only = flag(self.open_only.as_deref());
         filter.overdue = flag(self.overdue.as_deref());
+        if let Some(raw) = non_empty(&self.sort) {
+            filter.sort = IssueSort::parse(raw).ok_or_else(|| {
+                ApiError::bad_request(format!(
+                    "排序方式无效：{raw}（支持 board/priority/due/created/updated）"
+                ))
+            })?;
+        }
         filter.limit = self.limit;
         Ok(filter)
     }
