@@ -2165,6 +2165,63 @@ fn 收件箱单条已读只影响被点条目(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 收件箱侧栏能筛选未读与逾期通知(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let me = team.me().id;
+    let normal = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        me,
+        teamai_core::collab::InboxKind::Assigned,
+        "普通未读",
+    );
+    let overdue = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        me,
+        teamai_core::collab::InboxKind::Overdue,
+        "逾期提醒",
+    );
+    let mut read = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        me,
+        teamai_core::collab::InboxKind::Mentioned,
+        "已读通知",
+    );
+    read.read_at = Some(teamai_core::time::now_ms());
+    for item in [&normal, &overdue, &read] {
+        team.store().insert_inbox(item).unwrap();
+    }
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("unread".into());
+            let visible: Vec<String> = this
+                .inbox
+                .iter()
+                .filter(|i| this.inbox_visible(i))
+                .map(|i| i.title.clone())
+                .collect();
+            assert!(visible.contains(&"普通未读".to_string()));
+            assert!(visible.contains(&"逾期提醒".to_string()));
+            assert!(!visible.contains(&"已读通知".to_string()));
+
+            this.filters.clear();
+            this.filters.insert("inbox-overdue".into());
+            let visible: Vec<String> = this
+                .inbox
+                .iter()
+                .filter(|i| this.inbox_visible(i))
+                .map(|i| i.title.clone())
+                .collect();
+            assert_eq!(visible, vec!["逾期提醒".to_string()]);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 评论能在详情里删除(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("评论任务")).unwrap();

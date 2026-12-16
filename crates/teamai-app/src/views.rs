@@ -817,6 +817,19 @@ impl Workbench {
                 rows.push(self.side_filter_row(p, "全部", false, "all", self.inbox.len() as i64, cx));
                 let unread = self.inbox.iter().filter(|i| i.is_unread()).count() as i64;
                 rows.push(self.side_filter_row(p, "未读", false, "unread", unread, cx));
+                let overdue = self
+                    .inbox
+                    .iter()
+                    .filter(|i| i.kind == teamai_core::collab::InboxKind::Overdue)
+                    .count() as i64;
+                rows.push(self.side_filter_row(
+                    p,
+                    "逾期",
+                    false,
+                    "inbox-overdue",
+                    overdue,
+                    cx,
+                ));
                 groups.push(self.side_group(p, "收件箱", rows, cx));
             }
             View::Chat => {
@@ -2474,6 +2487,9 @@ impl Workbench {
     fn render_inbox(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
         for item in &self.inbox {
+            if !self.inbox_visible(item) {
+                continue;
+            }
             let unread = item.is_unread();
             let id = item.id;
             let issue = item.issue_id;
@@ -2545,7 +2561,11 @@ impl Workbench {
                     .py(px(ui::SP_5))
                     .text_sm()
                     .text_color(p.text_3)
-                    .child("（收件箱是空的）")
+                    .child(if self.inbox.is_empty() {
+                        "（收件箱是空的）"
+                    } else {
+                        "（没有符合条件的通知）"
+                    })
                     .into_any_element());
         }
 

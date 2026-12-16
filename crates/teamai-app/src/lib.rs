@@ -2959,6 +2959,19 @@ impl Workbench {
         !closed && due < teamai_core::time::now_ms()
     }
 
+    /// 收件箱侧栏筛选：未读 / 逾期。
+    pub(crate) fn inbox_visible(&self, item: &teamai_core::collab::InboxItem) -> bool {
+        if self.filters.contains("unread") && !item.is_unread() {
+            return false;
+        }
+        if self.filters.contains("inbox-overdue")
+            && item.kind != teamai_core::collab::InboxKind::Overdue
+        {
+            return false;
+        }
+        true
+    }
+
     /// 卡片右下角的相对时间。
     pub(crate) fn issue_time(&self, issue: &Issue) -> String {
         teamai_core::time::humanize(issue.updated_at, teamai_core::time::now_ms())
