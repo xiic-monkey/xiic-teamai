@@ -514,6 +514,49 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 println!("\n{}", issue.body.trim());
             }
 
+            let children = ctx.issue_children(issue.id).unwrap_or_default();
+            if !children.is_empty() {
+                println!("\n子任务：");
+                for child in &children {
+                    println!(
+                        "  {}  {}  {}",
+                        lookup.issue_key(child),
+                        child.title,
+                        lookup.state(child.state_id)
+                    );
+                }
+            }
+            let blockers = ctx.open_blockers(issue.id).unwrap_or_default();
+            if !blockers.is_empty() {
+                println!("\n未完成阻塞：");
+                for id in blockers {
+                    match ctx.issue(id) {
+                        Ok(peer) => println!("  {}  {}", lookup.issue_key(&peer), peer.title),
+                        Err(_) => println!("  {id}"),
+                    }
+                }
+            }
+            let relations = ctx.issue_relations(issue.id).unwrap_or_default();
+            if !relations.is_empty() {
+                println!("\n关联：");
+                for rel in &relations {
+                    let peer_id = if rel.from == issue.id {
+                        rel.to
+                    } else {
+                        rel.from
+                    };
+                    match ctx.issue(peer_id) {
+                        Ok(peer) => println!(
+                            "  {}  {}  {}",
+                            rel.kind.label(),
+                            lookup.issue_key(&peer),
+                            peer.title
+                        ),
+                        Err(_) => println!("  {}  {peer_id}", rel.kind.label()),
+                    }
+                }
+            }
+
             let runs = ctx.runs(issue.id, 5)?;
             if !runs.is_empty() {
                 println!("\n运行：");
