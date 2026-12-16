@@ -1324,6 +1324,13 @@ impl Ctx {
         }
     }
 
+    pub fn unread_count_filtered(&self, kind: Option<&str>) -> CliResult<i64> {
+        match self {
+            Self::Local(t) => Ok(t.unread_count_filtered(kind)?),
+            Self::Remote(r) => r.unread_count_filtered(kind),
+        }
+    }
+
     pub fn mark_inbox_kinds_read(
         &self,
         kinds: &[teamai_core::collab::InboxKind],

@@ -2614,6 +2614,11 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
     }
     let args = Args::new(raw);
     let kind_raw = args.opt("--kind");
+    if args.has("--count") {
+        let n = ctx.unread_count_filtered(kind_raw.as_deref())?;
+        println!("{n}");
+        return Ok(());
+    }
     if args.has("--read-all") {
         let n = match kind_raw {
             Some(raw) => {
@@ -3071,7 +3076,7 @@ fn print_help() {
   chat rename <会话id> <新标题>
   chat rm <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
-  inbox [--unread] [--kind overdue,run_finished] [--limit N] | inbox read <收件箱id> | inbox --read-all [--kind overdue,run_finished]
+  inbox [--unread] [--kind overdue,run_finished] [--limit N] | inbox --count [--kind overdue,run_finished] | inbox read <收件箱id> | inbox --read-all [--kind overdue,run_finished]
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY> [--run 运行id]        打印最近一次或指定运行的日志
   usage [--by-agent | --by-issue [--limit N]]

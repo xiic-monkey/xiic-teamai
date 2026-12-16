@@ -191,6 +191,7 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["chat", "rm", temp.as_str()], &mut runs, &mut ids);
 
     take(backend, &["inbox", "--unread"], &mut runs, &mut ids);
+    take(backend, &["inbox", "--count"], &mut runs, &mut ids);
     take(backend, &["usage"], &mut runs, &mut ids);
     // 管理对象：两种后端都应可用
     take(backend, &["agent", "new", "小码", "--provider", "mcode", "--concurrency", "5"], &mut runs, &mut ids);

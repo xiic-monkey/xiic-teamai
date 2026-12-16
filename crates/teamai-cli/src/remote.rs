@@ -1226,6 +1226,22 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn unread_count_filtered(&self, kind: Option<&str>) -> CliResult<i64> {
+        let fut = async {
+            let mut req = self.auth(
+                self.client
+                    .get(self.url("/api/inbox/unread_count")),
+            );
+            if let Some(kind) = kind {
+                req = req.query(&[("kind", kind)]);
+            }
+            let res = req.send().await?;
+            let payload: Value = Self::decode(res).await?;
+            Ok(payload["count"].as_i64().unwrap_or(0))
+        };
+        self.block(fut)
+    }
+
     pub fn mark_inbox_kinds_read(
         &self,
         kinds: &[teamai_core::collab::InboxKind],
