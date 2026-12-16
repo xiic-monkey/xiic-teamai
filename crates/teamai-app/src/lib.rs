@@ -58,6 +58,7 @@ pub enum View {
     Board,
     Inbox,
     Chat,
+    Search,
     Agents,
     Settings,
 }
@@ -68,6 +69,7 @@ impl View {
             Self::Board => "看板",
             Self::Inbox => "收件箱",
             Self::Chat => "聊天",
+            Self::Search => "搜索",
             Self::Agents => "智能体",
             Self::Settings => "设置",
         }
@@ -392,6 +394,8 @@ pub struct Workbench {
     pub(crate) subtasks: Vec<Issue>,
     /// 顶栏搜索框。
     pub(crate) search_box: Option<Entity<InputState>>,
+    pub(crate) global_search_box: Option<Entity<InputState>>,
+    pub(crate) global_search_results: Option<teamai_service::SearchResults>,
     /// 每个会话的消息条数（侧边栏要显示）。
     pub(crate) thread_counts: std::collections::HashMap<ChatThreadId, usize>,
 
@@ -456,6 +460,8 @@ impl Workbench {
             detail_tab: DetailTab::Detail,
             filters: std::collections::HashSet::new(),
             search_box: None,
+            global_search_box: None,
+            global_search_results: None,
             thread_counts: std::collections::HashMap::new(),
             members: Vec::new(),
             labels: Vec::new(),
@@ -698,6 +704,11 @@ impl Workbench {
         if self.search_box.is_none() {
             self.search_box = Some(cx.new(|cx| {
                 InputState::new(window, cx).placeholder("搜索任务、编号、描述…")
+            }));
+        }
+        if self.global_search_box.is_none() {
+            self.global_search_box = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("全局搜索任务、评论、文档、聊天…")
             }));
         }
         if self.comment_box.is_none() {
@@ -1406,6 +1417,36 @@ impl Workbench {
             )),
             Err(e) => self.say(format!("同步项目文档失败：{e}")),
         }
+        self.reload();
+        cx.notify();
+    }
+
+    pub(crate) fn run_global_search(&mut self, cx: &mut Context<Self>) {
+        let query = Self::read_input(&self.global_search_box, cx, |s| s.value().to_string());
+        let query = query.trim().to_string();
+        if query.is_empty() {
+            self.global_search_results = None;
+            self.say("请输入搜索关键词");
+            cx.notify();
+            return;
+        }
+        match self.team.search(&query, 20) {
+            Ok(results) => {
+                self.say(format!("搜索到 {} 条结果", results.total));
+                self.global_search_results = Some(results);
+            }
+            Err(e) => self.say(format!("搜索失败：{e}")),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_search_issue(&mut self, id: IssueId, cx: &mut Context<Self>) {
+        self.view = View::Board;
+        self.selected = Some(id);
+        self.confirm_delete = None;
+        self.logs.clear();
+        self.last_log_seq = 0;
+        self.follow_tail = true;
         self.reload();
         cx.notify();
     }

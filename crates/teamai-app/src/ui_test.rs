@@ -124,11 +124,12 @@ fn 点导航栏能切视图(cx: &mut TestAppContext) {
     let (_team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);
 
-    let 用例: [(usize, View); 4] = [
+    let 用例: [(usize, View); 5] = [
         (1, View::Inbox),
         (2, View::Chat),
-        (3, View::Agents),
-        (4, View::Settings),
+        (3, View::Search),
+        (4, View::Agents),
+        (5, View::Settings),
     ];
 
     for (序号, 期望) in 用例 {
@@ -159,7 +160,7 @@ fn 切到设置能看到各个分区(cx: &mut TestAppContext) {
     let (_team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);
 
-    let (x, y) = 导航项坐标(4);
+    let (x, y) = 导航项坐标(5);
     vcx.simulate_click(point(px(x), px(y)), Modifiers::default());
     重画(&mut vcx);
     assert_eq!(vcx.update(|_, cx| wb.read(cx).view), View::Settings);
@@ -1878,6 +1879,57 @@ fn 任务详情能改项目并重新编号(cx: &mut TestAppContext) {
     });
     let cleared = team.issue(issue.id).unwrap();
     assert!(cleared.project_id.is_none());
+}
+
+#[gpui_kit::test]
+fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("搜索登录问题")).unwrap();
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    team.create_project_doc(teamai_core::project::ProjectDoc::new(
+        project.id,
+        "登录配置",
+        "说明文档",
+    ))
+    .unwrap();
+    let thread = team.create_thread("登录会话").unwrap();
+    team.send_message(thread.id, "登录失败").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.view = View::Search;
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            if let Some(input) = this.global_search_box.clone() {
+                input.update(cx, |state, cx| state.set_value("登录", window, cx));
+            }
+            this.run_global_search(cx);
+        });
+    });
+    重画(&mut vcx);
+    let results = vcx
+        .update(|_, cx| wb.read(cx).global_search_results.clone())
+        .expect("应执行过搜索");
+    assert_eq!(results.total, 3);
+    assert_eq!(results.issues[0].issue.title, "搜索登录问题");
+    assert_eq!(results.docs[0].doc.title, "登录配置");
+    assert_eq!(results.chat_messages[0].message.body, "登录失败");
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_search_issue(issue.id, cx);
+        });
+    });
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).view), View::Board);
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).selected),
+        Some(issue.id)
+    );
 }
 
 #[gpui_kit::test]

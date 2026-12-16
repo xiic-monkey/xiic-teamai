@@ -198,6 +198,7 @@ impl Workbench {
             View::Board => self.render_board(&p, cx),
             View::Inbox => self.render_inbox(&p, cx),
             View::Chat => self.render_chat(&p, cx),
+            View::Search => self.render_search(&p, cx),
             View::Agents => self.render_agents(&p, cx),
             View::Settings => self.render_settings(&p, cx),
         };
@@ -559,10 +560,11 @@ impl Workbench {
     // ------------------------------------------------------------ 导航栏
 
     fn render_rail(&self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let items: [(IconName, View, &str); 5] = [
+        let items: [(IconName, View, &str); 6] = [
             (IconName::LayoutDashboard, View::Board, "看板"),
             (IconName::Inbox, View::Inbox, "收件箱"),
             (IconName::MessageSquare, View::Chat, "聊天"),
+            (IconName::Search, View::Search, "搜索"),
             (IconName::Bot, View::Agents, "智能体"),
             (IconName::SlidersHorizontal, View::Settings, "设置"),
         ];
@@ -835,6 +837,18 @@ impl Workbench {
                 }
                 groups.push(self.side_group(p, "会话", rows, cx));
             }
+            View::Search => {
+                groups.push(self.side_group(
+                    p,
+                    "全局搜索",
+                    vec![div()
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child("在顶部输入关键词，搜索任务、评论、项目文档与聊天消息")
+                        .into_any_element()],
+                    cx,
+                ));
+            }
             View::Agents => {
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 for a in &self.agents {
@@ -1030,6 +1044,7 @@ impl Workbench {
             View::Board => format!("{} 个任务", self.issues.len()),
             View::Inbox => format!("未读 {}", self.unread),
             View::Chat => "与团队和智能体的对话".to_string(),
+            View::Search => "任务、评论、项目文档与聊天消息".to_string(),
             View::Agents => format!("{} 个智能体", self.agents.len()),
             View::Settings => "工作区、运行时与偏好".to_string(),
         };
@@ -1063,6 +1078,39 @@ impl Workbench {
                         .border_color(p.line)
                         .child(icon(IconName::Search, p.text_3, 14.))
                         .child(TextInput::new(&state).w_full()),
+                );
+            }
+        }
+        if self.view == View::Search {
+            if let Some(state) = self.global_search_box.clone() {
+                left = left.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .child(
+                            div()
+                                .w(px(360.))
+                                .h(px(ui::INPUT_H))
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .px(px(ui::SP_3))
+                                .rounded(px(6.))
+                                .bg(p.panel)
+                                .border_1()
+                                .border_color(p.line)
+                                .child(icon(IconName::Search, p.text_3, 14.))
+                                .child(TextInput::new(&state).w_full()),
+                        )
+                        .child(
+                            Button::new("btn-global-search")
+                                .primary()
+                                .label("搜索")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.run_global_search(cx);
+                                })),
+                        ),
                 );
             }
         }
@@ -2768,6 +2816,223 @@ impl Workbench {
     }
 
     // ------------------------------------------------------------ 智能体
+
+    fn render_search(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(results) = self.global_search_results.clone() else {
+            return div()
+                .flex_1()
+                .p(px(ui::SP_6))
+                .text_sm()
+                .text_color(p.text_3)
+                .child("在顶部输入关键词并点击「搜索」，查找任务、评论、项目文档和聊天消息")
+                .into_any_element();
+        };
+        let mut blocks: Vec<gpui_kit::AnyElement> = Vec::new();
+        blocks.push(
+            div()
+                .text_sm()
+                .text_color(p.text_2)
+                .child(format!(
+                    "找到 {} 条与「{}」相关的结果",
+                    results.total, results.query
+                ))
+                .into_any_element(),
+        );
+        if results.total == 0 {
+            blocks.push(
+                div()
+                    .text_sm()
+                    .text_color(p.text_3)
+                    .child("换个关键词试试")
+                    .into_any_element(),
+            );
+        }
+        if !results.issues.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("任务（{}）", results.issues.len())),
+                );
+            for hit in results.issues {
+                let id = hit.issue.id;
+                section = section.child(
+                    div()
+                        .id(ElementId::from(format!("search-issue-{}", id)))
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_3))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.open_search_issue(id, cx);
+                        }))
+                        .child(div().text_xs().text_color(p.accent).child(hit.key))
+                        .child(div().text_sm().text_color(p.text).child(hit.issue.title)),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
+        if !results.docs.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("项目文档（{}）", results.docs.len())),
+                );
+            for hit in results.docs {
+                let preview: String = hit
+                    .doc
+                    .body
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(80)
+                    .collect();
+                section = section.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.accent)
+                                        .child(hit.project_key),
+                                )
+                                .child(div().text_sm().text_color(p.text).child(hit.doc.title)),
+                        )
+                        .child(div().text_xs().text_color(p.text_3).child(preview)),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
+        if !results.chat_messages.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("聊天（{}）", results.chat_messages.len())),
+                );
+            for hit in results.chat_messages {
+                let tid = hit.thread_id;
+                let preview: String = hit.message.body.chars().take(120).collect();
+                section = section.child(
+                    div()
+                        .id(ElementId::from(format!("search-chat-{}", hit.message.id)))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.view = View::Chat;
+                            this.open_thread(tid, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.accent)
+                                .child(hit.thread_title),
+                        )
+                        .child(div().text_sm().text_color(p.text_2).child(preview)),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
+        if !results.comments.is_empty() {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(p.text_3)
+                        .child(format!("评论（{}）", results.comments.len())),
+                );
+            for hit in results.comments {
+                let preview: String = hit.comment.body.chars().take(120).collect();
+                section = section.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.accent)
+                                        .child(hit.issue_key),
+                                )
+                                .child(div().text_xs().text_color(p.text_3).child(hit.issue_title)),
+                        )
+                        .child(div().text_sm().text_color(p.text_2).child(preview)),
+                );
+            }
+            blocks.push(section.into_any_element());
+        }
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_4))
+            .px(px(ui::SP_6))
+            .py(px(ui::SP_5))
+            .children(blocks)
+            .into_any_element()
+    }
 
     fn render_agents(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let mut cards: Vec<gpui_kit::AnyElement> = Vec::new();
