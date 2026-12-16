@@ -6,14 +6,16 @@
 //! 传输用 MCP 的 stdio 约定：一行一条 JSON-RPC 消息。协议实现是手写的，
 //! 只依赖 `serde_json`：MCP 在这条链路上要的东西很少，引一个 SDK 反而更难对齐版本。
 
-#![recursion_limit = "512"]
+#![recursion_limit = "1024"]
 
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
+use teamai_core::automation::{Autopilot, TriggerKind};
 use teamai_core::integration::{PullRequest, PullRequestStatus};
 use teamai_core::issue::{IssuePriority, RelationKind};
 use teamai_core::org::Role;
+use teamai_core::project::Project;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team};
 use teamai_store::IssueFilter;
@@ -133,6 +135,14 @@ impl McpServer {
             "teamai_member_token_create" => self.member_token_create(args),
             "teamai_member_token_remove" => self.member_token_remove(args),
             "teamai_autopilot_fires" => self.autopilot_fires(args),
+            "teamai_autopilot_list" => self.autopilot_list(),
+            "teamai_autopilot_create" => self.autopilot_create(args),
+            "teamai_autopilot_update" => self.autopilot_update(args),
+            "teamai_autopilot_delete" => self.autopilot_delete(args),
+            "teamai_autopilot_fire" => self.autopilot_fire(args),
+            "teamai_project_create" => self.project_create(args),
+            "teamai_project_update" => self.project_update(args),
+            "teamai_project_delete" => self.project_delete(args),
             "teamai_workspace_info" => self.workspace_info(),
             "teamai_workspace_update" => self.workspace_update(args),
             "teamai_workspace_list" => self.workspace_list(),
@@ -1046,6 +1056,306 @@ impl McpServer {
         }))
     }
 
+    fn autopilot_json(&self, a: &Autopilot) -> Value {
+        json!({
+            "id": a.id.to_string(),
+            "name": a.name,
+            "prompt": a.prompt,
+            "trigger": a.trigger.label(),
+            "cron_expr": a.cron_expr,
+            "webhook_secret": a.webhook_secret,
+            "project_id": a.project_id.map(|p| p.to_string()),
+            "agent_id": a.agent_id.map(|x| x.to_string()),
+            "squad_id": a.squad_id.map(|s| s.to_string()),
+            "enabled": a.enabled,
+            "last_run_at": a.last_run_at,
+            "next_run_at": a.next_run_at,
+        })
+    }
+
+    fn autopilot_list(&self) -> Result<Value, String> {
+        let autos = self.team.autopilots().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = autos.iter().map(|a| self.autopilot_json(a)).collect();
+        Ok(json!({ "count": rows.len(), "autopilots": rows }))
+    }
+
+    fn autopilot_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let prompt = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .ok_or("必须给 prompt")?;
+        let mut auto = Autopilot::new(self.team.workspace().id, name.trim(), prompt.trim());
+        if let Some(cron) = args.get("cron").and_then(Value::as_str) {
+            if !cron.trim().is_empty() {
+                auto.trigger = TriggerKind::Cron;
+                auto.cron_expr = Some(cron.trim().to_string());
+            }
+        }
+        if args.get("webhook").and_then(Value::as_bool) == Some(true) {
+            auto.trigger = TriggerKind::Webhook;
+        }
+        if let Some(trigger) = args.get("trigger").and_then(Value::as_str) {
+            auto.trigger = match trigger.trim().to_ascii_lowercase().as_str() {
+                "manual" => TriggerKind::Manual,
+                "cron" => TriggerKind::Cron,
+                "webhook" => TriggerKind::Webhook,
+                other => return Err(format!("未知 trigger：{other}（manual/cron/webhook）")),
+            };
+        }
+        if let Some(raw) = args
+            .get("project")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            auto.project_id = Some(self.find_project(raw)?.id);
+        }
+        if let Some(raw) = args
+            .get("agent")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            auto.agent_id = Some(self.find_agent(raw)?.id);
+        }
+        if let Some(raw) = args
+            .get("squad")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            auto.squad_id = Some(self.find_squad(raw)?.id);
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            auto.enabled = enabled;
+        }
+        if let Some(secret) = args.get("webhook_secret").and_then(Value::as_str) {
+            auto.webhook_secret = Some(secret.to_string());
+        }
+        let auto = self
+            .team
+            .create_autopilot(auto)
+            .map_err(|e| e.to_string())?;
+        Ok(self.autopilot_json(&auto))
+    }
+
+    fn autopilot_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("autopilot")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 autopilot（编号或名字）")?;
+        let mut auto = self.find_autopilot(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            auto.name = name.to_string();
+        }
+        if let Some(prompt) = args.get("prompt").and_then(Value::as_str) {
+            auto.prompt = prompt.to_string();
+        }
+        if let Some(enabled) = args.get("enabled").and_then(Value::as_bool) {
+            auto.enabled = enabled;
+        }
+        if let Some(value) = args.get("cron") {
+            match value {
+                Value::Null => auto.cron_expr = None,
+                Value::String(s) if s.trim().is_empty() => auto.cron_expr = None,
+                Value::String(s) => {
+                    auto.cron_expr = Some(s.trim().to_string());
+                    if args.get("trigger").is_none()
+                        && args.get("webhook").and_then(Value::as_bool) != Some(true)
+                    {
+                        auto.trigger = TriggerKind::Cron;
+                    }
+                }
+                _ => return Err("cron 必须是字符串或 null".into()),
+            }
+        }
+        if let Some(trigger) = args.get("trigger").and_then(Value::as_str) {
+            auto.trigger = match trigger.trim().to_ascii_lowercase().as_str() {
+                "manual" => TriggerKind::Manual,
+                "cron" => TriggerKind::Cron,
+                "webhook" => TriggerKind::Webhook,
+                other => return Err(format!("未知 trigger：{other}（manual/cron/webhook）")),
+            };
+        }
+        if args.get("webhook").and_then(Value::as_bool) == Some(true) {
+            auto.trigger = TriggerKind::Webhook;
+        }
+        if let Some(value) = args.get("project_id").or_else(|| args.get("project")) {
+            auto.project_id = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() || s.trim() == "none" => None,
+                Value::String(s) => Some(self.find_project(s)?.id),
+                _ => return Err("project 必须是项目短码/名字或 null".into()),
+            };
+        }
+        if let Some(value) = args.get("agent") {
+            auto.agent_id = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() || s.trim() == "none" => None,
+                Value::String(s) => Some(self.find_agent(s)?.id),
+                _ => return Err("agent 必须是智能体名字/编号或 null".into()),
+            };
+        }
+        if let Some(value) = args.get("squad") {
+            auto.squad_id = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() || s.trim() == "none" => None,
+                Value::String(s) => Some(self.find_squad(s)?.id),
+                _ => return Err("squad 必须是小队名字/编号或 null".into()),
+            };
+        }
+        if let Some(secret) = args.get("webhook_secret").and_then(Value::as_str) {
+            auto.webhook_secret = Some(secret.to_string());
+        }
+        let auto = self
+            .team
+            .update_autopilot(auto)
+            .map_err(|e| e.to_string())?;
+        Ok(self.autopilot_json(&auto))
+    }
+
+    fn autopilot_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("autopilot")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 autopilot（编号或名字）")?;
+        let auto = self.find_autopilot(raw)?;
+        self.team
+            .delete_autopilot(auto.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": auto.id.to_string(), "name": auto.name, "deleted": true }))
+    }
+
+    fn autopilot_fire(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("autopilot")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 autopilot（编号或名字）")?;
+        let auto = self.find_autopilot(raw)?;
+        let issue = self
+            .team
+            .fire_autopilot(auto.id)
+            .map_err(|e| e.to_string())?;
+        let issue_json = match issue {
+            Some(id) => {
+                let issue = self.team.issue(id).map_err(|e| e.to_string())?;
+                json!({
+                    "id": id.to_string(),
+                    "key": self.key_of(issue.project_id, issue.number),
+                    "title": issue.title,
+                })
+            }
+            None => Value::Null,
+        };
+        Ok(json!({
+            "autopilot": auto.id.to_string(),
+            "fired": true,
+            "issue": issue_json,
+        }))
+    }
+
+    fn project_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let key = args
+            .get("key")
+            .and_then(Value::as_str)
+            .ok_or("必须给 key（项目短码）")?;
+        let mut project = Project::new(self.team.workspace().id, name.trim(), key.trim());
+        if let Some(desc) = args.get("description").and_then(Value::as_str) {
+            project.description = desc.to_string();
+        }
+        if let Some(url) = args.get("repo_url").and_then(Value::as_str) {
+            project.repo_url = if url.trim().is_empty() {
+                None
+            } else {
+                Some(url.to_string())
+            };
+        }
+        if let Some(branch) = args.get("default_branch").and_then(Value::as_str) {
+            project.default_branch = branch.to_string();
+        }
+        let project = self
+            .team
+            .create_project(project)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": project.id.to_string(),
+            "name": project.name,
+            "key": project.key,
+            "description": project.description,
+            "repo_url": project.repo_url,
+            "vcs": project.vcs.label(),
+            "default_branch": project.default_branch,
+        }))
+    }
+
+    fn project_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("project")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 project（短码、名字或编号）")?;
+        let mut project = self.find_project(raw)?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            project.name = name.to_string();
+        }
+        if let Some(key) = args.get("key").and_then(Value::as_str) {
+            project.key = key.to_string();
+        }
+        if let Some(desc) = args.get("description").and_then(Value::as_str) {
+            project.description = desc.to_string();
+        }
+        if let Some(value) = args.get("repo_url") {
+            project.repo_url = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.to_string()),
+                _ => return Err("repo_url 必须是字符串或 null".into()),
+            };
+        }
+        if let Some(branch) = args.get("default_branch").and_then(Value::as_str) {
+            project.default_branch = branch.to_string();
+        }
+        let project = self
+            .team
+            .update_project(project)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": project.id.to_string(),
+            "name": project.name,
+            "key": project.key,
+            "description": project.description,
+            "repo_url": project.repo_url,
+            "vcs": project.vcs.label(),
+            "default_branch": project.default_branch,
+            "updated": true,
+        }))
+    }
+
+    fn project_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("project")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 project（短码、名字或编号）")?;
+        let project = self.find_project(raw)?;
+        self.team
+            .delete_project(project.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": project.id.to_string(),
+            "key": project.key,
+            "deleted": true,
+        }))
+    }
+
     fn issue_pr_add(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let provider = args
@@ -1597,6 +1907,20 @@ impl McpServer {
             .ok_or_else(|| format!("找不到智能体「{text}」，现有：{}", names.join(" / ")))
     }
 
+    fn find_autopilot(&self, text: &str) -> Result<Autopilot, String> {
+        let autos = self.team.autopilots().map_err(|e| e.to_string())?;
+        if let Ok(id) = text.parse::<teamai_core::ids::AutopilotId>()
+            && let Some(a) = autos.iter().find(|a| a.id == id)
+        {
+            return Ok(a.clone());
+        }
+        let names: Vec<String> = autos.iter().map(|a| a.name.clone()).collect();
+        autos
+            .into_iter()
+            .find(|a| a.name == text || a.name.eq_ignore_ascii_case(text))
+            .ok_or_else(|| format!("找不到 Autopilot「{text}」，现有：{}", names.join(" / ")))
+    }
+
     fn find_squad(&self, text: &str) -> Result<teamai_core::org::Squad, String> {
         let squads = self.team.squads().map_err(|e| e.to_string())?;
         if let Ok(id) = text.parse::<teamai_core::ids::SquadId>()
@@ -1890,6 +2214,46 @@ fn tool_list() -> Value {
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
+            "name": "teamai_project_create",
+            "description": "新建项目：名字、短码，可选描述/仓库地址/默认分支（自动推断 VCS）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "key": {"type": "string", "description": "项目短码，如 TEAM"},
+                    "description": {"type": "string"},
+                    "repo_url": {"type": "string"},
+                    "default_branch": {"type": "string"}
+                },
+                "required": ["name", "key"]
+            }
+        },
+        {
+            "name": "teamai_project_update",
+            "description": "修改项目；repo_url 传 null 或空串可清空，并按仓库地址重新推断 VCS。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或编号"},
+                    "name": {"type": "string"},
+                    "key": {"type": "string"},
+                    "description": {"type": "string"},
+                    "repo_url": {"type": ["string", "null"]},
+                    "default_branch": {"type": "string"}
+                },
+                "required": ["project"]
+            }
+        },
+        {
+            "name": "teamai_project_delete",
+            "description": "删除项目（项目下任务退回无项目，不会连带删除任务）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"project": {"type": "string"}},
+                "required": ["project"]
+            }
+        },
+        {
             "name": "teamai_project_doc_list",
             "description": "列出项目的上下文文档。派发任务时这些文档会自动拼进 Agent 提示词。",
             "inputSchema": {
@@ -2158,6 +2522,70 @@ fn tool_list() -> Value {
                     "autopilot": {"type": "string", "description": "Autopilot 编号或名字"},
                     "limit": {"type": "integer", "description": "最多返回条数，默认 20"}
                 },
+                "required": ["autopilot"]
+            }
+        },
+        {
+            "name": "teamai_autopilot_list",
+            "description": "列出工作区全部 Autopilot（触发方式、cron、启用状态、下次/上次运行）。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_autopilot_create",
+            "description": "新建 Autopilot：cron 定时、webhook 触发或手动触发。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "cron": {"type": "string", "description": "5 段 cron，如 0 9 * * *"},
+                    "webhook": {"type": "boolean"},
+                    "trigger": {"type": "string", "description": "manual/cron/webhook，可选"},
+                    "project": {"type": "string", "description": "项目短码/名字，可选"},
+                    "agent": {"type": "string", "description": "派给哪个智能体，可选"},
+                    "squad": {"type": "string", "description": "挂给哪个小队，可选"},
+                    "enabled": {"type": "boolean"},
+                    "webhook_secret": {"type": "string", "description": "留空自动生成"}
+                },
+                "required": ["name", "prompt"]
+            }
+        },
+        {
+            "name": "teamai_autopilot_update",
+            "description": "修改 Autopilot 的名字、提示词、触发方式、项目/智能体/小队、启用状态；传 null 清除可选字段。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "autopilot": {"type": "string", "description": "Autopilot 编号或名字"},
+                    "name": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "cron": {"type": ["string", "null"]},
+                    "trigger": {"type": "string"},
+                    "webhook": {"type": "boolean"},
+                    "project": {"type": ["string", "null"]},
+                    "agent": {"type": ["string", "null"]},
+                    "squad": {"type": ["string", "null"]},
+                    "enabled": {"type": "boolean"},
+                    "webhook_secret": {"type": "string"}
+                },
+                "required": ["autopilot"]
+            }
+        },
+        {
+            "name": "teamai_autopilot_delete",
+            "description": "删除一个 Autopilot。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"autopilot": {"type": "string"}},
+                "required": ["autopilot"]
+            }
+        },
+        {
+            "name": "teamai_autopilot_fire",
+            "description": "立刻触发一次 Autopilot，创建任务并派发。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"autopilot": {"type": "string"}},
                 "required": ["autopilot"]
             }
         },

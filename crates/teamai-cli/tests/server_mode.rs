@@ -70,6 +70,35 @@ fn scrub(text: &str, ids: &[String]) -> String {
             out = out.replace(id.as_str(), "<id>");
         }
     }
+    scrub_times(&out)
+}
+
+/// 把 `YYYY-MM-DD HH:MM` 统一成 `<time>`。
+/// 本地与远程是先后执行的，跨分钟边界时 Autopilot 自动生成的标题时间会不同。
+fn scrub_times(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let shaped = i + 16 <= bytes.len()
+            && bytes[i..i + 4].iter().all(u8::is_ascii_digit)
+            && bytes[i + 4] == b'-'
+            && bytes[i + 5..i + 7].iter().all(u8::is_ascii_digit)
+            && bytes[i + 7] == b'-'
+            && bytes[i + 8..i + 10].iter().all(u8::is_ascii_digit)
+            && bytes[i + 10] == b' '
+            && bytes[i + 11..i + 13].iter().all(u8::is_ascii_digit)
+            && bytes[i + 13] == b':'
+            && bytes[i + 14..i + 16].iter().all(u8::is_ascii_digit);
+        if shaped {
+            out.push_str("<time>");
+            i += 16;
+        } else {
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
     out
 }
 

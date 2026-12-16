@@ -140,6 +140,14 @@ fn 工具清单覆盖读写与排障() {
         "teamai_workspace_list",
         "teamai_workspace_switch",
         "teamai_events",
+        "teamai_autopilot_list",
+        "teamai_autopilot_create",
+        "teamai_autopilot_update",
+        "teamai_autopilot_delete",
+        "teamai_autopilot_fire",
+        "teamai_project_create",
+        "teamai_project_update",
+        "teamai_project_delete",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -900,4 +908,150 @@ fn 审计事件工具() {
             .iter()
             .all(|e| e["issue_id"].is_string())
     );
+}
+
+#[test]
+fn 自动驾驶管理工具() {
+    let (team, server) = fixture("autopilot-manage");
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .unwrap();
+    let created = call(
+        &server,
+        "teamai_autopilot_create",
+        json!({
+            "name": "巡检",
+            "prompt": "检查构建",
+            "cron": "0 9 * * *",
+            "project": "MAIN",
+            "agent": "小码"
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["trigger"], "定时");
+    assert_eq!(created["agent_id"], agent.id.to_string());
+    assert!(created["next_run_at"].is_number());
+
+    let listed = call(&server, "teamai_autopilot_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+
+    let updated = call(
+        &server,
+        "teamai_autopilot_update",
+        json!({"autopilot": "巡检", "name": "每日巡检", "enabled": false}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "每日巡检");
+    assert_eq!(updated["enabled"], false);
+
+    let disabled_fire = call(
+        &server,
+        "teamai_autopilot_fire",
+        json!({"autopilot": "每日巡检"}),
+    );
+    assert_eq!(disabled_fire["isError"], true, "停用的 Autopilot 不能触发");
+
+    let enabled = call(
+        &server,
+        "teamai_autopilot_update",
+        json!({"autopilot": "每日巡检", "enabled": true, "project": null, "agent": null}),
+    );
+    assert_eq!(enabled["isError"], false, "{}", text_of(&enabled));
+    let enabled: Value = serde_json::from_str(&text_of(&enabled)).unwrap();
+    assert!(enabled["project_id"].is_null());
+    assert!(enabled["agent_id"].is_null());
+
+    let fired = call(
+        &server,
+        "teamai_autopilot_fire",
+        json!({"autopilot": "每日巡检"}),
+    );
+    assert_eq!(fired["isError"], false, "{}", text_of(&fired));
+    let fired: Value = serde_json::from_str(&text_of(&fired)).unwrap();
+    assert_eq!(fired["issue"]["key"], "#1");
+
+    let deleted = call(
+        &server,
+        "teamai_autopilot_delete",
+        json!({"autopilot": "每日巡检"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_autopilot_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 项目管理工具() {
+    let (_team, server) = fixture("project-manage");
+    let created = call(
+        &server,
+        "teamai_project_create",
+        json!({
+            "name": "后端",
+            "key": "API",
+            "description": "服务端仓库",
+            "repo_url": "https://github.com/acme/api",
+            "default_branch": "dev"
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["key"], "API");
+    assert_eq!(created["vcs"], "GitHub");
+    assert_eq!(created["default_branch"], "dev");
+
+    let updated = call(
+        &server,
+        "teamai_project_update",
+        json!({
+            "project": "API",
+            "description": "新说明",
+            "repo_url": "https://gitlab.com/acme/api",
+            "default_branch": "release"
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["vcs"], "GitLab");
+    assert_eq!(updated["description"], "新说明");
+    assert_eq!(updated["default_branch"], "release");
+
+    let listed = call(&server, "teamai_project_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert!(listed["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["key"] == "API"));
+
+    let cleared = call(
+        &server,
+        "teamai_project_update",
+        json!({"project": "API", "repo_url": null}),
+    );
+    let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
+    assert!(cleared["repo_url"].is_null());
+    assert_eq!(cleared["vcs"], "无");
+
+    let deleted = call(
+        &server,
+        "teamai_project_delete",
+        json!({"project": "API"}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_project_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert!(listed["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["key"] != "API"));
 }

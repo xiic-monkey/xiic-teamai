@@ -150,7 +150,7 @@ impl CronExpr {
         let shifted = ms + 8 * 3_600_000;
         let days = shifted.div_euclid(86_400_000);
         let rest = shifted.rem_euclid(86_400_000);
-        let minute = (rest / 60_000) as u32;
+        let minute = ((rest % 3_600_000) / 60_000) as u32;
         let hour = (rest / 3_600_000) as u32;
         let (_, month, day) = crate::time::ymd(shifted);
         // 1970-01-01 是周四
@@ -318,6 +318,14 @@ mod tests {
         let c = parse_cron("0 0 * * *").unwrap();
         let now = 1_700_000_000_000;
         let next = c.next_after(now).unwrap();
+        assert!(next > now);
+    }
+
+    #[test]
+    fn cron_next_after_finds_next_morning_for_current_time() {
+        let c = parse_cron("0 9 * * *").unwrap();
+        let now = now_ms();
+        let next = c.next_after(now).expect("通配日/月的每天早上 9 点应能算出下次时间");
         assert!(next > now);
     }
 
