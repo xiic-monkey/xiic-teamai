@@ -656,8 +656,13 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 &args.pos(0).ok_or("用法：teamai issue move <KEY> <状态>")?,
             )?;
             let target = args.pos(1).ok_or("缺少目标状态")?;
-            let category = parse_category(&target).ok_or_else(|| format!("未知状态：{target}"))?;
-            let moved = ctx.move_issue_to(issue.id, category)?;
+            let state_id = resolve_state_id(ctx, &target)?;
+            let state = ctx
+                .states()?
+                .into_iter()
+                .find(|s| s.id == state_id)
+                .ok_or_else(|| format!("找不到状态列：{target}"))?;
+            let moved = ctx.move_issue_to(issue.id, state.category)?;
             let lookup = ctx.lookup()?;
             println!(
                 "{} → {}",
@@ -2994,7 +2999,7 @@ fn print_help() {
   issue ls [--open] [--overdue] [--unlabeled] [--state 列名|类别] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
-  issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>
+  issue move <KEY> <列名|类别|状态id>
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>
   issue comment-rm <KEY> <评论id>

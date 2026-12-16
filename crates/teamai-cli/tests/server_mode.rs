@@ -644,6 +644,13 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["issue", "show", "PJ-1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["state", "edit", "in_review", "--name", "待验收"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "move", "1", "待验收"], &mut runs, &mut ids);
 
     (runs, ids)
 }
