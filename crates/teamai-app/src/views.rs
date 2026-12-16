@@ -1831,12 +1831,32 @@ impl Workbench {
             );
         }
         if category == Some(StateCategory::InReview) {
+            if let Some(state) = self.review_note.clone() {
+                actions.push(
+                    div()
+                        .w(px(220.))
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full())
+                        .into_any_element(),
+                );
+            }
             actions.push(
                 Button::new("review-approve")
                     .success()
                     .label("通过")
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.review(id, teamai_core::exec::ReviewVerdict::Approved);
+                        this.review(
+                            id,
+                            teamai_core::exec::ReviewVerdict::Approved,
+                            cx,
+                        );
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -1846,7 +1866,11 @@ impl Workbench {
                     .danger()
                     .label("要求修改")
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.review(id, teamai_core::exec::ReviewVerdict::ChangesRequested);
+                        this.review(
+                            id,
+                            teamai_core::exec::ReviewVerdict::ChangesRequested,
+                            cx,
+                        );
                         cx.notify();
                     }))
                     .into_any_element(),

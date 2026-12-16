@@ -411,6 +411,8 @@ pub struct Workbench {
     /// 新建任务时选的小队。
     pub(crate) new_squad: Option<SquadId>,
     pub(crate) comment_box: Option<Entity<TextareaState>>,
+    /// 待评审任务的评审意见输入框。
+    pub(crate) review_note: Option<Entity<InputState>>,
     pub(crate) comments: Vec<Comment>,
     /// 当前选中任务关联的 PR 回链。
     pub(crate) pull_requests: Vec<PullRequest>,
@@ -485,6 +487,7 @@ impl Workbench {
             new_labels: std::collections::HashSet::new(),
             new_squad: None,
             comment_box: None,
+            review_note: None,
             comments: Vec::new(),
             pull_requests: Vec::new(),
             relations: Vec::new(),
@@ -832,6 +835,11 @@ impl Workbench {
                     .placeholder("写评论；写 @名字 会通知到人");
                 state.set_auto_grow(ui::COMMENT_MIN_ROWS, ui::COMMENT_MAX_ROWS, cx);
                 state
+            }));
+        }
+        if self.review_note.is_none() {
+            self.review_note = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("评审意见（可选）")
             }));
         }
     }
@@ -1374,11 +1382,19 @@ impl Workbench {
         self.reload();
     }
 
-    fn review(&mut self, issue_id: IssueId, verdict: teamai_core::exec::ReviewVerdict) {
-        match self.team.submit_review(issue_id, verdict, "") {
+    fn review(
+        &mut self,
+        issue_id: IssueId,
+        verdict: teamai_core::exec::ReviewVerdict,
+        cx: &mut Context<Self>,
+    ) {
+        let body = Self::read_input(&self.review_note, cx, |s| s.value().to_string());
+        let body = body.trim().to_string();
+        match self.team.submit_review(issue_id, verdict, &body) {
             Ok(_) => self.say(format!("评审已提交：{}", verdict.label())),
             Err(e) => self.say(format!("评审失败：{e}")),
         }
+        self.review_note = None;
         self.reload();
     }
 

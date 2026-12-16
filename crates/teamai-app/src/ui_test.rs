@@ -1172,6 +1172,47 @@ fn 任务详情加载评审记录(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情评审可填写意见(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("评审任务")).unwrap();
+    team.move_issue_to(issue.id, teamai_core::workflow::StateCategory::InProgress)
+        .unwrap();
+    team.move_issue_to(issue.id, teamai_core::workflow::StateCategory::InReview)
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.reload_detail();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let input = this.review_note.clone().expect("评审意见输入框");
+            input.update(cx, |state, cx| {
+                state.set_value("同意合并", window, cx);
+            });
+            this.review(
+                issue.id,
+                teamai_core::exec::ReviewVerdict::ChangesRequested,
+                cx,
+            );
+        });
+    });
+    重画(&mut vcx);
+    let reviews = team.reviews(issue.id).unwrap();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].body, "同意合并");
+    assert_eq!(
+        reviews[0].verdict,
+        teamai_core::exec::ReviewVerdict::ChangesRequested
+    );
+}
+
+#[gpui_kit::test]
 fn 任务详情加载运行历史(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("运行历史任务")).unwrap();
