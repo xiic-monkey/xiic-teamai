@@ -47,6 +47,14 @@ fn 逾期任务提醒一次并跳过已关闭和未到期任务() {
     assert_eq!(inbox[0].issue_id, Some(overdue.id));
     assert_eq!(inbox[0].recipient, team.me().id);
     assert!(inbox[0].title.contains("逾期任务"), "{}", inbox[0].title);
+    assert!(team
+        .recent_events(50)
+        .unwrap()
+        .iter()
+        .any(|e| matches!(
+            &e.kind,
+            teamai_core::event::EventKind::OverdueReminder { title, .. } if title == "逾期任务"
+        )));
 
     assert_eq!(team.remind_due_issues().unwrap(), 0, "同一截止日期只提醒一次");
 

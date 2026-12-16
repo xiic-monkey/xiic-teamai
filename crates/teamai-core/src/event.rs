@@ -156,6 +156,11 @@ pub enum EventKind {
         item: InboxItemId,
         kind: InboxKind,
     },
+    OverdueReminder {
+        issue: IssueId,
+        title: String,
+        due_at: i64,
+    },
     AutopilotFired {
         autopilot: AutopilotId,
         issue: Option<IssueId>,
@@ -237,6 +242,7 @@ impl EventKind {
             }
             Self::ReviewSubmitted { verdict, .. } => format!("评审：{}", verdict.label()),
             Self::InboxReceived { kind, .. } => kind.label().into(),
+            Self::OverdueReminder { title, .. } => format!("⏰ 任务逾期：{title}"),
             Self::AutopilotFired { .. } => "自动驾驶触发".into(),
             Self::ChatThreadCreated { .. } => "会话已创建".into(),
             Self::ChatMessageAdded { .. } => "新消息".into(),

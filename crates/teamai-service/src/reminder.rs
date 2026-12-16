@@ -1,6 +1,7 @@
 //! 逾期提醒：扫描已过截止日期且未关闭的任务，给负责人（或创建者）发收件箱通知。
 
 use teamai_core::collab::{InboxItem, InboxKind};
+use teamai_core::event::{DomainEvent, EventKind};
 use teamai_core::ids::MemberId;
 
 use crate::{ServiceResult, Team};
@@ -52,6 +53,17 @@ impl Team {
                     .with_issue(issue.id),
             )?;
             self.store().mark_due_reminder(issue.id, due, now)?;
+            self.store().publish(
+                DomainEvent::new(
+                    self.workspace().id,
+                    EventKind::OverdueReminder {
+                        issue: issue.id,
+                        title: issue.title.clone(),
+                        due_at: due,
+                    },
+                )
+                .with_issue(issue.id),
+            )?;
             reminded += 1;
         }
         Ok(reminded)

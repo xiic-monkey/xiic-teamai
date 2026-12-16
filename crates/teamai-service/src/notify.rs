@@ -367,6 +367,7 @@ fn should_notify(kind: &EventKind) -> bool {
             | EventKind::ReviewSubmitted { .. }
             | EventKind::PermissionRequested { .. }
             | EventKind::AutopilotFired { .. }
+            | EventKind::OverdueReminder { .. }
     )
 }
 
