@@ -731,7 +731,7 @@ impl Workbench {
             ManageKind::Integration => (
                 "集成名字",
                 "实例地址（可选，留空用官方站点）",
-                "",
+                "配置 JSON（可选），非敏感连接参数",
                 "",
                 "",
             ),
@@ -1251,6 +1251,11 @@ impl Workbench {
                     Some(i) => ManagePrefill {
                         name: i.name,
                         sub: i.base_url.unwrap_or_default(),
+                        text: if i.config.as_object().is_some_and(|o| !o.is_empty()) {
+                            serde_json::to_string_pretty(&i.config).unwrap_or_default()
+                        } else {
+                            String::new()
+                        },
                         ..Default::default()
                     },
                     None => ManagePrefill::default(),
@@ -1546,7 +1551,7 @@ impl Workbench {
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
-            ManageKind::Integration => self.save_integration(&form, &name, &sub),
+            ManageKind::Integration => self.save_integration(&form, &name, &sub, &text),
             ManageKind::Channel => self.save_channel(&form, &name, &sub, &text),
             ManageKind::Project => {
                 self.save_project(&form, &name, &sub, &text, &extra_a, &extra_b)
@@ -1725,6 +1730,7 @@ impl Workbench {
         form: &ManageForm,
         name: &str,
         base_url: &str,
+        config_text: &str,
     ) -> Result<String, String> {
         let kind = form.integration_kind.unwrap_or(IntegrationKind::GitHub);
         let base_url = if base_url.trim().is_empty() {
@@ -1732,6 +1738,15 @@ impl Workbench {
         } else {
             Some(base_url.trim().to_string())
         };
+        let config: serde_json::Value = if config_text.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(config_text)
+                .map_err(|e| format!("配置 JSON 解析失败：{e}"))?
+        };
+        if !config.is_object() {
+            return Err("集成配置必须是 JSON 对象".into());
+        }
         let integration = match &form.target {
             Some(id) => {
                 let id: teamai_core::ids::IntegrationId =
@@ -1740,6 +1755,7 @@ impl Workbench {
                 i.name = name.to_string();
                 i.kind = kind;
                 i.base_url = base_url;
+                i.config = config;
                 i.enabled = form.enabled;
                 self.team
                     .update_integration(i)
@@ -1748,6 +1764,7 @@ impl Workbench {
             None => {
                 let mut i = Integration::new(self.team.workspace().id, kind, name);
                 i.base_url = base_url;
+                i.config = config;
                 i.enabled = form.enabled;
                 self.team
                     .create_integration(i)

@@ -2776,6 +2776,7 @@ impl Workbench {
         // 正文：技能正文 / Autopilot 提示词 / 智能体系统提示词
         let (text_label, _) = match kind {
             ManageKind::Channel => ("配置 JSON（可选）", ""),
+            ManageKind::Integration => ("配置 JSON（可选）", ""),
             ManageKind::Issue => ("任务描述", ""),
             ManageKind::Skill => ("技能正文", ""),
             ManageKind::Doc => ("文档正文", ""),

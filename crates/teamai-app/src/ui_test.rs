@@ -1004,6 +1004,7 @@ fn 集成与渠道能在设置里管理(cx: &mut TestAppContext) {
             let form = this.manage.as_mut().unwrap();
             form.prefill.name = "GitLab 自建".into();
             form.prefill.sub = "https://git.example.com".into();
+            form.prefill.text = "{\"team\":\"acme\"}".into();
             form.integration_kind = Some(teamai_core::integration::IntegrationKind::GitLab);
             form.enabled = true;
             form.filled = false;
@@ -1021,11 +1022,18 @@ fn 集成与渠道能在设置里管理(cx: &mut TestAppContext) {
         .expect("应新建出集成");
     assert_eq!(it.kind, teamai_core::integration::IntegrationKind::GitLab);
     assert_eq!(it.base_url.as_deref(), Some("https://git.example.com"));
+    assert_eq!(it.config["team"], "acme");
 
     // 编辑集成：带出当前值，改名并停用
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
             this.open_manage(ManageKind::Integration, Some(it.id.to_string()), cx)
+        })
+    });
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_ref().unwrap();
+            assert!(form.prefill.text.contains("acme"));
         })
     });
     重画(&mut vcx);

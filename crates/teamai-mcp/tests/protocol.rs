@@ -176,6 +176,8 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_delete",
         "teamai_inbox_read",
         "teamai_inbox_read_all",
+        "teamai_issue_pr_remove",
+        "teamai_run_cancel",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1483,4 +1485,43 @@ fn 任务删除与收件箱已读工具() {
     assert_eq!(all["count"], 0);
     let bad = call(&server, "teamai_inbox_read", json!({"id": "not-an-id"}));
     assert_eq!(bad["isError"], true);
+}
+
+#[test]
+fn pr解绑与取消运行工具() {
+    let (_team, server) = fixture("pr-remove-run-cancel");
+    let created = call(&server, "teamai_issue_create", json!({"title": "PR 任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let added = call(
+        &server,
+        "teamai_issue_pr_add",
+        json!({
+            "key": "MAIN-1",
+            "provider": "github",
+            "number": 7,
+            "url": "https://github.com/acme/repo/pull/7"
+        }),
+    );
+    assert_eq!(added["isError"], false, "{}", text_of(&added));
+    let added: Value = serde_json::from_str(&text_of(&added)).unwrap();
+    let pr_id = added["id"].as_str().unwrap().to_string();
+
+    let listed = call(&server, "teamai_issue_pr_list", json!({"key": "MAIN-1"}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+
+    let removed = call(
+        &server,
+        "teamai_issue_pr_remove",
+        json!({"key": "MAIN-1", "pr_id": pr_id}),
+    );
+    assert_eq!(removed["isError"], false, "{}", text_of(&removed));
+    let removed: Value = serde_json::from_str(&text_of(&removed)).unwrap();
+    assert_eq!(removed["removed"], true);
+    let listed = call(&server, "teamai_issue_pr_list", json!({"key": "MAIN-1"}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+
+    let cancel = call(&server, "teamai_run_cancel", json!({"key": "MAIN-1"}));
+    assert_eq!(cancel["isError"], true);
 }

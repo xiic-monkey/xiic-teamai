@@ -184,6 +184,8 @@ impl McpServer {
             "teamai_issue_pr_list" => self.issue_pr_list(args),
             "teamai_issue_pr_add" => self.issue_pr_add(args),
             "teamai_issue_pr_status" => self.issue_pr_status(args),
+            "teamai_issue_pr_remove" => self.issue_pr_remove(args),
+            "teamai_run_cancel" => self.run_cancel(args),
             "teamai_issue_relation_list" => self.issue_relation_list(args),
             "teamai_issue_relation_add" => self.issue_relation_add(args),
             "teamai_issue_relation_remove" => self.issue_relation_remove(args),
@@ -2129,6 +2131,45 @@ impl McpServer {
         }))
     }
 
+    fn issue_pr_remove(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let key = self.key_of(issue.project_id, issue.number);
+        let raw = args
+            .get("pr_id")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 pr_id（先用 teamai_issue_pr_list 查）")?;
+        let pr_id = raw
+            .parse::<teamai_core::ids::PullRequestId>()
+            .map_err(|_| format!("pr_id 无效：{raw}"))?;
+        self.team
+            .unlink_pull_request(issue.id, pr_id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": key,
+            "pr_id": pr_id.to_string(),
+            "removed": true,
+        }))
+    }
+
+    fn run_cancel(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let key = self.key_of(issue.project_id, issue.number);
+        let run = self
+            .team
+            .runs(issue.id, 20)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|r| !r.status.is_terminal())
+            .ok_or("这个任务没有在跑的运行")?;
+        let canceled = self.team.cancel_run(run.id);
+        Ok(json!({
+            "key": key,
+            "run": run.id.to_string(),
+            "canceled": canceled,
+        }))
+    }
+
     fn issue_relation_list(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let mut rows = Vec::new();
@@ -3329,6 +3370,15 @@ fn tool_list() -> Value {
             }
         },
         {
+            "name": "teamai_run_cancel",
+            "description": "取消任务当前正在运行的运行（没有活跃运行时报错）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
             "name": "teamai_usage_by_agent",
             "description": "按智能体看累计用量：token 数、输入/输出与成本。",
             "inputSchema": {"type": "object", "properties": {}}
@@ -3736,6 +3786,18 @@ fn tool_list() -> Value {
                     "status": {"type": "string", "description": "draft/open/merged/closed"}
                 },
                 "required": ["key", "pr_id", "status"]
+            }
+        },
+        {
+            "name": "teamai_issue_pr_remove",
+            "description": "解除任务与某个 PR 的关联回链。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "pr_id": {"type": "string", "description": "先用 teamai_issue_pr_list 查"}
+                },
+                "required": ["key", "pr_id"]
             }
         },
         {
