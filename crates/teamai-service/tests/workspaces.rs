@@ -114,6 +114,36 @@ fn 可创建多个独立工作区并按slug或id选择() {
 }
 
 #[test]
+fn 默认工作区保持最早创建不被新建或改名抢占() {
+    let cfg = config("default-first");
+    let db = cfg.repo.join("t.db");
+    let team = Team::bootstrap(&db, cfg.clone()).unwrap();
+    let first = team.workspace().id;
+    let second = team.create_workspace("二队", Some("team-b")).unwrap();
+    team.update_workspace("team-b", Some("二队改"), Some("team-b2"))
+        .unwrap();
+    drop(team);
+
+    let reopened = Team::bootstrap(&db, cfg).unwrap();
+    assert_eq!(
+        reopened.workspace().id,
+        first,
+        "不传 --workspace 时默认应是最早的工作区"
+    );
+    assert_eq!(reopened.workspaces().unwrap().len(), 2);
+
+    let selected = Team::bootstrap(
+        &db,
+        TeamConfig {
+            workspace_selector: Some("team-b2".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(selected.workspace().id, second.id);
+}
+
+#[test]
 fn 进程内切换工作区同步缓存与当前成员() {
     let cfg = config("switch");
     let db = cfg.repo.join("t.db");

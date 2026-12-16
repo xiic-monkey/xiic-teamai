@@ -79,17 +79,17 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// 最近活跃的工作区（按任务更新时间），启动时用来选中默认工作区。
+    /// 默认工作区：最早创建的那个。
+    ///
+    /// 不能用「最近更新」排序：新建或改名一个工作区会刷新它的 `updated_at`，
+    /// 这样本地 CLI 下一次不带 `--workspace` 运行时就会静默切到那个工作区，
+    /// 与「新工作区要显式用 --workspace 选择」的约定冲突。
     pub fn default_workspace(&self) -> StoreResult<Option<Workspace>> {
         let conn = self.db();
         opt_one(
             &conn,
             &format!(
-                "SELECT {WS_COLS} FROM workspaces
-                 ORDER BY COALESCE(
-                    (SELECT MAX(updated_at) FROM issues WHERE issues.workspace_id = workspaces.id),
-                    workspaces.updated_at
-                 ) DESC, created_at DESC LIMIT 1"
+                "SELECT {WS_COLS} FROM workspaces ORDER BY created_at ASC, id ASC LIMIT 1"
             ),
             [],
             row_to_workspace,

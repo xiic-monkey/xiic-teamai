@@ -1009,3 +1009,64 @@ async fn webhook渠道推送本机与远程() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn 本机模式管理工作区_默认不被新建或改名抢占() {
+    let dir = std::env::temp_dir().join(format!(
+        "teamai-workspace-local-cli-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("local.db");
+    let backend = Backend::Local {
+        db: db.clone(),
+        cwd: dir.clone(),
+    };
+
+    let out = backend.run(&["workspace", "new", "二队", "--slug", "team-b"]);
+    assert!(out.output.contains("team-b"), "{}", out.output);
+    let out = backend.run(&["workspace", "ls"]);
+    let primary_line = out
+        .output
+        .lines()
+        .find(|l| l.contains("我的团队"))
+        .unwrap_or_else(|| panic!("应有默认工作区，实际：{}", out.output));
+    assert!(primary_line.contains('*'), "默认应仍是最早工作区：{}", out.output);
+    assert!(out.output.contains("二队"), "{}", out.output);
+    let out = backend.run(&["workspace", "info"]);
+    assert!(out.output.contains("工作区  我的团队"), "{}", out.output);
+
+    let out = backend.run(&[
+        "workspace",
+        "edit",
+        "team-b",
+        "--name",
+        "二队改",
+        "--slug",
+        "team-b2",
+    ]);
+    assert!(out.output.contains("二队改"), "{}", out.output);
+    let out = backend.run(&["workspace", "info"]);
+    assert!(
+        out.output.contains("工作区  我的团队"),
+        "改名别的工作区不应抢占默认：{}",
+        out.output
+    );
+    let out = backend.run(&["workspace", "rm", "team-b2"]);
+    assert!(out.output.contains("已删除工作区"), "{}", out.output);
+    let out = backend.run(&["workspace", "ls"]);
+    assert!(!out.output.contains("team-b2"), "{}", out.output);
+
+    let team = Team::bootstrap(
+        &db,
+        TeamConfig {
+            repo: dir.clone(),
+            worktree_root: dir.join("wt"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(team.workspaces().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
