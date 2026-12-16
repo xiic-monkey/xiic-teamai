@@ -28,7 +28,7 @@ use teamai_core::integration::{
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Skill, Squad};
-use teamai_core::project::{Project, ProjectAccess, ProjectDoc};
+use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
 
@@ -158,6 +158,7 @@ pub enum ManageKind {
     Autopilot,
     AgentAccess,
     Token,
+    ProjectAccess,
 }
 
 impl ManageKind {
@@ -176,6 +177,7 @@ impl ManageKind {
             Self::Autopilot => "Autopilot",
             Self::AgentAccess => "智能体访问范围",
             Self::Token => "访问令牌",
+            Self::ProjectAccess => "项目访问白名单",
         }
     }
 
@@ -195,6 +197,7 @@ impl ManageKind {
             Self::Autopilot => "新建 Autopilot",
             Self::AgentAccess => "授权智能体",
             Self::Token => "签发令牌",
+            Self::ProjectAccess => "授权项目访问",
         }
     }
 }
@@ -233,6 +236,8 @@ pub(crate) struct ManageForm {
     pub(crate) enabled: bool,
     /// 智能体绑定的运行时；None 表示本机默认。
     pub(crate) agent_runtime: Option<teamai_core::ids::RuntimeId>,
+    /// 项目访问白名单选中的级别。
+    pub(crate) access_level: Option<AccessLevel>,
     /// 小队队长。
     pub(crate) leader: Option<MemberId>,
     /// 小队成员。
@@ -731,6 +736,7 @@ impl Workbench {
             ),
             ManageKind::AgentAccess => ("成员名字/编号", "智能体名字/编号", "", "", ""),
             ManageKind::Token => ("成员名字/编号", "令牌说明（可选）", "", "", ""),
+            ManageKind::ProjectAccess => ("成员名字/编号", "项目短码", "", "", ""),
         };
         let _ = &form;
         if form.name.is_none() {
@@ -1277,6 +1283,26 @@ impl Workbench {
                     ..Default::default()
                 }
             }
+            (ManageKind::ProjectAccess, Some(id)) => {
+                let (pid, mid) = id.split_once('|').unwrap_or(("", id.as_str()));
+                let project_key = self
+                    .projects
+                    .iter()
+                    .find(|p| p.id.to_string() == pid)
+                    .map(|p| p.key.clone())
+                    .unwrap_or_default();
+                let member_name = self
+                    .members
+                    .iter()
+                    .find(|m| m.id.to_string() == mid)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default();
+                ManagePrefill {
+                    name: member_name,
+                    sub: project_key,
+                    ..Default::default()
+                }
+            }
             _ => ManagePrefill::default(),
         };
         // 小队额外带出队长与成员
@@ -1353,6 +1379,21 @@ impl Workbench {
             squad = a.squad_id;
             webhook = a.trigger == TriggerKind::Webhook;
         }
+        let mut access_level = if kind == ManageKind::ProjectAccess {
+            Some(AccessLevel::Read)
+        } else {
+            None
+        };
+        if kind == ManageKind::ProjectAccess
+            && let Some(id) = &target
+            && let Some((pid, mid)) = id.split_once('|')
+            && let Some(p) = self.projects.iter().find(|p| p.id.to_string() == pid)
+            && let Some(m) = self.members.iter().find(|m| m.id.to_string() == mid)
+            && let Ok(access) = self.team.project_access(p.id)
+            && let Some(a) = access.into_iter().find(|a| a.member_id == m.id)
+        {
+            access_level = Some(a.level);
+        }
         self.manage = Some(ManageForm {
             kind,
             target,
@@ -1369,6 +1410,7 @@ impl Workbench {
             channel_kind,
             enabled,
             agent_runtime,
+            access_level,
             leader,
             members,
             prefill,
@@ -1420,6 +1462,7 @@ impl Workbench {
             }
             ManageKind::AgentAccess => self.save_agent_access(&form, &name, &sub),
             ManageKind::Token => self.save_member_token(&name, &sub),
+            ManageKind::ProjectAccess => self.save_project_access(&form, &name, &sub),
         };
 
         match result {
@@ -1638,6 +1681,43 @@ impl Workbench {
         Ok(format!(
             "已签发令牌 {}（{}）给 {}，明文：{}（只显示这一次）",
             info.id, info.name, member.name, raw
+        ))
+    }
+
+    fn save_project_access(
+        &self,
+        form: &ManageForm,
+        member_text: &str,
+        project_text: &str,
+    ) -> Result<String, String> {
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let member = members
+            .into_iter()
+            .find(|m| {
+                !m.is_agent()
+                    && (m.id.to_string() == member_text
+                        || m.name == member_text
+                        || m.email.as_deref() == Some(member_text))
+            })
+            .ok_or_else(|| format!("找不到成员 {member_text}"))?;
+        let projects = self.team.projects().map_err(|e| e.to_string())?;
+        let project = projects
+            .into_iter()
+            .find(|p| {
+                p.id.to_string() == project_text
+                    || p.key.eq_ignore_ascii_case(project_text)
+                    || p.name == project_text
+            })
+            .ok_or_else(|| format!("找不到项目 {project_text}"))?;
+        let level = form.access_level.unwrap_or(AccessLevel::Read);
+        self.team
+            .set_project_access(project.id, member.id, level)
+            .map_err(|e| format!("授权失败：{e}"))?;
+        Ok(format!(
+            "已设置 {} 对项目 {} 的访问级别：{}",
+            member.name,
+            project.key,
+            level.label()
         ))
     }
 
@@ -2077,6 +2157,19 @@ impl Workbench {
                     .revoke_member_token(id)
                     .map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),
+            },
+            ManageKind::ProjectAccess => match id.split_once('|') {
+                Some((p, m)) => match (
+                    p.parse::<teamai_core::ids::ProjectId>(),
+                    m.parse::<teamai_core::ids::MemberId>(),
+                ) {
+                    (Ok(project_id), Ok(member_id)) => self
+                        .team
+                        .remove_project_access(project_id, member_id)
+                        .map_err(|e| e.to_string()),
+                    _ => Err("id 无效".into()),
+                },
+                None => Err("id 无效".into()),
             },
         };
         match result {

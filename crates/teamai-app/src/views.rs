@@ -25,6 +25,7 @@ use teamai_core::ids::IssueId;
 use teamai_core::integration::{ChannelKind, IntegrationKind};
 use teamai_core::issue::{Comment, Issue, IssuePriority};
 use teamai_core::org::{Member, Role};
+use teamai_core::project::AccessLevel;
 use teamai_core::workflow::StateCategory;
 use teamai_service::PendingPermission;
 
@@ -130,6 +131,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Autopilot => "autopilot",
         ManageKind::AgentAccess => "agent-access",
         ManageKind::Token => "token",
+        ManageKind::ProjectAccess => "project-access",
     }
 }
 
@@ -2687,6 +2689,7 @@ impl Workbench {
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
                 ManageKind::Token => "成员",
+                ManageKind::ProjectAccess => "成员",
                 _ => "名字",
             };
             body = body.child(field_label(name_label, p)).child(
@@ -2715,6 +2718,7 @@ impl Workbench {
             ManageKind::Squad => ("描述", ""),
             ManageKind::AgentAccess => ("智能体", ""),
             ManageKind::Token => ("令牌说明", ""),
+            ManageKind::ProjectAccess => ("项目短码", ""),
             _ => ("", ""),
         };
         if !sub_label.is_empty()
@@ -2870,6 +2874,38 @@ impl Workbench {
                 );
             }
             body = body.child(field_label("角色", p)).child(row);
+        }
+
+        // 项目访问白名单：访问级别点选
+        if kind == ManageKind::ProjectAccess {
+            let current = form.access_level.unwrap_or(AccessLevel::Read);
+            let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+            for level in [AccessLevel::Read, AccessLevel::Write, AccessLevel::Admin] {
+                let on = current == level;
+                row = row.child(
+                    div()
+                        .id(ElementId::from(format!("manage-access-{:?}", level)))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if on { p.accent } else { p.line })
+                        .bg(if on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.access_level = Some(level);
+                            }
+                            cx.notify();
+                        }))
+                        .child(level.label()),
+                );
+            }
+            body = body.child(field_label("访问级别", p)).child(row);
         }
 
         // 集成：代码托管类型点选
@@ -3505,9 +3541,10 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
-                if !self.project_access.is_empty() {
-                    let rows: Vec<(String, String)> = self
-                        .project_access
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::ProjectAccess,
+                    self.project_access
                         .iter()
                         .map(|a| {
                             let key = self
@@ -3522,11 +3559,15 @@ impl Workbench {
                                 .find(|m| m.id == a.member_id)
                                 .map(|m| m.name.clone())
                                 .unwrap_or_else(|| a.member_id.to_string());
-                            (format!("{key} · {name}"), a.level.label().to_string())
+                            (
+                                format!("{}|{}", a.project_id, a.member_id),
+                                format!("{key} · {name}"),
+                                a.level.label().to_string(),
+                            )
                         })
-                        .collect();
-                    blocks.push(push_block("项目访问白名单", rows, p));
-                }
+                        .collect(),
+                    cx,
+                ));
             }
             SettingsTab::Docs => {
                 blocks.push(self.manage_list(

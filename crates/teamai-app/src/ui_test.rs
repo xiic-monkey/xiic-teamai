@@ -1526,3 +1526,62 @@ fn 访问令牌能在设置里签发和撤销(cx: &mut TestAppContext) {
     assert!(team.member_tokens().unwrap().is_empty());
     assert!(vcx.update(|_, cx| wb.read(cx).member_tokens.is_empty()));
 }
+
+#[gpui_kit::test]
+fn 项目访问白名单能在设置里管理(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    let wang = team
+        .create_member(
+            "小王",
+            Some("wang@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::ProjectAccess, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "小王".into();
+            form.prefill.sub = project.key.clone();
+            form.access_level = Some(teamai_core::project::AccessLevel::Read);
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let access = team.project_access(project.id).unwrap();
+    assert_eq!(access.len(), 1);
+    assert_eq!(access[0].member_id, wang.id);
+    assert_eq!(access[0].level, teamai_core::project::AccessLevel::Read);
+
+    let key = format!("{}|{}", project.id, wang.id);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::ProjectAccess, Some(key.clone()), cx);
+            let form = this.manage.as_mut().unwrap();
+            form.access_level = Some(teamai_core::project::AccessLevel::Write);
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    assert_eq!(
+        team.project_access(project.id).unwrap()[0].level,
+        teamai_core::project::AccessLevel::Write
+    );
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_manage(ManageKind::ProjectAccess, &key);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.project_access(project.id).unwrap().is_empty());
+    assert!(vcx.update(|_, cx| wb.read(cx).project_access.is_empty()));
+}
