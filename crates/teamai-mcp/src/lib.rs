@@ -345,6 +345,9 @@ impl McpServer {
         let squad = issue
             .squad_id
             .and_then(|id| squads.iter().find(|s| s.id == id));
+        let project = issue
+            .project_id
+            .and_then(|id| projects.iter().find(|p| p.id == id));
         let squad_json = match squad {
             Some(s) => {
                 let roster: Vec<String> = self
@@ -526,6 +529,14 @@ impl McpServer {
             "created_at": issue.created_at,
             "updated_at": issue.updated_at,
             "closed_at": issue.closed_at,
+            "project": project.map(|p| json!({
+                "id": p.id.to_string(),
+                "key": p.key,
+                "name": p.name,
+                "vcs": serde_json::to_value(&p.vcs).unwrap_or(Value::Null),
+                "repo_url": p.repo_url,
+                "default_branch": p.default_branch,
+            })),
             "squad": squad_json,
             "labels": issue
                 .labels

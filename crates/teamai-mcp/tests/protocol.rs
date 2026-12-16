@@ -627,6 +627,8 @@ fn 任务关系与阻塞工具() {
     assert!(detail["creator"].is_string(), "{detail}");
     assert!(detail["created_at"].is_number(), "{detail}");
     assert!(detail["updated_at"].is_number(), "{detail}");
+    assert_eq!(detail["project"]["key"], "MAIN");
+    assert_eq!(detail["project"]["vcs"], "none");
     assert!(
         detail["activities"]
             .as_array()
