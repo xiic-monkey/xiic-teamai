@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::Extension;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use teamai_core::exec::{Review, ReviewVerdict, Run};
@@ -245,10 +245,26 @@ pub async fn list(
     State(st): State<AppState>,
     Extension(actor): Extension<CurrentMember>,
     Query(q): Query<IssueQuery>,
-) -> Result<Json<Vec<Issue>>, ApiError> {
+) -> Result<([(HeaderName, HeaderValue); 1], Json<Vec<Issue>>), ApiError> {
+    let filter = q.resolve(Some(&st.team))?;
+    let mut count_filter = filter.clone();
+    count_filter.limit = None;
+    count_filter.offset = 0;
+    let total = st
+        .team
+        .issues(&count_filter)?
+        .into_iter()
+        .filter(|i| match i.project_id {
+            Some(pid) => st
+                .team
+                .member_can_access_project(&actor.0, pid, false)
+                .unwrap_or(false),
+            None => true,
+        })
+        .count();
     let issues = st
         .team
-        .issues(&q.resolve(Some(&st.team))?)?
+        .issues(&filter)?
         .into_iter()
         .filter(|i| match i.project_id {
             Some(pid) => st
@@ -258,7 +274,14 @@ pub async fn list(
             None => true,
         })
         .collect();
-    Ok(Json(issues))
+    Ok((
+        [(
+            HeaderName::from_static("x-total-count"),
+            HeaderValue::from_str(&total.to_string())
+                .map_err(|e| ApiError::bad_request(format!("总数头无效：{e}")))?,
+        )],
+        Json(issues),
+    ))
 }
 
 // ---------------------------------------------------------------- 单条

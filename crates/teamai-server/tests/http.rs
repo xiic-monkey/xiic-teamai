@@ -4118,6 +4118,24 @@ async fn 任务列表支持按多个标签筛选() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body.as_array().unwrap().len(), 2);
 
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("label", "紧急"), ("limit", "1")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.headers()
+            .get("x-total-count")
+            .and_then(|v| v.to_str().ok()),
+        Some("2")
+    );
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body.as_array().unwrap().len(), 1);
+
     s.team.create_issue(NewIssue::new("无标签任务")).unwrap();
     let res = s
         .client
