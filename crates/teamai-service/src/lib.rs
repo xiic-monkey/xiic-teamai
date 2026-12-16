@@ -37,6 +37,7 @@ mod chat;
 mod detect;
 mod dispatch;
 mod doc_sync;
+mod feishu;
 mod integration;
 mod issue;
 mod inbound;

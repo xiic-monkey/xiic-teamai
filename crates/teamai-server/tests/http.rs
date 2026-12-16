@@ -2835,6 +2835,119 @@ async fn slack入站验签与转任务() {
 }
 
 #[tokio::test]
+async fn feishu入站校验与转任务() {
+    use teamai_core::integration::ChannelKind;
+
+    let s = start("feishu-inbound").await;
+    let mut channel = create_channel(
+        &s,
+        ChannelKind::Feishu,
+        "飞书入站",
+        None,
+        json!({"verification_token": "feishu-token"}),
+    )
+    .await;
+    channel.enabled = true;
+    let channel = s.team.update_channel(channel).unwrap();
+    let url = format!("{}/webhooks/channels/{}/feishu", s.base, channel.id);
+
+    let res = s
+        .client
+        .post(&url)
+        .json(&json!({
+            "type": "url_verification",
+            "token": "feishu-token",
+            "challenge": "xyz"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["challenge"], "xyz");
+
+    let res = s
+        .client
+        .post(&url)
+        .json(&json!({
+            "type": "url_verification",
+            "token": "wrong",
+            "challenge": "xyz"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let content = json!({"text": "@_user_1 飞书来的任务"}).to_string();
+    let body = json!({
+        "schema": "2.0",
+        "header": {"event_type": "im.message.receive_v1", "token": "feishu-token"},
+        "event": {
+            "sender": {"sender_type": "user"},
+            "message": {"message_type": "text", "content": content}
+        }
+    });
+    let res = s
+        .client
+        .post(&url)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], false);
+    assert_eq!(payload["title"], "飞书来的任务");
+    let issues = s.team.issues(&teamai_store::IssueFilter::default()).unwrap();
+    assert!(issues.iter().any(|i| i.title == "飞书来的任务"));
+
+    let bot_body = json!({
+        "schema": "2.0",
+        "header": {"event_type": "im.message.receive_v1", "token": "feishu-token"},
+        "event": {
+            "sender": {"sender_type": "app"},
+            "message": {"message_type": "text", "content": content}
+        }
+    });
+    let res = s
+        .client
+        .post(&url)
+        .json(&bot_body)
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        issues.len()
+    );
+
+    let image_body = json!({
+        "schema": "2.0",
+        "header": {"event_type": "im.message.receive_v1", "token": "feishu-token"},
+        "event": {
+            "sender": {"sender_type": "user"},
+            "message": {"message_type": "image", "content": "{}"}
+        }
+    });
+    let res = s
+        .client
+        .post(&url)
+        .json(&image_body)
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        issues.len()
+    );
+}
+
+#[tokio::test]
 async fn 多平台渠道出站格式() {
     use teamai_core::integration::ChannelKind as K;
 

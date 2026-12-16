@@ -249,6 +249,10 @@ pub fn app(state: AppState) -> Router {
             post(webhook::ingest_slack),
         )
         .route(
+            "/webhooks/channels/{id}/feishu",
+            post(webhook::ingest_feishu),
+        )
+        .route(
             "/webhooks/pull-requests/{key}/{number}",
             post(webhook::sync_pull_request),
         )

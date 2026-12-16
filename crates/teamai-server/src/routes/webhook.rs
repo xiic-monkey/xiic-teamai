@@ -114,6 +114,21 @@ pub async fn ingest_slack(
     Ok(Json(st.team.ingest_slack_event(id, timestamp, signature, raw)?))
 }
 
+/// POST /webhooks/channels/{id}/feishu
+///
+/// 飞书事件订阅（未加密）：用 `config.verification_token` 校验 token，
+/// 支持 URL 校验与 `im.message.receive_v1` 文本消息转任务。
+pub async fn ingest_feishu(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    let raw = std::str::from_utf8(&body)
+        .map_err(|_| ApiError::bad_request("飞书请求体不是合法 UTF-8"))?;
+    Ok(Json(st.team.ingest_feishu_event(id, raw)?))
+}
+
 /// POST /webhooks/pull-requests/{key}/{number}
 ///
 /// 外部代码托管平台（或 CI）更新任务关联 PR 的状态。密钥取 PR 关联集成的
