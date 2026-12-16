@@ -14,6 +14,44 @@ impl Team {
         secret: &str,
         status: Option<PullRequestStatus>,
     ) -> ServiceResult<PullRequest> {
+        self.ingest_pull_request_webhook_auth(
+            issue_key,
+            number,
+            Some(secret),
+            None,
+            None,
+            status,
+        )
+    }
+
+    /// GitHub 直接 Webhook：用 `X-Hub-Signature-256: sha256=<hex>` 与原始请求体验签。
+    pub fn ingest_pull_request_webhook_github(
+        &self,
+        issue_key: &str,
+        number: i64,
+        signature: &str,
+        raw_body: &str,
+        status: Option<PullRequestStatus>,
+    ) -> ServiceResult<PullRequest> {
+        self.ingest_pull_request_webhook_auth(
+            issue_key,
+            number,
+            None,
+            Some(signature),
+            Some(raw_body),
+            status,
+        )
+    }
+
+    fn ingest_pull_request_webhook_auth(
+        &self,
+        issue_key: &str,
+        number: i64,
+        secret: Option<&str>,
+        github_sig: Option<&str>,
+        raw_body: Option<&str>,
+        status: Option<PullRequestStatus>,
+    ) -> ServiceResult<PullRequest> {
         if number <= 0 {
             return Err(ServiceError::invalid("PR 编号必须是正整数"));
         }
@@ -49,14 +87,20 @@ impl Team {
             else {
                 continue;
             };
-            if secret_matches(expected, secret.trim()) {
+            let authorized = if let Some(sig) = github_sig {
+                let expected_sig = github_signature(expected, raw_body.unwrap_or(""));
+                secret_matches(&expected_sig, sig.trim())
+            } else {
+                secret_matches(expected, secret.unwrap_or("").trim())
+            };
+            if authorized {
                 matched = Some(pr.clone());
                 break;
             }
         }
         let pr = matched.ok_or_else(|| {
             ServiceError::Forbidden(
-                "PR Webhook 密钥不正确，或关联集成未配置 config.webhook_secret/secret".into(),
+                "PR Webhook 密钥/签名不正确，或关联集成未配置 config.webhook_secret/secret".into(),
             )
         })?;
         let status = status
@@ -66,6 +110,12 @@ impl Team {
         }
         self.update_pull_request_status(issue.id, pr.id, status)
     }
+}
+
+/// GitHub Webhook 签名：`sha256=<hex(hmac_sha256(secret, raw_body))>`。
+pub fn github_signature(secret: &str, body: &str) -> String {
+    let mac = hmac_sha256(secret.as_bytes(), body.as_bytes());
+    format!("sha256={}", hex_encode(&mac))
 }
 
 fn secret_matches(want: &str, got: &str) -> bool {
@@ -79,4 +129,56 @@ fn secret_matches(want: &str, got: &str) -> bool {
         diff |= a ^ b;
     }
     diff == 0
+}
+
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        let digest = Sha256::digest(key);
+        k[..32].copy_from_slice(&digest);
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_pad = [0x36u8; BLOCK];
+    let mut outer_pad = [0x5cu8; BLOCK];
+    for i in 0..BLOCK {
+        inner_pad[i] ^= k[i];
+        outer_pad[i] ^= k[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    inner.update(msg);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner_hash);
+    let result = outer.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&result);
+    out
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_signature_known_vector() {
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            hex_encode(&mac),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert!(github_signature("secret", "{}").starts_with("sha256="));
+    }
 }

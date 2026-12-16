@@ -2272,6 +2272,36 @@ async fn pr_webhook_同步合并请求状态() {
         s.team.pull_request(issue.id, pr.id).unwrap().status,
         PullRequestStatus::Closed
     );
+
+    let gh_body = json!({
+        "action": "closed",
+        "pull_request": {"state": "open", "merged": false}
+    })
+    .to_string();
+    let gh_sig = teamai_service::github_signature("pr-secret", &gh_body);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Hub-Signature-256", &gh_sig)
+        .body(gh_body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        s.team.pull_request(issue.id, pr.id).unwrap().status,
+        PullRequestStatus::Open
+    );
+
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Hub-Signature-256", "sha256=bad")
+        .body(gh_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
 }
 
 #[tokio::test]

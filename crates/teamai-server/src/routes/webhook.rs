@@ -193,19 +193,31 @@ pub async fn sync_pull_request(
     Path((key, number)): Path<(String, i64)>,
     Query(q): Query<WebhookQuery>,
     headers: HeaderMap,
-    Json(body): Json<PullRequestWebhookBody>,
+    body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    let secret = headers
-        .get("x-teamai-secret")
-        .or_else(|| headers.get("x-webhook-secret"))
+    let raw = std::str::from_utf8(&body)
+        .map_err(|_| ApiError::bad_request("PR Webhook 请求体不是合法 UTF-8"))?;
+    let parsed: PullRequestWebhookBody = serde_json::from_str(raw)
+        .map_err(|e| ApiError::bad_request(format!("PR Webhook 负载不是合法 JSON：{e}")))?;
+    let github_sig = headers
+        .get("x-hub-signature-256")
         .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .or(q.secret)
-        .unwrap_or_default();
-    let status = pull_request_status(&body)?;
-    let pr = st
-        .team
-        .ingest_pull_request_webhook(&key, number, &secret, status)?;
+        .map(str::to_string);
+    let status = pull_request_status(&parsed)?;
+    let pr = if let Some(sig) = github_sig {
+        st.team
+            .ingest_pull_request_webhook_github(&key, number, &sig, raw, status)?
+    } else {
+        let secret = headers
+            .get("x-teamai-secret")
+            .or_else(|| headers.get("x-webhook-secret"))
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .or(q.secret)
+            .unwrap_or_default();
+        st.team
+            .ingest_pull_request_webhook(&key, number, &secret, status)?
+    };
     Ok(Json(json!({
         "ok": true,
         "issue_id": pr.issue_id.to_string(),
