@@ -4115,6 +4115,20 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                blocks.push(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            Button::new(ElementId::from("sync-repo-skills"))
+                                .compact()
+                                .label("从仓库同步技能")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.sync_repo_skills(cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
             }
             SettingsTab::Squads => {
                 blocks.push(self.manage_list(

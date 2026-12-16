@@ -47,9 +47,11 @@ mod project_access;
 mod pr_webhook;
 mod relation;
 mod remote;
+mod skill_sync;
 mod token;
 mod usage;
 mod workspace;
+pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;
 pub use permission::{PermissionBroker, PendingPermission};

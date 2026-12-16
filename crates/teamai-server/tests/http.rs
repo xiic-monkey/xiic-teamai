@@ -2489,6 +2489,27 @@ async fn 聊天会话改名与删除接口() {
 }
 
 #[tokio::test]
+async fn 技能同步接口从仓库导入() {
+    let s = start("skill-sync").await;
+    let dir = s.team.repo().join(".teamai").join("skills");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("deploy.md"), "# 发布流程\n先跑测试\n").unwrap();
+    let res = s
+        .post("/api/skills/sync")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let report: Value = res.json().await.unwrap();
+    assert_eq!(report["created"], 1);
+    let skills = s.team.skills().unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].name, "deploy");
+    assert_eq!(skills[0].description, "发布流程");
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

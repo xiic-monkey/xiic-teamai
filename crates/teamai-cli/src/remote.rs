@@ -316,6 +316,10 @@ impl Remote {
         self.block(self.get("/api/skills"))
     }
 
+    pub fn sync_repo_skills(&self) -> CliResult<teamai_service::SkillSyncReport> {
+        self.block(self.post("/api/skills/sync", json!({})))
+    }
+
     pub fn squads(&self) -> CliResult<Vec<Squad>> {
         self.block(self.get("/api/squads"))
     }

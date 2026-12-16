@@ -1355,6 +1355,23 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 从仓库 `.teamai/skills/*.md` 同步技能并刷新设置页。
+    pub(crate) fn sync_repo_skills(&mut self, cx: &mut Context<Self>) {
+        match self.team.sync_repo_skills() {
+            Ok(report) => self.say(format!(
+                "技能同步完成：新增 {}，更新 {}，未变 {}，移除 {}，跳过本地同名 {}",
+                report.created,
+                report.updated,
+                report.unchanged,
+                report.removed,
+                report.skipped_local
+            )),
+            Err(e) => self.say(format!("同步技能失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
     /// 负责人是智能体时立刻派活，不等后台调度器。
     fn claim_now(&self, issue_id: IssueId) -> bool {
         let _guard = self.rt.enter();

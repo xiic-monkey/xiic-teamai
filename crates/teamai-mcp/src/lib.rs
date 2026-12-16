@@ -195,6 +195,7 @@ impl McpServer {
             "teamai_skill_create" => self.skill_create(args),
             "teamai_skill_update" => self.skill_update(args),
             "teamai_skill_delete" => self.skill_delete(args),
+            "teamai_skill_sync" => self.skill_sync(),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
             "teamai_issue_pr_add" => self.issue_pr_add(args),
             "teamai_issue_pr_status" => self.issue_pr_status(args),
@@ -1591,6 +1592,7 @@ impl McpServer {
             "description": s.description,
             "body": s.body,
             "tags": s.tags,
+            "source": serde_json::to_value(&s.source).unwrap_or(Value::Null),
             "enabled": s.enabled,
             "version": s.version,
         })
@@ -1684,6 +1686,21 @@ impl McpServer {
             "id": skill.id.to_string(),
             "name": skill.name,
             "deleted": true,
+        }))
+    }
+
+    fn skill_sync(&self) -> Result<Value, String> {
+        let report = self
+            .team
+            .sync_repo_skills()
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "dir": report.dir,
+            "created": report.created,
+            "updated": report.updated,
+            "unchanged": report.unchanged,
+            "removed": report.removed,
+            "skipped_local": report.skipped_local,
         }))
     }
 
@@ -4510,6 +4527,11 @@ fn tool_list() -> Value {
                 "properties": {"skill": {"type": "string"}},
                 "required": ["skill"]
             }
+        },
+        {
+            "name": "teamai_skill_sync",
+            "description": "从服务端仓库的 `.teamai/skills/*.md` 导入/更新/清理技能；不覆盖同名本地技能。",
+            "inputSchema": {"type": "object", "properties": {}}
         },
         {
             "name": "teamai_issue_set_parent",

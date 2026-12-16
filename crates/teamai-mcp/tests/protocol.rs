@@ -179,6 +179,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_skill_create",
         "teamai_skill_update",
         "teamai_skill_delete",
+        "teamai_skill_sync",
         "teamai_issue_update",
         "teamai_channel_notify",
         "teamai_issue_delete",
@@ -1843,4 +1844,64 @@ fn 聊天会话与消息工具() {
         json!({"thread": thread}),
     );
     assert_eq!(gone["isError"], true);
+}
+
+#[test]
+fn 仓库技能同步工具() {
+    let (team, server) = fixture("skill-sync");
+    let dir = team.repo().join(".teamai").join("skills");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("review.md"), "# 代码评审\n检查风险\n").unwrap();
+
+    let synced = call(&server, "teamai_skill_sync", json!({}));
+    assert_eq!(synced["isError"], false, "{}", text_of(&synced));
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["created"], 1);
+    assert_eq!(report["updated"], 0);
+    let listed = call(&server, "teamai_skill_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["skills"][0]["name"], "review");
+    assert_eq!(listed["skills"][0]["description"], "代码评审");
+    assert_eq!(listed["skills"][0]["source"], "repo");
+    assert_eq!(listed["skills"][0]["version"], 1);
+
+    std::fs::write(dir.join("review.md"), "# 新描述\n更详细\n").unwrap();
+    let synced = call(&server, "teamai_skill_sync", json!({}));
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["updated"], 1);
+    let listed = call(&server, "teamai_skill_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["skills"][0]["description"], "新描述");
+    assert_eq!(listed["skills"][0]["version"], 2);
+
+    let local = call(
+        &server,
+        "teamai_skill_create",
+        json!({"name": "local", "body": "本地正文"}),
+    );
+    assert_eq!(local["isError"], false, "{}", text_of(&local));
+    std::fs::write(dir.join("local.md"), "# 仓库版本\n不应覆盖\n").unwrap();
+    let synced = call(&server, "teamai_skill_sync", json!({}));
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["skipped_local"], 1);
+    let listed = call(&server, "teamai_skill_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 2);
+    let local_skill = listed["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "local")
+        .unwrap();
+    assert_eq!(local_skill["body"], "本地正文");
+
+    std::fs::remove_file(dir.join("review.md")).unwrap();
+    let synced = call(&server, "teamai_skill_sync", json!({}));
+    let report: Value = serde_json::from_str(&text_of(&synced)).unwrap();
+    assert_eq!(report["removed"], 1);
+    let listed = call(&server, "teamai_skill_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["skills"][0]["name"], "local");
 }

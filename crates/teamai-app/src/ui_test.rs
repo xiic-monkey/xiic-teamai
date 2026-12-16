@@ -1776,6 +1776,35 @@ fn 聊天会话能改名并二次确认删除(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页能从仓库同步技能(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let dir = team.repo().join(".teamai").join("skills");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("review.md"), "# 代码评审\n检查风险\n").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.sync_repo_skills(cx);
+        });
+    });
+    重画(&mut vcx);
+    let skills = team.skills().unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].name, "review");
+    assert!(vcx.update(|_, cx| wb
+        .read(cx)
+        .skills
+        .iter()
+        .any(|s| s.name == "review")));
+    assert!(vcx.update(|_, cx| {
+        wb.read(cx)
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.starts_with("技能同步完成"))
+    }));
+}
+
+#[gpui_kit::test]
 fn 工作区能在设置里切换(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let first = team.workspace();

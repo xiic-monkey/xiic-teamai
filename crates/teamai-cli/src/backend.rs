@@ -255,6 +255,13 @@ impl Ctx {
         }
     }
 
+    pub fn sync_repo_skills(&self) -> CliResult<teamai_service::SkillSyncReport> {
+        match self {
+            Self::Local(t) => Ok(t.sync_repo_skills()?),
+            Self::Remote(r) => r.sync_repo_skills(),
+        }
+    }
+
     pub fn squads(&self) -> CliResult<Vec<Squad>> {
         match self {
             Self::Local(t) => Ok(t.squads()?),

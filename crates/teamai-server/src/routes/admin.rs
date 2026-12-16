@@ -322,6 +322,13 @@ pub async fn delete_skill(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// POST /api/skills/sync：从服务端仓库的 `.teamai/skills/*.md` 导入/更新/清理技能。
+pub async fn sync_skills(
+    State(st): State<AppState>,
+) -> Result<Json<teamai_service::SkillSyncReport>, ApiError> {
+    Ok(Json(st.team.sync_repo_skills()?))
+}
+
 // ---------------------------------------------------------------- Autopilot
 
 pub async fn list_autopilots(State(st): State<AppState>) -> Result<Json<Vec<Autopilot>>, ApiError> {

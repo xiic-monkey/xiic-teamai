@@ -109,6 +109,7 @@ pub fn app(state: AppState) -> Router {
             delete(squads::remove_member),
         )
         .route("/skills", get(meta::skills).post(admin::create_skill))
+        .route("/skills/sync", axum::routing::post(admin::sync_skills))
         .route(
             "/skills/{id}",
             axum::routing::patch(admin::update_skill).delete(admin::delete_skill),

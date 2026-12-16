@@ -1838,6 +1838,15 @@ fn cmd_skill(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("已删除技能 {}", skill.name);
             Ok(())
         }
+        "sync" => {
+            let report = ctx.sync_repo_skills()?;
+            println!(
+                "技能已同步：新增 {}，更新 {}，未变 {}，移除 {}，跳过本地同名 {}",
+                report.created, report.updated, report.unchanged, report.removed, report.skipped_local
+            );
+            println!("目录 {}", report.dir);
+            Ok(())
+        }
         other => Err(format!("未知子命令：skill {other}").into()),
     }
 }
@@ -2710,7 +2719,7 @@ fn print_help() {
   channel notify <渠道id|名字> <正文...> | channel rm <渠道id|名字>
   label new <名字> [--color #fff] | label ls | label edit <名字|id> [--name N] [--color C] | label rm <名字|id>
   skill new <名字> --body <正文> | skill ls | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
-  skill enable|disable <名字|id> | skill rm <名字|id>
+  skill enable|disable <名字|id> | skill rm <名字|id> | skill sync
   squad new <名字> [--desc 描述] [--leader 成员]
   squad ls | squad show <小队>
   squad edit <小队> [--name 名字] [--desc 描述] [--leader 成员|none]
