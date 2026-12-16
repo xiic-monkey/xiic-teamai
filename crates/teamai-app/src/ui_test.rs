@@ -2833,6 +2833,22 @@ fn 设置页审计事件能按类型过滤(cx: &mut TestAppContext) {
                 .audit_events
                 .iter()
                 .any(|e| e.kind.type_name() == "issue_created"));
+
+            this.toggle_audit_kind(Some("issue_created"), cx);
+            this.toggle_audit_kind(Some("comment_added"), cx);
+            assert_eq!(
+                this.audit_kind.as_deref(),
+                Some("issue_created,comment_added")
+            );
+            assert!(!this.audit_events.is_empty());
+            assert!(this.audit_events.iter().all(|e| matches!(
+                e.kind.type_name(),
+                "issue_created" | "comment_added"
+            )));
+            this.toggle_audit_kind(Some("issue_created"), cx);
+            assert_eq!(this.audit_kind.as_deref(), Some("comment_added"));
+            this.toggle_audit_kind(Some("comment_added"), cx);
+            assert!(this.audit_kind.is_none());
         });
     });
     重画(&mut vcx);

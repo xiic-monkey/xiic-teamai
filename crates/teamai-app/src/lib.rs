@@ -649,6 +649,36 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 切换设置页审计事件类型筛选；None 清空，已选项可多选。
+    pub(crate) fn toggle_audit_kind(&mut self, kind: Option<&str>, cx: &mut Context<Self>) {
+        let Some(kind) = kind.map(str::trim).filter(|s| !s.is_empty()) else {
+            self.set_audit_kind(None, cx);
+            return;
+        };
+        let mut list: Vec<String> = self
+            .audit_kind
+            .as_deref()
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(pos) = list.iter().position(|k| k == kind) {
+            list.remove(pos);
+        } else {
+            list.push(kind.to_string());
+        }
+        let value = if list.is_empty() {
+            None
+        } else {
+            Some(list.join(","))
+        };
+        self.set_audit_kind(value.as_deref(), cx);
+    }
+
     fn reload_detail(&mut self) {
         let Some(id) = self.selected else {
             self.latest_run = None;

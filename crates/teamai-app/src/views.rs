@@ -4973,7 +4973,12 @@ impl Workbench {
                     ("聊天消息", Some("chat_message_added")),
                     ("收件箱", Some("inbox_received")),
                 ] {
-                    let active = self.audit_kind.as_deref() == kind;
+                    let active = match kind {
+                        None => self.audit_kind.is_none(),
+                        Some(k) => self.audit_kind.as_deref().is_some_and(|raw| {
+                            raw.split(',').any(|p| p.trim() == k)
+                        }),
+                    };
                     let key = kind.unwrap_or("all");
                     let kind_owned = kind.map(str::to_string);
                     audit_filter = audit_filter.child(
@@ -4985,7 +4990,7 @@ impl Workbench {
                                 label.to_string()
                             })
                             .on_click(cx.listener(move |this, _e, _w, cx| {
-                                this.set_audit_kind(kind_owned.as_deref(), cx);
+                                this.toggle_audit_kind(kind_owned.as_deref(), cx);
                             })),
                     );
                 }
