@@ -1533,6 +1533,19 @@ impl Workbench {
         self.reload();
     }
 
+    pub(crate) fn mark_inbox_kind_read_ui(
+        &mut self,
+        kind: teamai_core::collab::InboxKind,
+        cx: &mut Context<Self>,
+    ) {
+        match self.team.mark_inbox_kind_read(kind) {
+            Ok(n) => self.say(format!("已读 {n} 条")),
+            Err(e) => self.say(format!("操作失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
     /// 只把一条收件箱标记已读，不影响其他未读条目。
     pub(crate) fn mark_item_read(&mut self, id: teamai_core::ids::InboxItemId) {
         match self.team.mark_inbox_read(id) {

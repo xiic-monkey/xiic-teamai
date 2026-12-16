@@ -2755,6 +2755,33 @@ impl Workbench {
                     .into_any_element());
         }
 
+        let selected_kind = self.filters.iter().find_map(|f| {
+            f.strip_prefix("inbox-kind:")
+                .and_then(teamai_core::collab::InboxKind::parse)
+        });
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .child(
+                Button::new("inbox-read-all")
+                    .label("全部已读")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.mark_all_read();
+                        cx.notify();
+                    })),
+            );
+        if let Some(kind) = selected_kind {
+            actions = actions.child(
+                Button::new("inbox-read-kind")
+                    .compact()
+                    .label(format!("把「{}」标记已读", kind.label()))
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.mark_inbox_kind_read_ui(kind, cx);
+                    })),
+            );
+        }
+
         div()
             .flex_1()
             .min_h_0()
@@ -2790,14 +2817,7 @@ impl Workbench {
                                     ),
                             )
                             .child(div().flex_1())
-                            .child(
-                                Button::new("inbox-read-all")
-                                    .label("全部已读")
-                                    .on_click(cx.listener(|this, _e, _w, cx| {
-                                        this.mark_all_read();
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(actions),
                     )
                     .child(
                         div()

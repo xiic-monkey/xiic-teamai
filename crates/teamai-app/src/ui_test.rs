@@ -2259,6 +2259,53 @@ fn 收件箱侧栏能筛选未读与逾期通知(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 收件箱能按当前类型全部标记已读(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let ws = team.workspace().id;
+    let me = team.me().id;
+    let assigned = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Assigned,
+        "派给我的",
+    );
+    let overdue = teamai_core::collab::InboxItem::new(
+        ws,
+        me,
+        teamai_core::collab::InboxKind::Overdue,
+        "逾期提醒",
+    );
+    team.store().insert_inbox(&assigned).unwrap();
+    team.store().insert_inbox(&overdue).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Assigned,
+                cx,
+            );
+            this.mark_inbox_kind_read_ui(
+                teamai_core::collab::InboxKind::Assigned,
+                cx,
+            );
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let items = team.inbox(false, 20).unwrap();
+    let assigned_now = items.iter().find(|i| i.id == assigned.id).unwrap();
+    let overdue_now = items.iter().find(|i| i.id == overdue.id).unwrap();
+    assert!(!assigned_now.is_unread(), "当前类型的通知应已读");
+    assert!(overdue_now.is_unread(), "其他类型应保持未读");
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("已读 1 条"), "{notice}");
+}
+
+#[gpui_kit::test]
 fn 评论能在详情里删除(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("评论任务")).unwrap();
