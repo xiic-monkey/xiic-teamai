@@ -1023,6 +1023,44 @@ fn 技能列表可按来源筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 技能列表可按启用状态筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    team.create_skill(teamai_core::org::Skill::new(
+        team.workspace().id,
+        "启用技能",
+        "正文",
+    ))
+    .unwrap();
+    let disabled = team
+        .create_skill(teamai_core::org::Skill::new(
+            team.workspace().id,
+            "停用技能",
+            "正文",
+        ))
+        .unwrap();
+    team.set_skill_enabled(disabled.id, false).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Skills;
+            this.skills_source = None;
+            this.skills_enabled = None;
+            assert_eq!(this.visible_skills().len(), 2);
+            this.skills_enabled = Some(true);
+            let enabled = this.visible_skills();
+            assert_eq!(enabled.len(), 1);
+            assert_eq!(enabled[0].name, "启用技能");
+            this.skills_enabled = Some(false);
+            let disabled = this.visible_skills();
+            assert_eq!(disabled.len(), 1);
+            assert_eq!(disabled[0].name, "停用技能");
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let label = team.create_label("紧急", "#ff0000").unwrap();

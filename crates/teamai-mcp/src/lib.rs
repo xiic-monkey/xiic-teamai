@@ -2025,12 +2025,25 @@ impl McpServer {
     }
 
     fn skill_list(&self, args: &Value) -> Result<Value, String> {
+        let enabled = match args.get("enabled") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(value)) => Some(*value),
+            Some(Value::String(raw)) => match raw.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "enabled" | "启用" => Some(true),
+                "false" | "0" | "no" | "disabled" | "停用" => Some(false),
+                other => {
+                    return Err(format!("enabled 应为 true/false：{other}"));
+                }
+            },
+            _ => return Err("enabled 必须是布尔值".into()),
+        };
         let rows: Vec<Value> = self
             .team
             .skills_filtered(
                 args.get("source")
                     .and_then(Value::as_str)
                     .map(str::trim),
+                enabled,
             )
             .map_err(|e| e.to_string())?
             .iter()
@@ -5084,7 +5097,8 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "source": {"type": "string", "description": "可选来源过滤：local/repo/all"}
+                    "source": {"type": "string", "description": "可选来源过滤：local/repo/all"},
+                    "enabled": {"type": "boolean", "description": "可选启用状态过滤：true 只看启用，false 只看停用"}
                 }
             }
         },

@@ -284,10 +284,14 @@ impl Ctx {
         }
     }
 
-    pub fn skills(&self, source: Option<&str>) -> CliResult<Vec<teamai_core::org::Skill>> {
+    pub fn skills(
+        &self,
+        source: Option<&str>,
+        enabled: Option<bool>,
+    ) -> CliResult<Vec<teamai_core::org::Skill>> {
         match self {
-            Self::Local(t) => Ok(t.skills_filtered(source)?),
-            Self::Remote(r) => r.skills(source),
+            Self::Local(t) => Ok(t.skills_filtered(source, enabled)?),
+            Self::Remote(r) => r.skills(source, enabled),
         }
     }
 
@@ -1533,7 +1537,7 @@ pub fn find_label(ctx: &Ctx, key: &str) -> CliResult<teamai_core::issue::Label> 
 }
 
 pub fn find_skill(ctx: &Ctx, key: &str) -> CliResult<teamai_core::org::Skill> {
-    let skills = ctx.skills(None)?;
+    let skills = ctx.skills(None, None)?;
     if let Ok(id) = key.parse::<teamai_core::ids::SkillId>()
         && let Some(skill) = skills.iter().find(|s| s.id == id)
     {

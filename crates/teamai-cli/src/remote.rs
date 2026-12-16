@@ -340,11 +340,18 @@ impl Remote {
         self.block(fut)
     }
 
-    pub fn skills(&self, source: Option<&str>) -> CliResult<Vec<teamai_core::org::Skill>> {
+    pub fn skills(
+        &self,
+        source: Option<&str>,
+        enabled: Option<bool>,
+    ) -> CliResult<Vec<teamai_core::org::Skill>> {
         let fut = async {
             let mut req = self.auth(self.client.get(self.url("/api/skills")));
             if let Some(source) = source {
                 req = req.query(&[("source", source)]);
+            }
+            if let Some(enabled) = enabled {
+                req = req.query(&[("enabled", if enabled { "true" } else { "false" })]);
             }
             let res = req.send().await?;
             Self::decode(res).await

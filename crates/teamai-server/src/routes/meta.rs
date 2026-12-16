@@ -203,13 +203,29 @@ pub async fn labels(State(st): State<AppState>) -> Result<Json<Vec<Label>>, ApiE
 pub struct SkillQuery {
     /// 来源过滤：local / repo / all
     pub source: Option<String>,
+    /// 启用状态过滤：true / false
+    pub enabled: Option<String>,
 }
 
 pub async fn skills(
     State(st): State<AppState>,
     Query(q): Query<SkillQuery>,
 ) -> Result<Json<Vec<Skill>>, ApiError> {
-    Ok(Json(st.team.skills_filtered(q.source.as_deref())?))
+    let enabled = match q.enabled.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "enabled" | "启用" => Some(true),
+            "false" | "0" | "no" | "disabled" | "停用" => Some(false),
+            other => {
+                return Err(ApiError::bad_request(format!(
+                    "enabled 应为 true/false：{other}"
+                )));
+            }
+        },
+    };
+    Ok(Json(
+        st.team.skills_filtered(q.source.as_deref(), enabled)?,
+    ))
 }
 
 /// 运行时列表：既包括本机，也包括连上来的远程 daemon，

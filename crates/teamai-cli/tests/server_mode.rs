@@ -294,7 +294,9 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["skill", "ls"], &mut runs, &mut ids);
+    take(backend, &["skill", "ls", "--disabled"], &mut runs, &mut ids);
     take(backend, &["skill", "enable", "写码"], &mut runs, &mut ids);
+    take(backend, &["skill", "ls", "--enabled"], &mut runs, &mut ids);
     take(backend, &["skill", "ls"], &mut runs, &mut ids);
     take(
         backend,

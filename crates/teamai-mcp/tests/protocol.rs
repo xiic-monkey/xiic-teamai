@@ -2059,6 +2059,23 @@ fn 仓库技能同步工具() {
     let repo_only: Value = serde_json::from_str(&text_of(&repo_only)).unwrap();
     assert_eq!(repo_only["count"], 1);
     assert_eq!(repo_only["skills"][0]["name"], "review");
+    let local_skill = team
+        .skills()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.name == "local")
+        .unwrap();
+    team.set_skill_enabled(local_skill.id, false).unwrap();
+    let enabled = call(&server, "teamai_skill_list", json!({"enabled": true}));
+    let enabled: Value = serde_json::from_str(&text_of(&enabled)).unwrap();
+    assert_eq!(enabled["count"], 1);
+    assert_eq!(enabled["skills"][0]["name"], "review");
+    let disabled = call(&server, "teamai_skill_list", json!({"enabled": false}));
+    let disabled: Value = serde_json::from_str(&text_of(&disabled)).unwrap();
+    assert_eq!(disabled["count"], 1);
+    assert_eq!(disabled["skills"][0]["name"], "local");
+    let bad_enabled = call(&server, "teamai_skill_list", json!({"enabled": "maybe"}));
+    assert_eq!(bad_enabled["isError"], true);
     let bad = call(&server, "teamai_skill_list", json!({"source": "bad"}));
     assert_eq!(bad["isError"], true);
 

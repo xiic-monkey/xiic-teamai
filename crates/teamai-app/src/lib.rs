@@ -385,6 +385,7 @@ pub struct Workbench {
     pub(crate) docs_source: Option<String>,
     /// 设置页技能来源过滤；None/Some("all") 为全部。
     pub(crate) skills_source: Option<String>,
+    pub(crate) skills_enabled: Option<bool>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -539,6 +540,7 @@ impl Workbench {
             audit_kind: None,
             docs_source: None,
             skills_source: None,
+            skills_enabled: None,
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -3583,6 +3585,7 @@ impl Workbench {
                 Some("repo") => s.source == SkillSource::Repo,
                 _ => true,
             })
+            .filter(|s| self.skills_enabled.is_none_or(|want| s.enabled == want))
             .cloned()
             .collect()
     }
