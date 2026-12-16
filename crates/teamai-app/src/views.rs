@@ -3674,7 +3674,17 @@ impl Workbench {
                 blocks.push(
                     div()
                         .flex()
+                        .items_center()
                         .justify_end()
+                        .gap(px(ui::SP_2))
+                        .child(
+                            Button::new(ElementId::from("new-workspace"))
+                                .compact()
+                                .label("新建工作区")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.open_manage(ManageKind::Workspace, None, cx);
+                                })),
+                        )
                         .child(
                             Button::new(ElementId::from("edit-workspace"))
                                 .compact()

@@ -209,7 +209,7 @@ impl ManageKind {
             Self::AgentAccess => "授权智能体",
             Self::Token => "签发令牌",
             Self::ProjectAccess => "授权项目访问",
-            Self::Workspace => "编辑工作区",
+            Self::Workspace => "新建工作区",
         }
     }
 }
@@ -1494,7 +1494,7 @@ impl Workbench {
                     ..Default::default()
                 }
             }
-            (ManageKind::Workspace, _) => {
+            (ManageKind::Workspace, Some(_)) => {
                 let ws = self.team.workspace();
                 ManagePrefill {
                     name: ws.name,
@@ -1674,7 +1674,7 @@ impl Workbench {
             ManageKind::AgentAccess => self.save_agent_access(&form, &name, &sub),
             ManageKind::Token => self.save_member_token(&name, &sub),
             ManageKind::ProjectAccess => self.save_project_access(&form, &name, &sub),
-            ManageKind::Workspace => self.save_workspace(&name, &sub),
+            ManageKind::Workspace => self.save_workspace(&form, &name, &sub),
         };
 
         match result {
@@ -2010,16 +2010,24 @@ impl Workbench {
         ))
     }
 
-    fn save_workspace(&self, name: &str, slug: &str) -> Result<String, String> {
+    fn save_workspace(&self, form: &ManageForm, name: &str, slug: &str) -> Result<String, String> {
         if slug.trim().is_empty() {
             return Err("短名（slug）不能为空".into());
         }
-        let current = self.team.workspace().id.to_string();
-        let ws = self
-            .team
-            .update_workspace(&current, Some(name), Some(slug))
-            .map_err(|e| format!("保存失败：{e}"))?;
-        Ok(format!("工作区已更新：{}（{}）", ws.name, ws.slug))
+        if form.target.is_some() {
+            let current = self.team.workspace().id.to_string();
+            let ws = self
+                .team
+                .update_workspace(&current, Some(name), Some(slug))
+                .map_err(|e| format!("保存失败：{e}"))?;
+            Ok(format!("工作区已更新：{}（{}）", ws.name, ws.slug))
+        } else {
+            let ws = self
+                .team
+                .create_workspace(name, Some(slug))
+                .map_err(|e| format!("保存失败：{e}"))?;
+            Ok(format!("工作区已新建：{}（{}），可在下方切换", ws.name, ws.slug))
+        }
     }
 
     /// 接受一条待处理邀请：单令牌本地模式没有受邀人登录，直接用邮箱前缀当成员名；
