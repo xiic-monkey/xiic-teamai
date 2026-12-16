@@ -2215,6 +2215,43 @@ fn 收件箱侧栏能筛选未读与逾期通知(cx: &mut TestAppContext) {
                 .map(|i| i.title.clone())
                 .collect();
             assert_eq!(visible, vec!["逾期提醒".to_string()]);
+
+            this.filters.clear();
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Mentioned,
+                cx,
+            );
+            let visible: Vec<String> = this
+                .inbox
+                .iter()
+                .filter(|i| this.inbox_visible(i))
+                .map(|i| i.title.clone())
+                .collect();
+            assert_eq!(visible, vec!["已读通知".to_string()]);
+
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Assigned,
+                cx,
+            );
+            let visible: Vec<String> = this
+                .inbox
+                .iter()
+                .filter(|i| this.inbox_visible(i))
+                .map(|i| i.title.clone())
+                .collect();
+            assert_eq!(visible, vec!["普通未读".to_string()]);
+
+            this.toggle_inbox_kind_filter(
+                teamai_core::collab::InboxKind::Assigned,
+                cx,
+            );
+            let visible: Vec<String> = this
+                .inbox
+                .iter()
+                .filter(|i| this.inbox_visible(i))
+                .map(|i| i.title.clone())
+                .collect();
+            assert_eq!(visible.len(), 3);
             cx.notify();
         });
     });

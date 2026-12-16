@@ -843,6 +843,20 @@ impl Workbench {
                     cx,
                 ));
                 groups.push(self.side_group(p, "收件箱", rows, cx));
+
+                let mut type_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for kind in [
+                    teamai_core::collab::InboxKind::Assigned,
+                    teamai_core::collab::InboxKind::Mentioned,
+                    teamai_core::collab::InboxKind::ReviewRequested,
+                    teamai_core::collab::InboxKind::RunFinished,
+                    teamai_core::collab::InboxKind::PermissionNeeded,
+                    teamai_core::collab::InboxKind::AutopilotFired,
+                ] {
+                    let n = self.inbox.iter().filter(|i| i.kind == kind).count() as i64;
+                    type_rows.push(self.inbox_kind_row(p, kind, n, cx));
+                }
+                groups.push(self.side_group(p, "类型", type_rows, cx));
             }
             View::Chat => {
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
@@ -1118,6 +1132,53 @@ impl Workbench {
                     .text_sm()
                     .text_color(if on { p.accent } else { p.text_2 })
                     .child(label.to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn inbox_kind_row(
+        &self,
+        p: &Palette,
+        kind: teamai_core::collab::InboxKind,
+        count: i64,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let key = format!("inbox-kind:{}", kind.as_str());
+        let on = self.filters.contains(&key);
+        div()
+            .id(ElementId::from(format!("filter-{}", key)))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_2))
+            .py(px(7.))
+            .rounded(px(ui::RADIUS - 4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.toggle_inbox_kind_filter(kind, cx);
+            }))
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex()
+                    .items_center()
+                    .child(icon(IconName::Check, p.accent, 13.))
+                    .opacity(if on { 1.0 } else { 0.0 }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(p.text_2)
+                    .child(kind.label().to_string()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if on { p.accent } else { p.text_3 })
+                    .child(count.to_string()),
             )
             .into_any_element()
     }

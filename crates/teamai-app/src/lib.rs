@@ -2984,7 +2984,34 @@ impl Workbench {
         {
             return false;
         }
+        if let Some(raw) = self
+            .filters
+            .iter()
+            .find_map(|f| f.strip_prefix("inbox-kind:"))
+        {
+            let Some(kind) = teamai_core::collab::InboxKind::parse(raw) else {
+                return false;
+            };
+            if item.kind != kind {
+                return false;
+            }
+        }
         true
+    }
+
+    /// 收件箱类型筛选是单选式切换：再点已选中的类型则取消。
+    pub(crate) fn toggle_inbox_kind_filter(
+        &mut self,
+        kind: teamai_core::collab::InboxKind,
+        cx: &mut Context<Self>,
+    ) {
+        let key = format!("inbox-kind:{}", kind.as_str());
+        let on = self.filters.contains(&key);
+        self.filters.retain(|f| !f.starts_with("inbox-kind:"));
+        if !on {
+            self.filters.insert(key);
+        }
+        cx.notify();
     }
 
     /// 卡片右下角的相对时间。
