@@ -482,6 +482,9 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 issue.priority.label(),
                 lookup.member(issue.assignee)
             );
+            if let Some(creator) = issue.creator {
+                println!("创建人 {}", lookup.member(Some(creator)));
+            }
             if let Some(due) = issue.due_at {
                 println!("截止 {}", teamai_core::time::format_date(due));
             }

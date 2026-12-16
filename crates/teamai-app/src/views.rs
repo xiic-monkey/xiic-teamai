@@ -1999,6 +1999,10 @@ impl Workbench {
                     .assignee
                     .and_then(|m| self.member_name(m))
                     .unwrap_or_else(|| "未指派".to_string());
+                let creator = issue
+                    .creator
+                    .and_then(|m| self.member_name(m))
+                    .unwrap_or_else(|| "-".to_string());
                 let (prio_c, prio_t) = prio_color(issue.priority, p);
                 let body = issue.body.trim();
                 let squad_label = issue
@@ -2100,6 +2104,7 @@ impl Workbench {
                     ),
                     ("优先级", prio_t.to_string()),
                     ("负责人", assignee),
+                    ("创建人", creator),
                     (
                         "项目",
                         issue

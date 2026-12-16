@@ -446,6 +446,9 @@ impl McpServer {
             "assignee": issue.assignee
                 .and_then(|m| members.iter().find(|x| x.id == m))
                 .map(|m| m.name.clone()),
+            "creator": issue.creator
+                .and_then(|m| members.iter().find(|x| x.id == m))
+                .map(|m| m.name.clone()),
             "squad": squad_json,
             "labels": issue
                 .labels

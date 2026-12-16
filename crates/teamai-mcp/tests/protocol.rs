@@ -619,6 +619,7 @@ fn 任务关系与阻塞工具() {
     let detail = call(&server, "teamai_issue_get", json!({"key": "MAIN-2"}));
     assert_eq!(detail["isError"], false, "{}", text_of(&detail));
     let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert!(detail["creator"].is_string(), "{detail}");
     assert_eq!(detail["subtasks"][0]["title"], "被阻塞任务的子任务");
     assert_eq!(detail["blockers"][0]["key"], "MAIN-1");
     assert!(detail["relations"]
