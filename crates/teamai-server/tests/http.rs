@@ -2746,6 +2746,95 @@ async fn notify(
 }
 
 #[tokio::test]
+async fn slack入站验签与转任务() {
+    use teamai_core::integration::ChannelKind;
+
+    let s = start("slack-inbound").await;
+    let mut channel = create_channel(
+        &s,
+        ChannelKind::Slack,
+        "Slack 入站",
+        None,
+        json!({"signing_secret": "slack-secret"}),
+    )
+    .await;
+    channel.enabled = true;
+    let channel = s.team.update_channel(channel).unwrap();
+    let url = format!("{}/webhooks/channels/{}/slack", s.base, channel.id);
+    let ts = (teamai_core::time::now_ms() / 1000).to_string();
+
+    let body = json!({"type": "url_verification", "challenge": "abc123"}).to_string();
+    let sig = teamai_service::slack_signature("slack-secret", &ts, &body);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Slack-Request-Timestamp", &ts)
+        .header("X-Slack-Signature", &sig)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["challenge"], "abc123");
+
+    let body = json!({
+        "type": "event_callback",
+        "event": {"type": "message", "text": "Slack 来的任务", "channel": "C1"}
+    })
+    .to_string();
+    let sig = teamai_service::slack_signature("slack-secret", &ts, &body);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Slack-Request-Timestamp", &ts)
+        .header("X-Slack-Signature", &sig)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], false);
+    assert_eq!(payload["title"], "Slack 来的任务");
+    let issues = s.team.issues(&teamai_store::IssueFilter::default()).unwrap();
+    assert!(issues.iter().any(|i| i.title == "Slack 来的任务"));
+
+    let body = json!({
+        "type": "event_callback",
+        "event": {"type": "message", "bot_id": "B1", "text": "机器人消息"}
+    })
+    .to_string();
+    let sig = teamai_service::slack_signature("slack-secret", &ts, &body);
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Slack-Request-Timestamp", &ts)
+        .header("X-Slack-Signature", &sig)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    assert_eq!(payload["ignored"], true);
+    assert_eq!(
+        s.team.issues(&teamai_store::IssueFilter::default()).unwrap().len(),
+        issues.len()
+    );
+
+    let res = s
+        .client
+        .post(&url)
+        .header("X-Slack-Request-Timestamp", &ts)
+        .header("X-Slack-Signature", "v0=bad")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}
+
+#[tokio::test]
 async fn 多平台渠道出站格式() {
     use teamai_core::integration::ChannelKind as K;
 

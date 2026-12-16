@@ -5,6 +5,7 @@
 //! 密钥可放 `X-Teamai-Secret` 请求头，或 `?secret=` 查询串。
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use serde::Deserialize;
@@ -87,6 +88,30 @@ pub async fn ingest_channel(
         "title": issue.title,
         "run_id": run.map(|r| r.to_string()),
     })))
+}
+
+/// POST /webhooks/channels/{id}/slack
+///
+/// Slack Events API 入站：按 `X-Slack-Request-Timestamp` 与
+/// `X-Slack-Signature` 验证请求，支持 `url_verification` 与消息事件转任务。
+pub async fn ingest_slack(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    let raw = std::str::from_utf8(&body)
+        .map_err(|_| ApiError::bad_request("Slack 请求体不是合法 UTF-8"))?;
+    let timestamp = headers
+        .get("x-slack-request-timestamp")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let signature = headers
+        .get("x-slack-signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    Ok(Json(st.team.ingest_slack_event(id, timestamp, signature, raw)?))
 }
 
 /// POST /webhooks/pull-requests/{key}/{number}

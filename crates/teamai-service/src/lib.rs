@@ -48,11 +48,13 @@ mod project_access;
 mod pr_webhook;
 mod relation;
 mod remote;
+mod slack;
 mod skill_sync;
 mod token;
 mod usage;
 mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
+pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;

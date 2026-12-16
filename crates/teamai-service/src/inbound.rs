@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use teamai_core::ids::{ChannelId, RunId};
-use teamai_core::integration::ChannelKind;
+use teamai_core::integration::{Channel, ChannelKind};
 use teamai_core::issue::Issue;
 
 use crate::{NewIssue, ServiceError, ServiceResult, Team};
@@ -40,6 +40,15 @@ impl Team {
         if !secret_matches(expected, secret.trim()) {
             return Err(ServiceError::Forbidden("Webhook 密钥不正确".into()));
         }
+        self.ingest_channel_text(&channel, text)
+    }
+
+    /// 把渠道消息落成任务（可选按配置派给智能体）；Slack 入站等复用这段。
+    pub(crate) fn ingest_channel_text(
+        self: &Arc<Self>,
+        channel: &Channel,
+        text: &str,
+    ) -> ServiceResult<(Issue, Option<RunId>)> {
         let text = text.trim();
         if text.is_empty() {
             return Err(ServiceError::invalid("消息内容不能为空"));
@@ -119,7 +128,7 @@ fn first_line(text: &str) -> String {
     }
 }
 
-fn secret_matches(want: &str, got: &str) -> bool {
+pub(crate) fn secret_matches(want: &str, got: &str) -> bool {
     let want = want.as_bytes();
     let got = got.as_bytes();
     if want.len() != got.len() {
