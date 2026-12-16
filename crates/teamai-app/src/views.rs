@@ -2623,6 +2623,7 @@ impl Workbench {
                             let from = rel.from;
                             let to = rel.to;
                             let kind = rel.kind;
+                            let target_id = target.id;
                             col = col.child(
                                 div()
                                     .flex()
@@ -2637,9 +2638,20 @@ impl Workbench {
                                     )
                                     .child(
                                         div()
+                                            .id(ElementId::from(format!(
+                                                "detail-relation-{}",
+                                                target_id
+                                            )))
                                             .text_xs()
                                             .font_family(cx.theme().mono_font_family.clone())
                                             .text_color(p.accent)
+                                            .cursor_pointer()
+                                            .hover(|s| s.text_color(p.text))
+                                            .on_click(cx.listener(
+                                                move |this, _e, _w, cx| {
+                                                    this.open_search_issue(target_id, cx);
+                                                },
+                                            ))
                                             .child(key),
                                     )
                                     .child(
@@ -2667,18 +2679,35 @@ impl Workbench {
                     }
                 }
                 if !self.blockers.is_empty() {
-                    let keys: Vec<String> = self
+                    let blockers: Vec<(teamai_core::ids::IssueId, String)> = self
                         .blockers
                         .iter()
                         .filter_map(|id| self.team.issue(*id).ok())
-                        .map(|i| self.issue_key(&i))
+                        .map(|i| (i.id, self.issue_key(&i)))
                         .collect();
-                    col = col.child(section_label("被以下任务阻塞", p)).child(
-                        div()
-                            .text_xs()
-                            .text_color(p.warn)
-                            .child(keys.join("、")),
-                    );
+                    let mut row = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(ui::SP_2));
+                    for (blocker_id, key) in blockers {
+                        row = row.child(
+                            div()
+                                .id(ElementId::from(format!(
+                                    "detail-blocker-{}",
+                                    blocker_id
+                                )))
+                                .text_xs()
+                                .text_color(p.warn)
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(p.text))
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.open_search_issue(blocker_id, cx);
+                                }))
+                                .child(key),
+                        );
+                    }
+                    col = col.child(section_label("被以下任务阻塞", p)).child(row);
                 }
                 if !self.reviews.is_empty() {
                     col = col.child(section_label("评审记录", p));
@@ -3623,7 +3652,7 @@ impl Workbench {
                         .bg(p.panel)
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _e, _w, cx| {
-                            this.open_search_issue(issue_id, cx);
+                            this.open_search_comment(issue_id, cx);
                         }))
                         .child(
                             div()

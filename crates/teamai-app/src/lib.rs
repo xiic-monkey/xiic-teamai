@@ -1701,12 +1701,21 @@ impl Workbench {
 
     pub(crate) fn open_search_issue(&mut self, id: IssueId, cx: &mut Context<Self>) {
         self.view = View::Board;
+        self.detail_tab = DetailTab::Detail;
         self.selected = Some(id);
         self.confirm_delete = None;
         self.logs.clear();
         self.last_log_seq = 0;
         self.follow_tail = true;
         self.reload();
+        cx.notify();
+    }
+
+    /// 从搜索结果打开某条评论所属任务并切到评论区。
+    pub(crate) fn open_search_comment(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
+        self.open_search_issue(issue_id, cx);
+        self.detail_tab = DetailTab::Comment;
+        self.reload_detail();
         cx.notify();
     }
 

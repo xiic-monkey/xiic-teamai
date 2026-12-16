@@ -2266,13 +2266,35 @@ fn 全局搜索页能搜索并打开任务(cx: &mut TestAppContext) {
 
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
+            this.detail_tab = crate::DetailTab::Log;
             this.open_search_issue(issue.id, cx);
         });
     });
     assert_eq!(vcx.update(|_, cx| wb.read(cx).view), View::Board);
     assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).detail_tab),
+        crate::DetailTab::Detail
+    );
+    assert_eq!(
         vcx.update(|_, cx| wb.read(cx).selected),
         Some(issue.id)
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_search_comment(issue.id, cx);
+        });
+    });
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).detail_tab),
+        crate::DetailTab::Comment
+    );
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).selected),
+        Some(issue.id)
+    );
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).comments.len()),
+        1
     );
 }
 
