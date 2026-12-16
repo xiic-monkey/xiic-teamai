@@ -11,6 +11,7 @@
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 审计事件流 | 工作区最近事件与单任务事件流；HTTP `GET /api/events`（仅 owner/admin）、CLI `events`、MCP 工具 `teamai_events`；桌面端设置页展示最近 20 条审计事件 |
 | 管理对象 CLI 对齐 | 智能体 `agent edit`（模型/并发/启停/runtime）、标签 `label edit/rm`、技能 `skill edit/enable/disable/rm`、Autopilot `autopilot edit/enable/disable/rm` 均支持本机与 `--server` 一致行为 |
+| 删除与收件箱操作 | CLI `issue rm`、`project rm`、`inbox read <收件箱id>`（收件箱列表带编号）与 MCP `teamai_issue_delete`、`teamai_inbox_read`、`teamai_inbox_read_all`；均支持本机与 `--server` |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务 |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
@@ -22,7 +23,7 @@
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；新增 `Webhook` 渠道：`room` 存 `http(s)://` 接收地址，`config.secret` 作为 `X-Teamai-Secret` 头，服务端对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；PR 状态可在任务详情查看 |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
-| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑字段/评论/派活/评审）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、集成/渠道（CRUD）、PR、标签（CRUD/挂载）、技能（CRUD/启停）、关系、Autopilot（CRUD/触发/历史）、工作区与审计事件、用量 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/评论/派活/评审）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + Webhook 推送）、PR、标签（CRUD/挂载）、技能（CRUD/启停）、关系、Autopilot（CRUD/触发/历史）、工作区与审计事件、用量 |
 | 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗） |
 | 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 
@@ -105,6 +106,12 @@ teamai project doc-rm <文档id>
 teamai project access TEAM
 teamai project grant TEAM 小王 write
 teamai project revoke TEAM 小王
+teamai project rm TEAM
+
+# 任务删除与收件箱
+teamai issue rm 2
+teamai inbox --unread
+teamai inbox read <收件箱id>
 
 # 成员与邀请
 teamai member new 小王 --email wang@example.com --role admin

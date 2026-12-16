@@ -173,6 +173,9 @@ fn 工具清单覆盖读写与排障() {
         "teamai_skill_delete",
         "teamai_issue_update",
         "teamai_channel_notify",
+        "teamai_issue_delete",
+        "teamai_inbox_read",
+        "teamai_inbox_read_all",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1459,4 +1462,25 @@ fn webhook渠道推送工具() {
     );
     assert_eq!(bad["isError"], true);
     assert!(text_of(&bad).contains("http"));
+}
+
+#[test]
+fn 任务删除与收件箱已读工具() {
+    let (_team, server) = fixture("issue-delete-inbox");
+    let created = call(&server, "teamai_issue_create", json!({"title": "可删任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+
+    let deleted = call(&server, "teamai_issue_delete", json!({"key": "MAIN-1"}));
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let deleted: Value = serde_json::from_str(&text_of(&deleted)).unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let gone = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    assert_eq!(gone["isError"], true);
+
+    let all = call(&server, "teamai_inbox_read_all", json!({}));
+    assert_eq!(all["isError"], false, "{}", text_of(&all));
+    let all: Value = serde_json::from_str(&text_of(&all)).unwrap();
+    assert_eq!(all["count"], 0);
+    let bad = call(&server, "teamai_inbox_read", json!({"id": "not-an-id"}));
+    assert_eq!(bad["isError"], true);
 }

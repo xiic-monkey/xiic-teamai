@@ -17,7 +17,7 @@ use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId,
+    AgentId, ChannelId, ChatThreadId, InboxItemId, IntegrationId, IssueId, MemberId, ProjectId,
     PullRequestId, RunId, RuntimeId, SquadId,
 };
 use teamai_core::integration::{
@@ -358,6 +358,18 @@ impl Remote {
         self.block(self.patch(&format!("/api/agents/{}", agent.id), body))
     }
 
+    pub fn delete_issue(&self, id: IssueId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/issues/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
     pub fn create_project(
         &self,
         name: &str,
@@ -425,6 +437,18 @@ impl Remote {
                 .auth(self.client.delete(self.url(&format!(
                     "/api/projects/{project_id}/docs/{doc_id}"
                 ))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn delete_project(&self, id: ProjectId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/projects/{id}"))))
                 .send()
                 .await?;
             let _ = Self::text_of(res).await?;
@@ -917,6 +941,19 @@ impl Remote {
         let fut = async {
             let payload: Value = self.post("/api/inbox/read_all", json!({})).await?;
             Ok(payload["marked"].as_u64().unwrap_or(0) as usize)
+        };
+        self.block(fut)
+    }
+
+    pub fn mark_inbox_read(&self, id: InboxItemId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.post(self.url(&format!("/api/inbox/{id}/read"))))
+                .json(&json!({}))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
         };
         self.block(fut)
     }

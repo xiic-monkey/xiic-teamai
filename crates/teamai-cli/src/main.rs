@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind};
-use teamai_core::ids::{IntegrationId, MemberId, RuntimeId};
+use teamai_core::ids::{InboxItemId, IntegrationId, MemberId, RuntimeId};
 use teamai_core::issue::{Issue, IssuePriority, RelationKind};
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
@@ -570,6 +570,18 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             } else {
                 println!("这次运行已经结束");
             }
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue rm <KEY>")?,
+            )?;
+            let key = ctx.lookup()?.issue_key(&issue);
+            ctx.delete_issue(issue.id)?;
+            println!("已删除任务 {key}");
             Ok(())
         }
         "prs" => {
@@ -1307,6 +1319,17 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             let member = find_member(ctx, &args.pos(1).ok_or("缺少成员名字/编号")?)?;
             ctx.remove_project_access(project.id, member.id)?;
             println!("已移除 {} 对项目 {} 的访问权限", member.name, project.key);
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let project = backend::find_project(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai project rm <项目短码|名字|id>")?,
+            )?;
+            ctx.delete_project(project.id)?;
+            println!("已删除项目 {}（{}）", project.name, project.key);
             Ok(())
         }
         other => Err(format!("未知子命令：project {other}").into()),
@@ -2187,6 +2210,17 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
 }
 
 fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
+    if raw.first().map(String::as_str) == Some("read") {
+        let id = raw
+            .get(1)
+            .ok_or("用法：teamai inbox read <收件箱id>")?;
+        let id: InboxItemId = id
+            .parse()
+            .map_err(|_| format!("无法解析的收件箱编号：{id}"))?;
+        ctx.mark_inbox_read(id)?;
+        println!("已读");
+        return Ok(());
+    }
     let args = Args::new(raw);
     if args.has("--read-all") {
         let n = ctx.mark_all_inbox_read()?;
@@ -2200,11 +2234,12 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
     }
     for i in items {
         println!(
-            "{} {} {}  {}",
+            "{} {} {}  {}  {}",
             if i.is_unread() { "●" } else { "○" },
             i.kind.icon(),
             i.kind.label(),
-            i.title
+            i.title,
+            i.id
         );
     }
     Ok(())
@@ -2495,6 +2530,7 @@ fn print_help() {
   issue review <KEY> approve|changes|comment [--body 正文]
   issue dispatch <KEY> [--agent 名字]
   issue cancel <KEY>
+  issue rm <KEY>
   issue prs <KEY> | issue pr-add <KEY> <provider> <number> <url> [--integration id]
   issue pr-status <KEY> <pr_id> <draft|open|merged|closed>
   issue pr-rm <KEY> <pr_id>
@@ -2510,6 +2546,7 @@ fn print_help() {
 
   project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]
   project edit <项目> [--name 名字] [--key 短码] [--desc 描述] [--repo URL] [--branch 分支]
+  project rm <项目短码|名字|id>
   project ls
   project docs <项目>
   project doc-new <项目> <标题> --body <正文>
@@ -2547,7 +2584,7 @@ fn print_help() {
   chat send <会话id> <正文>
   chat show <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
-  inbox [--unread] [--read-all]
+  inbox [--unread] | inbox read <收件箱id> | inbox --read-all
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY>                      打印最近一次运行的日志
   usage [--by-agent | --by-issue [--limit N]]

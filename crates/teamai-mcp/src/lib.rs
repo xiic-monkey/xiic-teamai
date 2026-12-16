@@ -108,6 +108,7 @@ impl McpServer {
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
             "teamai_issue_update" => self.issue_update(args),
+            "teamai_issue_delete" => self.issue_delete(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
@@ -129,6 +130,8 @@ impl McpServer {
             "teamai_squad_remove_member" => self.squad_remove_member(args),
             "teamai_issue_assign_squad" => self.issue_assign_squad(args),
             "teamai_inbox_list" => self.inbox_list(args),
+            "teamai_inbox_read" => self.inbox_read(args),
+            "teamai_inbox_read_all" => self.inbox_read_all(),
             "teamai_run_logs" => self.run_logs(args),
             "teamai_usage" => self.usage(),
             "teamai_usage_by_agent" => self.usage_by_agent(),
@@ -861,6 +864,7 @@ impl McpServer {
             .iter()
             .map(|i| {
                 json!({
+                    "id": i.id.to_string(),
                     "kind": i.kind.label(),
                     "title": i.title,
                     "unread": i.is_unread(),
@@ -868,6 +872,28 @@ impl McpServer {
             })
             .collect();
         Ok(json!({ "count": rows.len(), "items": rows }))
+    }
+
+    fn inbox_read(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（收件箱编号）")?;
+        let id: teamai_core::ids::InboxItemId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的收件箱编号：{raw}"))?;
+        self.team
+            .mark_inbox_read(id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": id.to_string(), "read": true }))
+    }
+
+    fn inbox_read_all(&self) -> Result<Value, String> {
+        let count = self
+            .team
+            .mark_all_inbox_read()
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "count": count }))
     }
 
     fn usage(&self) -> Result<Value, String> {
@@ -2440,6 +2466,15 @@ impl McpServer {
         }))
     }
 
+    fn issue_delete(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let key = self.key_of(issue.project_id, issue.number);
+        self.team
+            .delete_issue(issue.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "key": key, "deleted": true }))
+    }
+
     fn issue_review(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let verdict = match args.get("verdict").and_then(Value::as_str) {
@@ -2983,6 +3018,15 @@ fn tool_list() -> Value {
             }
         },
         {
+            "name": "teamai_issue_delete",
+            "description": "删除一个任务（连同评论、标签关系、评审等关联记录）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
             "name": "teamai_issue_dispatch",
             "description": "把任务派给某个智能体去跑。它会自己接手、在你自己的机器上执行，跑完进待评审。",
             "inputSchema": {
@@ -3257,6 +3301,20 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {"unread_only": {"type": "boolean"}}
             }
+        },
+        {
+            "name": "teamai_inbox_read",
+            "description": "把一条收件箱条目标记为已读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "收件箱编号"}},
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_inbox_read_all",
+            "description": "把当前成员的全部收件箱条目标记为已读，返回标记数量。",
+            "inputSchema": {"type": "object", "properties": {}}
         },
         {
             "name": "teamai_run_logs",

@@ -207,6 +207,13 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut runs,
         &mut ids,
     );
+    take(backend, &["project", "new", "临时项目", "TMP"], &mut runs, &mut ids);
+    take(backend, &["project", "ls"], &mut runs, &mut ids);
+    take(backend, &["project", "rm", "TMP"], &mut runs, &mut ids);
+    take(backend, &["project", "ls"], &mut runs, &mut ids);
+    take(backend, &["issue", "new", "临时任务", "--project", "PJ"], &mut runs, &mut ids);
+    take(backend, &["issue", "rm", "PJ-1"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls"], &mut runs, &mut ids);
     take(
         backend,
         &["project", "doc-new", "PJ", "架构说明", "--body", "前端只读 SQLite"],
@@ -841,6 +848,53 @@ async fn webhook渠道推送本机与远程() {
         .unwrap();
     assert_eq!(payload["text"], "远程 消息");
     assert_eq!(payload["channel"], "钩子");
+
+    // 收件箱单条已读：本机与远程
+    let local_item = teamai_core::collab::InboxItem::new(
+        local_team.workspace().id,
+        local_team.me().id,
+        teamai_core::collab::InboxKind::Assigned,
+        "本机待读",
+    );
+    local_team.store().insert_inbox(&local_item).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_teamai"))
+        .current_dir(&repo)
+        .arg("--db")
+        .arg(&local_db)
+        .args(["inbox", "--unread"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&local_item.id.to_string()));
+    let out = Command::new(env!("CARGO_BIN_EXE_teamai"))
+        .current_dir(&repo)
+        .arg("--db")
+        .arg(&local_db)
+        .args(["inbox", "read", &local_item.id.to_string()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("已读"));
+    assert!(local_team.inbox(true, 10).unwrap().is_empty());
+
+    let remote_item = teamai_core::collab::InboxItem::new(
+        remote_team.workspace().id,
+        remote_team.me().id,
+        teamai_core::collab::InboxKind::Assigned,
+        "远程待读",
+    );
+    remote_team.store().insert_inbox(&remote_item).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_teamai"))
+        .current_dir(&repo)
+        .arg("--server")
+        .arg(format!("http://{addr}"))
+        .arg("--token")
+        .arg(TOKEN)
+        .args(["inbox", "read", &remote_item.id.to_string()])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(remote_team.inbox(true, 10).unwrap().is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

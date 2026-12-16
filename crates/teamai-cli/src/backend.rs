@@ -17,8 +17,8 @@ use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, ChannelId, ChatThreadId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId,
-    RuntimeId, SquadId, StateId,
+    AgentId, ChannelId, ChatThreadId, InboxItemId, IntegrationId, IssueId, MemberId, ProjectId,
+    PullRequestId, RunId, RuntimeId, SquadId, StateId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
@@ -353,6 +353,16 @@ impl Ctx {
         }
     }
 
+    pub fn delete_issue(&self, id: IssueId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_issue(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_issue(id),
+        }
+    }
+
     pub fn create_project(
         &self,
         name: &str,
@@ -440,6 +450,16 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.delete_project_doc(project_id, doc_id)?),
             Self::Remote(r) => r.delete_project_doc(project_id, doc_id),
+        }
+    }
+
+    pub fn delete_project(&self, id: ProjectId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                t.delete_project(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_project(id),
         }
     }
 
@@ -1100,6 +1120,13 @@ impl Ctx {
         }
     }
 
+    pub fn mark_inbox_read(&self, id: InboxItemId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.mark_inbox_read(id)?),
+            Self::Remote(r) => r.mark_inbox_read(id),
+        }
+    }
+
     // ------------------------------------------------------------ 聊天
 
     pub fn threads(&self) -> CliResult<Vec<ChatThread>> {
@@ -1191,7 +1218,13 @@ pub fn find_issue(ctx: &Ctx, key: &str) -> CliResult<Issue> {
 }
 
 pub fn find_project(ctx: &Ctx, key: &str) -> CliResult<Project> {
-    ctx.projects()?
+    let projects = ctx.projects()?;
+    if let Ok(id) = key.parse::<ProjectId>()
+        && let Some(project) = projects.iter().find(|p| p.id == id)
+    {
+        return Ok(project.clone());
+    }
+    projects
         .into_iter()
         .find(|p| p.key.eq_ignore_ascii_case(key) || p.name == key)
         .ok_or_else(|| format!("找不到项目 {key}").into())
