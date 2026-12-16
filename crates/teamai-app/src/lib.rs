@@ -1449,6 +1449,23 @@ impl Workbench {
         cx.notify();
     }
 
+    pub(crate) fn update_pr_status_ui(
+        &mut self,
+        issue_id: IssueId,
+        pr_id: teamai_core::ids::PullRequestId,
+        status: teamai_core::integration::PullRequestStatus,
+        cx: &mut Context<Self>,
+    ) {
+        match self.team.update_pull_request_status(issue_id, pr_id, status) {
+            Ok(pr) => {
+                self.say(format!("PR #{} 状态已更新为 {}", pr.number, pr.status.label()));
+                self.reload();
+            }
+            Err(e) => self.say(format!("更新 PR 状态失败：{e}")),
+        }
+        cx.notify();
+    }
+
     /// 进程内切换工作区：清空当前选中与详情缓存，再整体刷新。
     fn switch_workspace(&mut self, selector: &str) {
         match self.team.switch_workspace(selector) {

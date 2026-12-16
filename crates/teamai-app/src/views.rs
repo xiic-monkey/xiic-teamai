@@ -22,7 +22,7 @@ use gpui_kit::{Context, ElementId, Hsla, div, px, rgb};
 use teamai_core::collab::InboxItem;
 use teamai_core::exec::{RunLogEntry, RunLogKind};
 use teamai_core::ids::IssueId;
-use teamai_core::integration::{ChannelKind, IntegrationKind};
+use teamai_core::integration::{ChannelKind, IntegrationKind, PullRequestStatus};
 use teamai_core::issue::{Comment, Issue, IssuePriority};
 use teamai_core::org::{Member, Role};
 use teamai_core::project::{AccessLevel, DocSource};
@@ -2459,6 +2459,38 @@ impl Workbench {
                                     .label("解除")
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                         this.unlink_pr_ui(issue_id, pr_id, cx);
+                                    })),
+                                )
+                                .child(
+                                    Button::new(ElementId::from(format!(
+                                        "pr-merge-{}",
+                                        pr.id
+                                    )))
+                                    .compact()
+                                    .label("合并")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.update_pr_status_ui(
+                                            issue_id,
+                                            pr_id,
+                                            PullRequestStatus::Merged,
+                                            cx,
+                                        );
+                                    })),
+                                )
+                                .child(
+                                    Button::new(ElementId::from(format!(
+                                        "pr-close-{}",
+                                        pr.id
+                                    )))
+                                    .compact()
+                                    .label("关闭")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.update_pr_status_ui(
+                                            issue_id,
+                                            pr_id,
+                                            PullRequestStatus::Closed,
+                                            cx,
+                                        );
                                     })),
                                 ),
                         );

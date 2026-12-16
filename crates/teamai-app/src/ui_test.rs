@@ -2746,6 +2746,22 @@ fn 任务详情能添加和解除pr关联(cx: &mut TestAppContext) {
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
             this.reload();
+            this.update_pr_status_ui(
+                issue.id,
+                pr_id,
+                teamai_core::integration::PullRequestStatus::Merged,
+                cx,
+            );
+        });
+    });
+    重画(&mut vcx);
+    assert_eq!(
+        team.pull_requests(issue.id).unwrap()[0].status,
+        teamai_core::integration::PullRequestStatus::Merged
+    );
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
             this.unlink_pr_ui(issue.id, pr_id, cx);
         });
     });
