@@ -197,7 +197,7 @@ impl McpServer {
             "teamai_label_create" => self.label_create(args),
             "teamai_label_update" => self.label_update(args),
             "teamai_label_delete" => self.label_delete(args),
-            "teamai_skill_list" => self.skill_list(),
+            "teamai_skill_list" => self.skill_list(args),
             "teamai_skill_create" => self.skill_create(args),
             "teamai_skill_update" => self.skill_update(args),
             "teamai_skill_delete" => self.skill_delete(args),
@@ -1814,10 +1814,14 @@ impl McpServer {
         })
     }
 
-    fn skill_list(&self) -> Result<Value, String> {
+    fn skill_list(&self, args: &Value) -> Result<Value, String> {
         let rows: Vec<Value> = self
             .team
-            .skills()
+            .skills_filtered(
+                args.get("source")
+                    .and_then(Value::as_str)
+                    .map(str::trim),
+            )
             .map_err(|e| e.to_string())?
             .iter()
             .map(|s| self.skill_json(s))
@@ -4841,7 +4845,12 @@ fn tool_list() -> Value {
         {
             "name": "teamai_skill_list",
             "description": "列出工作区技能（正文、标签、启用状态、版本）。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "description": "可选来源过滤：local/repo/all"}
+                }
+            }
         },
         {
             "name": "teamai_skill_create",

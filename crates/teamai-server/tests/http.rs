@@ -2595,6 +2595,28 @@ async fn 技能同步接口从仓库导入() {
     assert_eq!(skills.len(), 1);
     assert_eq!(skills[0].name, "deploy");
     assert_eq!(skills[0].description, "发布流程");
+
+    s.team
+        .create_skill(teamai_core::org::Skill::new(
+            s.team.workspace().id,
+            "local",
+            "本地正文",
+        ))
+        .unwrap();
+    let repo_skills: Vec<Value> = s.json_get("/api/skills?source=repo").await;
+    assert_eq!(repo_skills.len(), 1);
+    assert_eq!(repo_skills[0]["name"], "deploy");
+    let local_skills: Vec<Value> = s.json_get("/api/skills?source=local").await;
+    assert_eq!(local_skills.len(), 1);
+    assert_eq!(local_skills[0]["name"], "local");
+    let bad = s
+        .client
+        .get(format!("{}/api/skills?source=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
 }
 
 #[tokio::test]

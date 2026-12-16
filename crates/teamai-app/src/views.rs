@@ -5120,10 +5120,11 @@ impl Workbench {
                 ));
             }
             SettingsTab::Skills => {
+                let skills = self.visible_skills();
                 blocks.push(self.manage_list(
                     p,
                     ManageKind::Skill,
-                    self.skills
+                    skills
                         .iter()
                         .map(|x| {
                             (
@@ -5135,6 +5136,53 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                let mut source_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, source) in [
+                    ("全部", None),
+                    ("本地", Some("local")),
+                    ("仓库同步", Some("repo")),
+                ] {
+                    let active = match source {
+                        None => {
+                            self.skills_source.is_none()
+                                || self.skills_source.as_deref() == Some("all")
+                        }
+                        Some(s) => self.skills_source.as_deref() == Some(s),
+                    };
+                    let key = source.unwrap_or("all");
+                    let source_owned = source.map(str::to_string);
+                    source_row = source_row.child(
+                        Button::new(ElementId::from(format!(
+                            "skills-source-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.skills_source = source_owned.clone();
+                            cx.notify();
+                        })),
+                    );
+                }
+                blocks.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .mb(px(ui::SP_3))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("技能来源："),
+                        )
+                        .child(source_row)
+                        .into_any_element(),
+                );
                 blocks.push(
                     div()
                         .flex()

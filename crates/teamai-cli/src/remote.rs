@@ -313,8 +313,16 @@ impl Remote {
         self.block(fut)
     }
 
-    pub fn skills(&self) -> CliResult<Vec<teamai_core::org::Skill>> {
-        self.block(self.get("/api/skills"))
+    pub fn skills(&self, source: Option<&str>) -> CliResult<Vec<teamai_core::org::Skill>> {
+        let fut = async {
+            let mut req = self.auth(self.client.get(self.url("/api/skills")));
+            if let Some(source) = source {
+                req = req.query(&[("source", source)]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn sync_repo_skills(&self) -> CliResult<teamai_service::SkillSyncReport> {

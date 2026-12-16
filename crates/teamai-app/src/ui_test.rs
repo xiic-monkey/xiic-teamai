@@ -949,6 +949,39 @@ fn 项目文档列表可按来源筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 技能列表可按来源筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    team.create_skill(teamai_core::org::Skill::new(
+        team.workspace().id,
+        "本地技能",
+        "本地正文",
+    ))
+    .unwrap();
+    let mut repo_skill =
+        teamai_core::org::Skill::new(team.workspace().id, "仓库技能", "仓库正文");
+    repo_skill.source = teamai_core::org::SkillSource::Repo;
+    team.create_skill(repo_skill).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Skills;
+            this.skills_source = Some("local".into());
+            let local = this.visible_skills();
+            assert_eq!(local.len(), 1);
+            assert_eq!(local[0].name, "本地技能");
+            this.skills_source = Some("repo".into());
+            let repo = this.visible_skills();
+            assert_eq!(repo.len(), 1);
+            assert_eq!(repo[0].name, "仓库技能");
+            this.skills_source = None;
+            assert_eq!(this.visible_skills().len(), 2);
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);

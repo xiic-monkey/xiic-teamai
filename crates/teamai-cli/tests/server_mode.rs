@@ -282,6 +282,7 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["label", "rm", label_id.as_str()], &mut runs, &mut ids);
     take(backend, &["skill", "new", "写码", "--body", "只用 Rust"], &mut runs, &mut ids);
     take(backend, &["skill", "ls"], &mut runs, &mut ids);
+    take(backend, &["skill", "ls", "--source", "local"], &mut runs, &mut ids);
     take(
         backend,
         &["skill", "edit", "写码", "--desc", "Rust 约定", "--tags", "rust,backend", "--disable"],

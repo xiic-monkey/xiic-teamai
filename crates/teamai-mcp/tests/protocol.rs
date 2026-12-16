@@ -2022,6 +2022,20 @@ fn 仓库技能同步工具() {
         .find(|s| s["name"] == "local")
         .unwrap();
     assert_eq!(local_skill["body"], "本地正文");
+    let local_only = call(
+        &server,
+        "teamai_skill_list",
+        json!({"source": "local"}),
+    );
+    let local_only: Value = serde_json::from_str(&text_of(&local_only)).unwrap();
+    assert_eq!(local_only["count"], 1);
+    assert_eq!(local_only["skills"][0]["name"], "local");
+    let repo_only = call(&server, "teamai_skill_list", json!({"source": "repo"}));
+    let repo_only: Value = serde_json::from_str(&text_of(&repo_only)).unwrap();
+    assert_eq!(repo_only["count"], 1);
+    assert_eq!(repo_only["skills"][0]["name"], "review");
+    let bad = call(&server, "teamai_skill_list", json!({"source": "bad"}));
+    assert_eq!(bad["isError"], true);
 
     std::fs::remove_file(dir.join("review.md")).unwrap();
     let synced = call(&server, "teamai_skill_sync", json!({}));

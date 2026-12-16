@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -149,8 +149,17 @@ pub async fn labels(State(st): State<AppState>) -> Result<Json<Vec<Label>>, ApiE
     Ok(Json(st.team.labels()?))
 }
 
-pub async fn skills(State(st): State<AppState>) -> Result<Json<Vec<Skill>>, ApiError> {
-    Ok(Json(st.team.skills()?))
+#[derive(Debug, Default, Deserialize)]
+pub struct SkillQuery {
+    /// 来源过滤：local / repo / all
+    pub source: Option<String>,
+}
+
+pub async fn skills(
+    State(st): State<AppState>,
+    Query(q): Query<SkillQuery>,
+) -> Result<Json<Vec<Skill>>, ApiError> {
+    Ok(Json(st.team.skills_filtered(q.source.as_deref())?))
 }
 
 /// 运行时列表：既包括本机，也包括连上来的远程 daemon，

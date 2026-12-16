@@ -29,7 +29,7 @@ use teamai_core::integration::{
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
 use teamai_core::org::{
-    AgentAccess, Invitation, Member, MemberToken, Role, Skill, Squad, Workspace,
+    AgentAccess, Invitation, Member, MemberToken, Role, Skill, SkillSource, Squad, Workspace,
 };
 use teamai_core::project::{AccessLevel, DocSource, Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -376,6 +376,8 @@ pub struct Workbench {
     pub(crate) audit_kind: Option<String>,
     /// 设置页项目文档来源过滤；None/Some("all") 为全部。
     pub(crate) docs_source: Option<String>,
+    /// 设置页技能来源过滤；None/Some("all") 为全部。
+    pub(crate) skills_source: Option<String>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -507,6 +509,7 @@ impl Workbench {
             audit_events: Vec::new(),
             audit_kind: None,
             docs_source: None,
+            skills_source: None,
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -3298,6 +3301,18 @@ impl Workbench {
             .filter(|d| match self.docs_source.as_deref() {
                 Some("local") => d.source == DocSource::Local,
                 Some("repo") => d.source == DocSource::Repo,
+                _ => true,
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn visible_skills(&self) -> Vec<Skill> {
+        self.skills
+            .iter()
+            .filter(|s| match self.skills_source.as_deref() {
+                Some("local") => s.source == SkillSource::Local,
+                Some("repo") => s.source == SkillSource::Repo,
                 _ => true,
             })
             .cloned()

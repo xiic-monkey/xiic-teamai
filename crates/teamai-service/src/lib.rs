@@ -364,7 +364,26 @@ impl Team {
     }
 
     pub fn skills(&self) -> ServiceResult<Vec<Skill>> {
-        Ok(self.store.list_skills(self.workspace().id)?)
+        self.skills_filtered(None)
+    }
+
+    /// 技能列表，可按来源过滤：local / repo / all。
+    pub fn skills_filtered(&self, source: Option<&str>) -> ServiceResult<Vec<Skill>> {
+        let skills = self.store.list_skills(self.workspace().id)?;
+        let Some(raw) = source.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(skills);
+        };
+        let want = match raw.to_ascii_lowercase().as_str() {
+            "all" | "*" | "全部" => return Ok(skills),
+            "local" | "本地" => teamai_core::org::SkillSource::Local,
+            "repo" | "仓库" | "仓库同步" => teamai_core::org::SkillSource::Repo,
+            other => {
+                return Err(ServiceError::invalid(format!(
+                    "未知技能来源：{other}（支持 local/repo/all）"
+                )));
+            }
+        };
+        Ok(skills.into_iter().filter(|s| s.source == want).collect())
     }
 
     pub fn autopilots(&self) -> ServiceResult<Vec<Autopilot>> {

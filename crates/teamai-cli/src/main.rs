@@ -1963,7 +1963,8 @@ fn cmd_skill(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "ls" | "list" => {
-            let skills = ctx.skills()?;
+            let source = args.opt("--source");
+            let skills = ctx.skills(source.as_deref())?;
             if skills.is_empty() {
                 println!("（没有技能）");
             }
@@ -2971,7 +2972,7 @@ fn print_help() {
   channel ls | channel edit <渠道id|名字> [--name] [--kind] [--room] [--enable|--disable]
   channel notify <渠道id|名字> <正文...> | channel rm <渠道id|名字>
   label new <名字> [--color #fff] | label ls | label edit <名字|id> [--name N] [--color C] | label rm <名字|id>
-  skill new <名字> --body <正文> | skill ls | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
+  skill new <名字> --body <正文> | skill ls [--source local|repo] | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
   skill enable|disable <名字|id> | skill rm <名字|id> | skill sync
   squad new <名字> [--desc 描述] [--leader 成员]
   squad ls | squad show <小队>
