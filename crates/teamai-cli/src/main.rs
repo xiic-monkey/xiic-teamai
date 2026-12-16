@@ -423,6 +423,15 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             let filter = IssueFilter {
                 open_only: args.has("--open"),
                 overdue: args.has("--overdue"),
+                state_ids: match args.opt("--state") {
+                    Some(raw) => raw
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(|part| resolve_state_id(ctx, part))
+                        .collect::<CliResult<Vec<_>>>()?,
+                    None => Vec::new(),
+                },
                 sort: match args.opt("--sort") {
                     Some(raw) => teamai_store::IssueSort::parse(&raw)
                         .ok_or_else(|| format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）"))?,
@@ -2867,6 +2876,25 @@ fn parse_category(s: &str) -> Option<StateCategory> {
     })
 }
 
+fn resolve_state_id(ctx: &Ctx, raw: &str) -> CliResult<teamai_core::ids::StateId> {
+    let states = ctx.states()?;
+    if let Ok(id) = raw.parse::<teamai_core::ids::StateId>()
+        && states.iter().any(|s| s.id == id)
+    {
+        return Ok(id);
+    }
+    if let Some(category) = parse_category(raw)
+        && let Some(state) = states.iter().find(|s| s.category == category)
+    {
+        return Ok(state.id);
+    }
+    states
+        .into_iter()
+        .find(|s| s.name == raw || s.name.eq_ignore_ascii_case(raw))
+        .map(|s| s.id)
+        .ok_or_else(|| format!("找不到状态列：{raw}").into())
+}
+
 fn default_db_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join(".teamai").join("teamai.db")
@@ -2885,7 +2913,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
-  issue ls [--open] [--overdue] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--creator 名字|我] [--parent KEY] [--priority P] [--label 标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
+  issue ls [--open] [--overdue] [--state 列名|类别] [--search 关键词] [--project 短码] [--squad 小队] [--assignee 名字|none] [--creator 名字|我] [--parent KEY] [--priority P] [--label 标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>
