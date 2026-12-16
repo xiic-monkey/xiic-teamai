@@ -153,6 +153,7 @@ pub enum ManageKind {
     Issue,
     Comment,
     Relation,
+    PullRequest,
     Agent,
     Member,
     Invite,
@@ -176,6 +177,7 @@ impl ManageKind {
             Self::Issue => "任务编辑",
             Self::Comment => "评论",
             Self::Relation => "任务关联",
+            Self::PullRequest => "关联 PR",
             Self::Agent => "智能体",
             Self::Member => "成员",
             Self::Invite => "邀请",
@@ -200,6 +202,7 @@ impl ManageKind {
             Self::Issue => "编辑任务",
             Self::Comment => "编辑评论",
             Self::Relation => "添加关联",
+            Self::PullRequest => "添加 PR 链接",
             Self::Agent => "新建智能体",
             Self::Member => "添加成员",
             Self::Invite => "发邀请",
@@ -790,6 +793,13 @@ impl Workbench {
                 "目标任务 KEY",
                 "关系类型（blocks/blocked_by/relates/duplicates）",
                 "",
+                "",
+                "",
+            ),
+            ManageKind::PullRequest => (
+                "代码平台（如 github）",
+                "PR 编号",
+                "PR 链接 URL",
                 "",
                 "",
             ),
@@ -1423,6 +1433,22 @@ impl Workbench {
         cx.notify();
     }
 
+    pub(crate) fn unlink_pr_ui(
+        &mut self,
+        issue_id: IssueId,
+        pr_id: teamai_core::ids::PullRequestId,
+        cx: &mut Context<Self>,
+    ) {
+        match self.team.unlink_pull_request(issue_id, pr_id) {
+            Ok(()) => {
+                self.say("已解除 PR 关联");
+                self.reload();
+            }
+            Err(e) => self.say(format!("解除 PR 关联失败：{e}")),
+        }
+        cx.notify();
+    }
+
     /// 进程内切换工作区：清空当前选中与详情缓存，再整体刷新。
     fn switch_workspace(&mut self, selector: &str) {
         match self.team.switch_workspace(selector) {
@@ -2013,6 +2039,7 @@ impl Workbench {
             ManageKind::Issue => self.save_issue(&form, &name, &text, &extra_a, &extra_b),
             ManageKind::Comment => self.save_comment(&form, &name),
             ManageKind::Relation => self.save_relation(&form, &name, &sub),
+            ManageKind::PullRequest => self.save_pull_request(&form, &name, &sub, &text),
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
@@ -2151,6 +2178,31 @@ impl Workbench {
             .map_err(|e| e.to_string())?;
         let key = self.issue_key(&target);
         Ok(format!("已关联 {}（{}）", key, kind.label()))
+    }
+
+    fn save_pull_request(
+        &self,
+        form: &ManageForm,
+        provider: &str,
+        number: &str,
+        url: &str,
+    ) -> Result<String, String> {
+        let issue_id = form
+            .target
+            .as_deref()
+            .ok_or("缺少当前任务")?
+            .parse::<IssueId>()
+            .map_err(|_| "当前任务编号无效".to_string())?;
+        let number: i64 = number
+            .trim()
+            .parse()
+            .map_err(|_| "PR 编号必须是正整数".to_string())?;
+        let pr = teamai_core::integration::PullRequest::new(issue_id, provider.trim(), number, url.trim());
+        let saved = self
+            .team
+            .link_pull_request(pr)
+            .map_err(|e| e.to_string())?;
+        Ok(format!("已关联 {} #{}", saved.provider, saved.number))
     }
 
     fn save_agent(
@@ -2847,6 +2899,7 @@ impl Workbench {
             ManageKind::Issue => Err("任务不能在这里删除".into()),
             ManageKind::Comment => Err("评论请在评论页删除".into()),
             ManageKind::Relation => Err("任务关联请在详情页解除".into()),
+            ManageKind::PullRequest => Err("PR 关联请在详情页解除".into()),
             ManageKind::Agent => match id.parse::<teamai_core::ids::AgentId>() {
                 Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),

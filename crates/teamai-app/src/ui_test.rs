@@ -2711,6 +2711,53 @@ fn 任务详情能解除阻塞关联(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情能添加和解除pr关联(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.open_manage(ManageKind::PullRequest, Some(issue.id.to_string()), cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "github".into();
+            form.prefill.sub = "42".into();
+            form.prefill.text = "https://github.com/a/b/pull/42".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    let prs = team.pull_requests(issue.id).unwrap();
+    assert_eq!(prs.len(), 1);
+    assert_eq!(prs[0].provider, "github");
+    assert_eq!(prs[0].number, 42);
+    assert_eq!(prs[0].url, "https://github.com/a/b/pull/42");
+    let pr_id = prs[0].id;
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.unlink_pr_ui(issue.id, pr_id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.pull_requests(issue.id).unwrap().is_empty());
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("已解除 PR 关联"), "{notice}");
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();

@@ -121,6 +121,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Issue => "issue",
         ManageKind::Comment => "comment",
         ManageKind::Relation => "relation",
+        ManageKind::PullRequest => "pull-request",
         ManageKind::Agent => "agent",
         ManageKind::Member => "member",
         ManageKind::Invite => "invite",
@@ -2068,6 +2069,18 @@ impl Workbench {
                                     })),
                             )
                             .child(
+                                Button::new(ElementId::from(format!("relate-pr-{}", issue_id)))
+                                    .compact()
+                                    .label("添加 PR")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.open_manage(
+                                            ManageKind::PullRequest,
+                                            Some(issue_id.to_string()),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
                                 Button::new(ElementId::from(format!(
                                     "delete-issue-{}",
                                     issue_id
@@ -2409,6 +2422,7 @@ impl Workbench {
                 if !self.pull_requests.is_empty() {
                     col = col.child(section_label("关联 PR", p));
                     for pr in &self.pull_requests {
+                        let pr_id = pr.id;
                         col = col.child(
                             div()
                                 .flex()
@@ -2435,6 +2449,17 @@ impl Workbench {
                                         .text_xs()
                                         .text_color(p.text_2)
                                         .child(pr.url.clone()),
+                                )
+                                .child(
+                                    Button::new(ElementId::from(format!(
+                                        "remove-pr-{}",
+                                        pr.id
+                                    )))
+                                    .compact()
+                                    .label("解除")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.unlink_pr_ui(issue_id, pr_id, cx);
+                                    })),
                                 ),
                         );
                     }
@@ -3695,7 +3720,9 @@ impl Workbench {
             return div().into_any_element();
         };
         let kind = form.kind;
-        let editing = form.target.is_some() && kind != ManageKind::Relation;
+        let editing = form.target.is_some()
+            && kind != ManageKind::Relation
+            && kind != ManageKind::PullRequest;
         let title = if editing {
             format!("编辑{}", kind.label())
         } else {
@@ -3719,6 +3746,7 @@ impl Workbench {
                 ManageKind::Issue => "标题",
                 ManageKind::Comment => "评论正文",
                 ManageKind::Relation => "目标任务 KEY",
+                ManageKind::PullRequest => "代码平台",
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
@@ -3750,6 +3778,7 @@ impl Workbench {
             ManageKind::Doc => ("项目短码", ""),
             ManageKind::Label => ("颜色", ""),
             ManageKind::Relation => ("关系类型", ""),
+            ManageKind::PullRequest => ("PR 编号", ""),
             ManageKind::Agent => ("provider", ""),
             ManageKind::Squad => ("描述", ""),
             ManageKind::AgentAccess => ("智能体", ""),
@@ -3782,6 +3811,7 @@ impl Workbench {
             ManageKind::Issue => ("任务描述", ""),
             ManageKind::Skill => ("技能正文", ""),
             ManageKind::Doc => ("文档正文", ""),
+            ManageKind::PullRequest => ("PR 链接 URL", ""),
             ManageKind::Autopilot => ("提示词", ""),
             ManageKind::Agent => ("系统提示词", ""),
             ManageKind::Project => ("项目描述", ""),
