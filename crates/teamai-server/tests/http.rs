@@ -3896,6 +3896,44 @@ async fn 全局搜索接口() {
         .client
         .get(format!("{}/api/search", s.base))
         .bearer_auth(TOKEN)
+        .query(&[("q", "登录"), ("kind", "comments")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 1);
+    assert!(body["issues"].as_array().unwrap().is_empty());
+    assert_eq!(body["comments"].as_array().unwrap().len(), 1);
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "登录"), ("kind", "issues,docs")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["issues"].as_array().unwrap().len(), 1);
+    assert_eq!(body["docs"].as_array().unwrap().len(), 1);
+    assert!(body["comments"].as_array().unwrap().is_empty());
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "登录"), ("kind", "bad-kind")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
         .query(&[("q", " ")])
         .send()
         .await

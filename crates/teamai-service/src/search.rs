@@ -54,11 +54,44 @@ pub struct SearchCommentHit {
 
 impl Team {
     pub fn search(&self, query: &str, limit: usize) -> ServiceResult<SearchResults> {
+        self.search_filtered(query, limit, None)
+    }
+
+    /// 全局搜索，可按结果类型过滤（issues/docs/chat/comments/projects/agents/skills，逗号分隔）。
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> ServiceResult<SearchResults> {
         let query = query.trim();
         if query.is_empty() {
             return Err(ServiceError::invalid("搜索关键词不能为空"));
         }
         let limit = limit.clamp(1, 100);
+        let mut want = [true; 7];
+        if let Some(raw) = kind.map(str::trim).filter(|s| !s.is_empty()) {
+            if raw != "*" && !raw.eq_ignore_ascii_case("all") {
+                want = [false; 7];
+                for part in raw.split(',') {
+                    let index = match part.trim().to_ascii_lowercase().as_str() {
+                        "issues" | "issue" | "tasks" | "task" => 0,
+                        "docs" | "doc" | "project_docs" => 1,
+                        "chat" | "chat_messages" | "messages" => 2,
+                        "comments" | "comment" => 3,
+                        "projects" | "project" => 4,
+                        "agents" | "agent" => 5,
+                        "skills" | "skill" => 6,
+                        other => {
+                            return Err(ServiceError::invalid(format!(
+                                "未知搜索类型：{other}（支持 issues/docs/chat/comments/projects/agents/skills）"
+                            )));
+                        }
+                    };
+                    want[index] = true;
+                }
+            }
+        }
         let needle = query.to_lowercase();
         let hit = |text: &str| text.to_lowercase().contains(&needle);
         let projects = self.projects()?;
@@ -126,13 +159,13 @@ impl Team {
             }
         }
 
-        let projects: Vec<Project> = projects
+        let mut projects: Vec<Project> = projects
             .iter()
             .filter(|p| hit(&p.name) || hit(&p.key) || hit(&p.description))
             .take(limit)
             .cloned()
             .collect();
-        let agents: Vec<Agent> = self
+        let mut agents: Vec<Agent> = self
             .agents()?
             .into_iter()
             .filter(|a| {
@@ -143,12 +176,34 @@ impl Team {
             })
             .take(limit)
             .collect();
-        let skills: Vec<Skill> = self
+        let mut skills: Vec<Skill> = self
             .skills()?
             .into_iter()
             .filter(|s| hit(&s.name) || hit(&s.description) || hit(&s.body))
             .take(limit)
             .collect();
+
+        if !want[0] {
+            issues.clear();
+        }
+        if !want[1] {
+            docs.clear();
+        }
+        if !want[2] {
+            chat_messages.clear();
+        }
+        if !want[3] {
+            comments.clear();
+        }
+        if !want[4] {
+            projects.clear();
+        }
+        if !want[5] {
+            agents.clear();
+        }
+        if !want[6] {
+            skills.clear();
+        }
 
         let total = issues.len()
             + docs.len()

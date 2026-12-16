@@ -541,10 +541,15 @@ impl Ctx {
         }
     }
 
-    pub fn search(&self, query: &str, limit: usize) -> CliResult<teamai_service::SearchResults> {
+    pub fn search(
+        &self,
+        query: &str,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> CliResult<teamai_service::SearchResults> {
         match self {
-            Self::Local(t) => Ok(t.search(query, limit)?),
-            Self::Remote(r) => r.search(query, limit),
+            Self::Local(t) => Ok(t.search_filtered(query, limit, kind)?),
+            Self::Remote(r) => r.search(query, limit, kind),
         }
     }
 

@@ -553,13 +553,18 @@ impl Remote {
         &self,
         query: &str,
         limit: usize,
+        kind: Option<&str>,
     ) -> CliResult<teamai_service::SearchResults> {
         let fut = async {
+            let mut pairs = vec![
+                ("q", query.to_string()),
+                ("limit", limit.to_string()),
+            ];
+            if let Some(kind) = kind {
+                pairs.push(("kind", kind.to_string()));
+            }
             let res = self
-                .auth(self.client.get(self.url("/api/search")).query(&[
-                    ("q", query.to_string()),
-                    ("limit", limit.to_string()),
-                ]))
+                .auth(self.client.get(self.url("/api/search")).query(&pairs))
                 .send()
                 .await?;
             Self::decode(res).await

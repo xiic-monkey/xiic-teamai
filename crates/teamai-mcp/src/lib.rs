@@ -1012,9 +1012,14 @@ impl McpServer {
             .and_then(Value::as_u64)
             .unwrap_or(20)
             .clamp(1, 100) as usize;
+        let kind = args
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let results = self
             .team
-            .search(query, limit)
+            .search_filtered(query, limit, kind)
             .map_err(|e| e.to_string())?;
         serde_json::to_value(&results).map_err(|e| e.to_string())
     }
@@ -4522,6 +4527,7 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "搜索关键词"},
+                    "kind": {"type": "string", "description": "可选结果类型过滤：issues/docs/chat/comments/projects/agents/skills（可逗号分隔）"},
                     "limit": {"type": "integer", "description": "每类最多返回条数，默认 20，上限 100"}
                 },
                 "required": ["query"]

@@ -12,6 +12,8 @@ use crate::state::AppState;
 pub struct SearchQuery {
     pub q: Option<String>,
     pub query: Option<String>,
+    /// 结果类型过滤：issues/docs/chat/comments/projects/agents/skills，可逗号分隔
+    pub kind: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -24,5 +26,5 @@ pub async fn search(
         return Err(ApiError::bad_request("需要 q 搜索关键词"));
     }
     let limit = clamp_limit(q.limit, 20, 100);
-    Ok(Json(st.team.search(&query, limit)?))
+    Ok(Json(st.team.search_filtered(&query, limit, q.kind.as_deref())?))
 }

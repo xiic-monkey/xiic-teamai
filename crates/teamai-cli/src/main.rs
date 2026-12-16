@@ -252,14 +252,15 @@ fn cmd_search(ctx: &Ctx, raw: &[String]) -> CliResult {
     let args = Args::new(raw);
     let query = args
         .pos(0)
-        .ok_or("用法：teamai search <关键词> [--limit N]")?;
+        .ok_or("用法：teamai search <关键词> [--kind issues,docs,...] [--limit N]")?;
     let limit = match args.opt("--limit") {
         Some(raw) => raw
             .parse::<usize>()
             .map_err(|_| format!("limit 必须是正整数：{raw}"))?,
         None => 20,
     };
-    let results = ctx.search(&query, limit)?;
+    let kind = args.opt("--kind");
+    let results = ctx.search(&query, limit, kind.as_deref())?;
     if results.total == 0 {
         println!("没有找到与「{}」相关的内容", results.query);
         return Ok(());
@@ -2883,7 +2884,7 @@ fn print_help() {
   issue label-add <KEY> <标签id|名字> | issue label-rm <KEY> <标签id|名字>
   issue parent <KEY> <父KEY|none> | issue subtasks <KEY>
   issue project <KEY> <项目短码|名字|编号|none>
-  search <关键词> [--limit N]     全局搜索任务、项目文档与聊天消息
+  search <关键词> [--kind issues,docs,chat,comments,projects,agents,skills] [--limit N]   全局搜索
 
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]

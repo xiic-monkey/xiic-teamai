@@ -2136,6 +2136,24 @@ fn 全局搜索工具() {
     assert_eq!(found["comments"][0]["issue_title"], "搜索登录修复");
     assert_eq!(found["comments"][0]["comment"]["body"], "登录评论");
 
+    let only_issues = call(
+        &server,
+        "teamai_search",
+        json!({"query": "登录", "kind": "issues"}),
+    );
+    assert_eq!(only_issues["isError"], false, "{}", text_of(&only_issues));
+    let only_issues: Value = serde_json::from_str(&text_of(&only_issues)).unwrap();
+    assert_eq!(only_issues["total"], 1);
+    assert_eq!(only_issues["issues"].as_array().unwrap().len(), 1);
+    assert!(only_issues["docs"].as_array().unwrap().is_empty());
+    assert!(only_issues["comments"].as_array().unwrap().is_empty());
+    let bad_kind = call(
+        &server,
+        "teamai_search",
+        json!({"query": "登录", "kind": "bad-kind"}),
+    );
+    assert_eq!(bad_kind["isError"], true);
+
     let none = call(&server, "teamai_search", json!({"query": "不存在的词zzz"}));
     let none: Value = serde_json::from_str(&text_of(&none)).unwrap();
     assert_eq!(none["total"], 0);
