@@ -608,7 +608,11 @@ fn issue_conditions(filter: &IssueFilter) -> String {
         sql.push_str(" AND i.squad_id = ?");
     }
     if filter.search.is_some() {
-        sql.push_str(" AND (i.title LIKE ? OR i.body LIKE ?)");
+        sql.push_str(
+            " AND (i.title LIKE ? OR i.body LIKE ? OR ('#' || i.number) LIKE ?
+              OR EXISTS (SELECT 1 FROM projects p WHERE p.id = i.project_id
+                         AND (p.key || '-' || i.number) LIKE ?))",
+        );
     }
     if filter.overdue {
         sql.push_str(
@@ -651,6 +655,8 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     }
     if let Some(q) = &filter.search {
         let like = format!("%{q}%");
+        args.push(Value::Text(like.clone()));
+        args.push(Value::Text(like.clone()));
         args.push(Value::Text(like.clone()));
         args.push(Value::Text(like));
     }

@@ -302,6 +302,10 @@ async fn 过滤与搜索按查询串生效() {
     let hits: Vec<Value> = s.json_get("/api/issues?search=%E4%BF%AE").await;
     assert_eq!(hits.len(), 2, "搜「修」应当命中两条");
 
+    let by_key: Vec<Value> = s.json_get("/api/issues?search=%232").await;
+    assert_eq!(by_key.len(), 1, "{by_key:?}");
+    assert_eq!(by_key[0]["title"], "修导出");
+
     let none: Vec<Value> = s.json_get("/api/issues?search=不存在的关键词").await;
     assert!(none.is_empty());
 }
