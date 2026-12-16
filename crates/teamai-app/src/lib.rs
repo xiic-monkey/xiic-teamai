@@ -32,6 +32,7 @@ use teamai_core::org::{
     AgentAccess, Invitation, Member, MemberToken, Role, Skill, SkillSource, Squad, Workspace,
 };
 use teamai_core::project::{AccessLevel, DocSource, Project, ProjectAccess, ProjectDoc};
+use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
 
@@ -100,6 +101,7 @@ impl DetailTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
+    Usage,
     Members,
     Projects,
     Docs,
@@ -116,6 +118,7 @@ impl SettingsTab {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::General => "常规",
+            Self::Usage => "用量",
             Self::Members => "成员",
             Self::Projects => "项目",
             Self::Docs => "项目文档",
@@ -130,9 +133,10 @@ impl SettingsTab {
     }
 
     /// 侧边栏里按这个顺序排。
-    pub(crate) fn all() -> [SettingsTab; 11] {
+    pub(crate) fn all() -> [SettingsTab; 12] {
         [
             Self::General,
+            Self::Usage,
             Self::Members,
             Self::Projects,
             Self::Docs,
@@ -415,6 +419,10 @@ pub struct Workbench {
     pub(crate) reviews: Vec<Review>,
     /// 当前选中任务的最近运行记录（最多 5 条）。
     pub(crate) recent_runs: Vec<Run>,
+    /// 设置页用量总览与分组聚合。
+    pub(crate) usage_total: Usage,
+    pub(crate) usage_agents: Vec<AgentUsage>,
+    pub(crate) usage_issues: Vec<IssueUsage>,
     /// 当前选中任务的直接子任务。
     pub(crate) subtasks: Vec<Issue>,
     /// 顶栏搜索框。
@@ -480,6 +488,9 @@ impl Workbench {
             blockers: Vec::new(),
             reviews: Vec::new(),
             recent_runs: Vec::new(),
+            usage_total: Usage::default(),
+            usage_agents: Vec::new(),
+            usage_issues: Vec::new(),
             subtasks: Vec::new(),
             threads: Vec::new(),
             active_thread: None,
@@ -563,6 +574,9 @@ impl Workbench {
             .map(|s| (s.id, self.team.squad_members(s.id).unwrap_or_default()))
             .collect();
         self.autopilots = self.team.autopilots().unwrap_or_default();
+        self.usage_total = self.team.usage_total().unwrap_or_default();
+        self.usage_agents = self.team.usage_by_agent().unwrap_or_default();
+        self.usage_issues = self.team.usage_by_issue(10).unwrap_or_default();
         self.autopilot_fires = self
             .autopilots
             .iter()

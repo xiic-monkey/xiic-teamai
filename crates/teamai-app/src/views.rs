@@ -4747,6 +4747,68 @@ impl Workbench {
         };
 
         match tab {
+            SettingsTab::Usage => {
+                let total = self.usage_total;
+                blocks.push(push_block(
+                    "工作区用量总览",
+                    vec![
+                        ("总 Token".into(), total.total_tokens().to_string()),
+                        (
+                            "输入 / 输出".into(),
+                            format!("{} / {}", total.input_tokens, total.output_tokens),
+                        ),
+                        (
+                            "缓存 读 / 写".into(),
+                            format!(
+                                "{} / {}",
+                                total.cache_read_tokens, total.cache_write_tokens
+                            ),
+                        ),
+                        ("成本".into(), format!("${:.4}", total.cost_usd())),
+                    ],
+                    p,
+                ));
+                let mut agent_rows: Vec<(String, String)> = self
+                    .usage_agents
+                    .iter()
+                    .map(|a| {
+                        (
+                            a.name.clone(),
+                            format!(
+                                "{} tok · 输入 {} · 输出 {} · ${:.4}",
+                                a.usage.total_tokens(),
+                                a.usage.input_tokens,
+                                a.usage.output_tokens,
+                                a.usage.cost_usd()
+                            ),
+                        )
+                    })
+                    .collect();
+                if agent_rows.is_empty() {
+                    agent_rows.push(("（还没有智能体）".into(), String::new()));
+                }
+                blocks.push(push_block("按智能体用量", agent_rows, p));
+                let mut issue_rows: Vec<(String, String)> = self
+                    .usage_issues
+                    .iter()
+                    .map(|u| {
+                        (
+                            format!("{} {}", u.key, u.title),
+                            format!(
+                                "{} tok · 输入 {} · 输出 {} · ${:.4}",
+                                u.usage.total_tokens(),
+                                u.usage.input_tokens,
+                                u.usage.output_tokens,
+                                u.usage.cost_usd()
+                            ),
+                        )
+                    })
+                    .collect();
+                if issue_rows.is_empty() {
+                    issue_rows.push(("（还没有任务用量）".into(), String::new()));
+                }
+                blocks.push(push_block("按任务用量（最多 10 条）", issue_rows, p));
+            }
             SettingsTab::General => {
                 blocks.push(push_block(
                     "工作区",

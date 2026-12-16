@@ -1116,6 +1116,46 @@ fn 任务详情加载运行历史(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页用量展示按智能体与任务聚合(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("用量任务")).unwrap();
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .unwrap();
+    let mut run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
+    run.usage.input_tokens = 100;
+    run.usage.output_tokens = 50;
+    run.usage.cost_ticks = teamai_core::usage::Usage::ticks_from_usd(0.125);
+    team.store().insert_run(&run).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Usage;
+            assert_eq!(this.usage_total.total_tokens(), 150);
+            let agent_usage = this
+                .usage_agents
+                .iter()
+                .find(|a| a.agent_id == agent.id)
+                .unwrap();
+            assert_eq!(agent_usage.usage.total_tokens(), 150);
+            let issue_usage = this
+                .usage_issues
+                .iter()
+                .find(|u| u.issue_id == issue.id)
+                .unwrap();
+            assert_eq!(issue_usage.usage.total_tokens(), 150);
+            assert!((issue_usage.usage.cost_usd() - 0.125).abs() < 1e-9);
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);
