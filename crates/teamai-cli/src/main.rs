@@ -2744,12 +2744,28 @@ fn ask_permission(team: &Arc<Team>, prompt: &teamai_service::PendingPermission) 
 
 fn cmd_logs(ctx: &Ctx, raw: &[String]) -> CliResult {
     let args = Args::new(raw);
-    let issue = backend::find_issue(ctx, &args.pos(0).ok_or("用法：teamai logs <KEY>")?)?;
-    let run = ctx
-        .runs(issue.id, 1)?
-        .into_iter()
-        .next()
-        .ok_or("这个任务还没有运行记录")?;
+    let issue = backend::find_issue(
+        ctx,
+        &args
+            .pos(0)
+            .ok_or("用法：teamai logs <KEY> [--run 运行id]")?,
+    )?;
+    let run = match args.opt("--run") {
+        Some(raw) => {
+            let run_id = raw
+                .parse::<teamai_core::ids::RunId>()
+                .map_err(|_| format!("无法解析的运行编号：{raw}"))?;
+            ctx.runs(issue.id, 500)?
+                .into_iter()
+                .find(|r| r.id == run_id)
+                .ok_or("这个任务没有这次运行记录")?
+        }
+        None => ctx
+            .runs(issue.id, 1)?
+            .into_iter()
+            .next()
+            .ok_or("这个任务还没有运行记录")?,
+    };
     println!("运行 {} · {}", run.id, run.status.label());
     for log in ctx.run_logs(run.id, 0, 500)? {
         if let Some(line) = render_log(&log) {
@@ -3023,7 +3039,7 @@ fn print_help() {
   chat dispatch <会话id> <消息id> [--agent 名字]
   inbox [--unread] [--kind overdue,run_finished] [--limit N] | inbox read <收件箱id> | inbox --read-all [--kind overdue,run_finished]
   run <KEY> [--agent 名字]        前台跑一次并跟日志
-  logs <KEY>                      打印最近一次运行的日志
+  logs <KEY> [--run 运行id]        打印最近一次或指定运行的日志
   usage [--by-agent | --by-issue [--limit N]]
                                   累计用量 / 按智能体 / 按任务分析
   events [--limit N] [--issue KEY] [--kind issue_created,comment_added] 审计事件流（可按任务/事件类型过滤）

@@ -549,14 +549,36 @@ impl McpServer {
     fn run_logs(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(80) as usize;
-        let Some(run) = self
-            .team
-            .runs(issue.id, 1)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .next()
-        else {
-            return Ok(json!({ "run": null, "logs": [], "note": "这个任务还没跑过" }));
+        let run = match args
+            .get("run")
+            .or_else(|| args.get("run_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => {
+                let run_id = raw
+                    .parse::<teamai_core::ids::RunId>()
+                    .map_err(|_| format!("无法解析的运行编号：{raw}"))?;
+                self.team
+                    .runs(issue.id, 500)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|r| r.id == run_id)
+                    .ok_or_else(|| format!("这个任务没有这次运行：{raw}"))?
+            }
+            None => {
+                let Some(run) = self
+                    .team
+                    .runs(issue.id, 1)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .next()
+                else {
+                    return Ok(json!({ "run": null, "logs": [], "note": "这个任务还没跑过" }));
+                };
+                run
+            }
         };
         let logs: Vec<Value> = self
             .team
@@ -4222,11 +4244,12 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_run_logs",
-            "description": "看某个任务最近一次运行的日志：工具调用、命令输出、报错。排查卡住时用。",
+            "description": "看某个任务最近一次或指定运行的日志：工具调用、命令输出、报错。排查卡住时用。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "key": {"type": "string"},
+                    "run": {"type": "string", "description": "可选运行编号（teamai_issue_get 的 runs[].run）；不传时查看最近一次运行"},
                     "limit": {"type": "integer", "description": "最多几条，默认 80"}
                 },
                 "required": ["key"]

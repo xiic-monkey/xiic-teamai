@@ -2251,6 +2251,60 @@ fn 任务详情返回评审记录() {
 }
 
 #[test]
+fn 运行日志工具支持指定历史运行() {
+    let (team, server) = fixture("run-logs");
+    let created = call(&server, "teamai_issue_create", json!({"title": "日志任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let issue = team.issue_by_key("MAIN-1").unwrap().unwrap();
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .unwrap();
+    let now = teamai_core::time::now_ms();
+    let mut old_run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
+    old_run.started_at = now - 1_000;
+    team.store().insert_run(&old_run).unwrap();
+    team.store()
+        .append_log(
+            old_run.id,
+            teamai_core::exec::RunLogKind::Text,
+            &json!({"text": "旧运行日志"}),
+        )
+        .unwrap();
+    let mut new_run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
+    new_run.started_at = now;
+    team.store().insert_run(&new_run).unwrap();
+    team.store()
+        .append_log(
+            new_run.id,
+            teamai_core::exec::RunLogKind::Text,
+            &json!({"text": "新运行日志"}),
+        )
+        .unwrap();
+    let latest = call(&server, "teamai_run_logs", json!({"key": "MAIN-1"}));
+    let latest: Value = serde_json::from_str(&text_of(&latest)).unwrap();
+    assert_eq!(latest["run"], new_run.id.to_string());
+    assert_eq!(latest["logs"][0]["text"], "新运行日志");
+    let old = call(
+        &server,
+        "teamai_run_logs",
+        json!({"key": "MAIN-1", "run": old_run.id.to_string()}),
+    );
+    let old: Value = serde_json::from_str(&text_of(&old)).unwrap();
+    assert_eq!(old["run"], old_run.id.to_string());
+    assert_eq!(old["logs"][0]["text"], "旧运行日志");
+    let bad = call(
+        &server,
+        "teamai_run_logs",
+        json!({"key": "MAIN-1", "run": "不是编号"}),
+    );
+    assert_eq!(bad["isError"], true);
+}
+
+#[test]
 fn 任务列表支持按多个标签筛选工具() {
     let (team, server) = fixture("issue-label-filter");
     let urgent = team.create_label("紧急", "#ff0000").unwrap();
