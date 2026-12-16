@@ -2709,6 +2709,44 @@ impl Workbench {
                     }
                 }
                 col = col.child(section_label("最近运行", p)).child(self.run_summary());
+                if !self.recent_runs.is_empty() {
+                    col = col.child(section_label("运行历史", p));
+                    for run in &self.recent_runs {
+                        let color = if run.status == teamai_core::exec::RunStatus::Failed {
+                            p.danger
+                        } else {
+                            p.text_2
+                        };
+                        col = col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .py(px(2.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(color)
+                                        .child(format!(
+                                            "{} {}",
+                                            run.status.dot(),
+                                            run.status.label()
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_3)
+                                        .child(format!(
+                                            "{}s · {} tok · 第 {} 次",
+                                            run.elapsed_ms() / 1000,
+                                            run.usage.total_tokens(),
+                                            run.attempt
+                                        )),
+                                ),
+                        );
+                    }
+                }
                 col.into_any_element()
             }
             DetailTab::Log => {

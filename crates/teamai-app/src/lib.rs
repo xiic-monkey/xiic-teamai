@@ -413,6 +413,8 @@ pub struct Workbench {
     pub(crate) blockers: Vec<IssueId>,
     /// 当前选中任务的评审记录。
     pub(crate) reviews: Vec<Review>,
+    /// 当前选中任务的最近运行记录（最多 5 条）。
+    pub(crate) recent_runs: Vec<Run>,
     /// 当前选中任务的直接子任务。
     pub(crate) subtasks: Vec<Issue>,
     /// 顶栏搜索框。
@@ -477,6 +479,7 @@ impl Workbench {
             relations: Vec::new(),
             blockers: Vec::new(),
             reviews: Vec::new(),
+            recent_runs: Vec::new(),
             subtasks: Vec::new(),
             threads: Vec::new(),
             active_thread: None,
@@ -641,6 +644,7 @@ impl Workbench {
             self.relations.clear();
             self.blockers.clear();
             self.reviews.clear();
+            self.recent_runs.clear();
             self.subtasks.clear();
             return;
         };
@@ -650,6 +654,7 @@ impl Workbench {
         self.relations = self.team.issue_relations(id).unwrap_or_default();
         self.blockers = self.team.open_blockers(id).unwrap_or_default();
         self.reviews = self.team.reviews(id).unwrap_or_default();
+        self.recent_runs = self.team.runs(id, 5).unwrap_or_default();
         self.subtasks = self.team.issue_children(id).unwrap_or_default();
         let (logs, grew) = match &self.latest_run {
             Some(run) => {

@@ -1086,6 +1086,36 @@ fn 任务详情加载评审记录(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 任务详情加载运行历史(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("运行历史任务")).unwrap();
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcode",
+        ))
+        .unwrap();
+    let mut run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
+    run.attempt = 2;
+    team.store().insert_run(&run).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.selected = Some(issue.id);
+            this.detail_tab = crate::DetailTab::Detail;
+            this.reload_detail();
+            assert_eq!(this.recent_runs.len(), 1);
+            assert_eq!(this.recent_runs[0].id, run.id);
+            assert_eq!(this.recent_runs[0].attempt, 2);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);
