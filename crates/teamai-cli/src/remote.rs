@@ -544,6 +544,24 @@ impl Remote {
         ))
     }
 
+    pub fn search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> CliResult<teamai_service::SearchResults> {
+        let fut = async {
+            let res = self
+                .auth(self.client.get(self.url("/api/search")).query(&[
+                    ("q", query.to_string()),
+                    ("limit", limit.to_string()),
+                ]))
+                .send()
+                .await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
+    }
+
     pub fn create_project_doc(
         &self,
         project_id: ProjectId,

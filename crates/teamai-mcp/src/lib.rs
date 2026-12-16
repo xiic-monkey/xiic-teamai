@@ -180,6 +180,7 @@ impl McpServer {
             "teamai_chat_message_list" => self.chat_message_list(args),
             "teamai_chat_send" => self.chat_send(args),
             "teamai_chat_dispatch" => self.chat_dispatch(args),
+            "teamai_search" => self.search(args),
             "teamai_events" => self.events(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_integration_create" => self.integration_create(args),
@@ -925,6 +926,26 @@ impl McpServer {
             "run_id": run_id.to_string(),
             "agent": agent.name,
         }))
+    }
+
+    fn search(&self, args: &Value) -> Result<Value, String> {
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("q").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("必须给 query（搜索关键词）")?;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20)
+            .clamp(1, 100) as usize;
+        let results = self
+            .team
+            .search(query, limit)
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(&results).map_err(|e| e.to_string())
     }
 
     fn events(&self, args: &Value) -> Result<Value, String> {
@@ -4313,6 +4334,18 @@ fn tool_list() -> Value {
                     "agent": {"type": "string", "description": "智能体编号或名字，可选"}
                 },
                 "required": ["thread", "message"]
+            }
+        },
+        {
+            "name": "teamai_search",
+            "description": "全局搜索：任务标题/正文、项目文档、聊天消息。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "搜索关键词"},
+                    "limit": {"type": "integer", "description": "每类最多返回条数，默认 20，上限 100"}
+                },
+                "required": ["query"]
             }
         },
         {

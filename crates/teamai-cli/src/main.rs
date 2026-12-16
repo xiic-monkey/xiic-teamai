@@ -134,6 +134,7 @@ fn main() -> CliResult {
         "logs" => cmd_logs(&ctx, args),
         "usage" => cmd_usage(&ctx, args),
         "events" => cmd_events(&ctx, args),
+        "search" => cmd_search(&ctx, args),
         other => return Err(format!("未知命令：{other}（用 --help 看用法）").into()),
     }
 }
@@ -245,6 +246,37 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
         }
         other => Err(format!("未知子命令：workspace {other}（info/ls/new/edit/rm）").into()),
     }
+}
+
+fn cmd_search(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let args = Args::new(raw);
+    let query = args
+        .pos(0)
+        .ok_or("用法：teamai search <关键词> [--limit N]")?;
+    let limit = match args.opt("--limit") {
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| format!("limit 必须是正整数：{raw}"))?,
+        None => 20,
+    };
+    let results = ctx.search(&query, limit)?;
+    if results.total == 0 {
+        println!("没有找到与「{}」相关的内容", results.query);
+        return Ok(());
+    }
+    println!("任务（{}）", results.issues.len());
+    for hit in &results.issues {
+        println!("  {}  {}", hit.key, hit.issue.title);
+    }
+    println!("项目文档（{}）", results.docs.len());
+    for hit in &results.docs {
+        println!("  {}  {}", hit.project_key, hit.doc.title);
+    }
+    println!("聊天（{}）", results.chat_messages.len());
+    for hit in &results.chat_messages {
+        println!("  {}  {}", hit.thread_title, hit.message.body);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- 任务
@@ -2723,6 +2755,7 @@ fn print_help() {
   issue label-add <KEY> <标签id|名字> | issue label-rm <KEY> <标签id|名字>
   issue parent <KEY> <父KEY|none> | issue subtasks <KEY>
   issue project <KEY> <项目短码|名字|编号|none>
+  search <关键词> [--limit N]     全局搜索任务、项目文档与聊天消息
 
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]

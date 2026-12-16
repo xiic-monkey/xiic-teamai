@@ -149,6 +149,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_chat_message_list",
         "teamai_chat_send",
         "teamai_chat_dispatch",
+        "teamai_search",
         "teamai_events",
         "teamai_autopilot_list",
         "teamai_autopilot_create",
@@ -2020,4 +2021,49 @@ fn 项目文档同步工具() {
     );
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 全局搜索工具() {
+    let (_team, server) = fixture("search");
+    let issue = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "搜索登录修复", "body": "排查 OAuth"}),
+    );
+    assert_eq!(issue["isError"], false, "{}", text_of(&issue));
+    let doc = call(
+        &server,
+        "teamai_project_doc_create",
+        json!({"project": "MAIN", "title": "登录配置", "body": "OAuth 配置说明"}),
+    );
+    assert_eq!(doc["isError"], false, "{}", text_of(&doc));
+    let thread = call(
+        &server,
+        "teamai_chat_thread_create",
+        json!({"title": "登录讨论"}),
+    );
+    let thread: Value = serde_json::from_str(&text_of(&thread)).unwrap();
+    let tid = thread["id"].as_str().unwrap();
+    let sent = call(
+        &server,
+        "teamai_chat_send",
+        json!({"thread": tid, "body": "登录失败排查"}),
+    );
+    assert_eq!(sent["isError"], false, "{}", text_of(&sent));
+
+    let found = call(&server, "teamai_search", json!({"query": "登录"}));
+    assert_eq!(found["isError"], false, "{}", text_of(&found));
+    let found: Value = serde_json::from_str(&text_of(&found)).unwrap();
+    assert_eq!(found["total"], 3);
+    assert_eq!(found["issues"][0]["key"], "MAIN-1");
+    assert_eq!(found["issues"][0]["issue"]["title"], "搜索登录修复");
+    assert_eq!(found["docs"][0]["project_key"], "MAIN");
+    assert_eq!(found["docs"][0]["doc"]["title"], "登录配置");
+    assert_eq!(found["chat_messages"][0]["thread_title"], "登录讨论");
+    assert_eq!(found["chat_messages"][0]["message"]["body"], "登录失败排查");
+
+    let none = call(&server, "teamai_search", json!({"query": "不存在的词zzz"}));
+    let none: Value = serde_json::from_str(&text_of(&none)).unwrap();
+    assert_eq!(none["total"], 0);
 }

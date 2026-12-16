@@ -3161,6 +3161,53 @@ async fn telegram入站校验与转任务() {
 }
 
 #[tokio::test]
+async fn 全局搜索接口() {
+    let s = start("search").await;
+    s.team
+        .create_issue(NewIssue::new("全局搜索登录"))
+        .unwrap();
+    let project = s.team.projects().unwrap().into_iter().next().unwrap();
+    s.team
+        .create_project_doc(teamai_core::project::ProjectDoc::new(
+            project.id,
+            "登录配置",
+            "OAuth 配置说明",
+        ))
+        .unwrap();
+    let thread = s.team.create_thread("登录讨论").unwrap();
+    s.team
+        .send_message(thread.id, "登录失败排查")
+        .unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "登录")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["issues"][0]["issue"]["title"], "全局搜索登录");
+    assert_eq!(body["docs"][0]["project_key"], project.key);
+    assert_eq!(body["docs"][0]["doc"]["title"], "登录配置");
+    assert_eq!(body["chat_messages"][0]["thread_title"], "登录讨论");
+    assert_eq!(body["chat_messages"][0]["message"]["body"], "登录失败排查");
+
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", " ")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 多平台渠道出站格式() {
     use teamai_core::integration::ChannelKind as K;
 

@@ -534,6 +534,13 @@ impl Ctx {
         }
     }
 
+    pub fn search(&self, query: &str, limit: usize) -> CliResult<teamai_service::SearchResults> {
+        match self {
+            Self::Local(t) => Ok(t.search(query, limit)?),
+            Self::Remote(r) => r.search(query, limit),
+        }
+    }
+
     /// 按文档编号在所有项目里找一个文档，方便 CLI 直接按 id 操作。
     pub fn find_project_doc(
         &self,

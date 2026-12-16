@@ -18,6 +18,7 @@ pub mod perm;
 pub mod project_access;
 pub mod relations;
 pub mod runs;
+pub mod search;
 pub mod squads;
 pub mod tokens;
 pub mod usage;
@@ -47,6 +48,7 @@ pub fn app(state: AppState) -> Router {
             delete(meta::delete_workspace).patch(meta::update_workspace_by_id),
         )
         .route("/events", get(audit::list))
+        .route("/search", get(search::search))
         .route("/states", get(meta::states))
         .route("/members", get(meta::members).post(members::create))
         .route(

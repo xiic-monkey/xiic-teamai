@@ -50,6 +50,7 @@ mod project_access;
 mod pr_webhook;
 mod relation;
 mod remote;
+mod search;
 mod slack;
 mod skill_sync;
 mod telegram;
@@ -58,6 +59,7 @@ mod usage;
 mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
 pub use dingtalk::dingtalk_signature;
+pub use search::{SearchChatHit, SearchDocHit, SearchIssueHit, SearchResults};
 pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 
