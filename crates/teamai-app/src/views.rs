@@ -132,6 +132,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::AgentAccess => "agent-access",
         ManageKind::Token => "token",
         ManageKind::ProjectAccess => "project-access",
+        ManageKind::Workspace => "workspace",
     }
 }
 
@@ -2690,6 +2691,7 @@ impl Workbench {
                 ManageKind::AgentAccess => "成员",
                 ManageKind::Token => "成员",
                 ManageKind::ProjectAccess => "成员",
+                ManageKind::Workspace => "名称",
                 _ => "名字",
             };
             body = body.child(field_label(name_label, p)).child(
@@ -2719,6 +2721,7 @@ impl Workbench {
             ManageKind::AgentAccess => ("智能体", ""),
             ManageKind::Token => ("令牌说明", ""),
             ManageKind::ProjectAccess => ("项目短码", ""),
+            ManageKind::Workspace => ("短名（slug）", ""),
             _ => ("", ""),
         };
         if !sub_label.is_empty()
@@ -3357,6 +3360,21 @@ impl Workbench {
                     ],
                     p,
                 ));
+                blocks.push(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            Button::new(ElementId::from("edit-workspace"))
+                                .compact()
+                                .label("编辑工作区")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    let id = this.team.workspace().id.to_string();
+                                    this.open_manage(ManageKind::Workspace, Some(id), cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
                 blocks.push(push_block(
                     "状态列",
                     vec![

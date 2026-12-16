@@ -1585,3 +1585,27 @@ fn 项目访问白名单能在设置里管理(cx: &mut TestAppContext) {
     assert!(team.project_access(project.id).unwrap().is_empty());
     assert!(vcx.update(|_, cx| wb.read(cx).project_access.is_empty()));
 }
+
+#[gpui_kit::test]
+fn 工作区改名能在设置里完成(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let current_id = team.workspace().id.to_string();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Workspace, Some(current_id.clone()), cx);
+            let form = this.manage.as_mut().unwrap();
+            assert_eq!(form.prefill.name, team.workspace().name);
+            assert_eq!(form.prefill.sub, team.workspace().slug);
+            form.prefill.name = "新团队".into();
+            form.prefill.sub = "new-team".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    assert_eq!(team.workspace().name, "新团队");
+    assert_eq!(team.workspace().slug, "new-team");
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).team.workspace().slug), "new-team");
+}
