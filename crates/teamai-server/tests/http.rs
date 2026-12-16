@@ -1569,6 +1569,43 @@ async fn 项目访问白名单与接口权限() {
             .status(),
         403
     );
+    // 项目列表与任务列表按白名单过滤，不能在无权限项目下建任务
+    let projects: Vec<Value> = req(reqwest::Method::GET, "/api/projects")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        projects.iter().all(|p| p["id"] != pid),
+        "非名单成员的项目列表不应包含受限项目：{projects:?}"
+    );
+    let issues: Vec<Value> = req(reqwest::Method::GET, "/api/issues")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        issues.iter().all(|i| i["id"] != issue.id.to_string()),
+        "非名单成员的任务列表不应包含受限项目下的任务：{issues:?}"
+    );
+    let res = req(reqwest::Method::POST, "/api/issues")
+        .json(&json!({"title": "越权任务", "project_id": pid}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    let by_key = req(
+        reqwest::Method::GET,
+        &format!("/api/issues/by-key/{}-{}", project.key, issue.number),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(by_key.status(), 403, "按短号查受限任务也要被拦住");
 
     // 授予白名单只读：可读但写被拒绝
     let res = s
@@ -1603,6 +1640,28 @@ async fn 项目访问白名单与接口权限() {
             .status(),
         403
     );
+    let projects: Vec<Value> = req(reqwest::Method::GET, "/api/projects")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(projects.iter().any(|p| p["id"] == pid));
+    let issues: Vec<Value> = req(reqwest::Method::GET, "/api/issues")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(issues.iter().any(|i| i["id"] == issue.id.to_string()));
+    let res = req(reqwest::Method::POST, "/api/issues")
+        .json(&json!({"title": "只读项目任务", "project_id": pid}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "只读级别不能新建任务");
 
     // 升级为可写后可以建文档
     let res = s
@@ -1621,6 +1680,12 @@ async fn 项目访问白名单与接口权限() {
             .status(),
         201
     );
+    let res = req(reqwest::Method::POST, "/api/issues")
+        .json(&json!({"title": "可写项目任务", "project_id": pid}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "可写级别应能在项目下新建任务");
 
     // 撤销受限成员后，它不再在名单里
     let res = s
@@ -1728,6 +1793,15 @@ async fn 成员智能体访问范围与派发权限() {
     .await
     .unwrap();
     assert_eq!(res.status(), 403);
+    let agents: Vec<Value> = req(reqwest::Method::GET, "/api/agents")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(agents.len(), 1, "智能体列表应按访问范围过滤：{agents:?}");
+    assert_eq!(agents[0]["id"], selected.id.to_string());
 
     // 不在白名单内的智能体：403
     let res = req(
@@ -1768,6 +1842,14 @@ async fn 成员智能体访问范围与派发权限() {
         .await
         .unwrap();
     assert_eq!(res.status(), 204);
+    let agents: Vec<Value> = req(reqwest::Method::GET, "/api/agents")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(agents.len(), 2, "清空范围后恢复兜底：{agents:?}");
     let res = req(
         reqwest::Method::POST,
         &format!("/api/issues/{}/dispatch", issue.id),

@@ -1,6 +1,7 @@
 //! 只读的基础资料：工作区、状态列、成员、智能体、项目、标签、小队、技能。
 
 use axum::Json;
+use axum::Extension;
 use axum::extract::State;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
@@ -10,6 +11,7 @@ use teamai_core::project::Project;
 use teamai_core::workflow::WorkflowState;
 
 use crate::error::ApiError;
+use crate::auth::CurrentMember;
 use crate::state::AppState;
 
 /// 免鉴权的健康检查：给探活用，不暴露任何业务数据。
@@ -36,12 +38,34 @@ pub async fn members(State(st): State<AppState>) -> Result<Json<Vec<Member>>, Ap
     Ok(Json(st.team.members()?))
 }
 
-pub async fn agents(State(st): State<AppState>) -> Result<Json<Vec<Agent>>, ApiError> {
-    Ok(Json(st.team.agents()?))
+pub async fn agents(
+    State(st): State<AppState>,
+    Extension(actor): Extension<CurrentMember>,
+) -> Result<Json<Vec<Agent>>, ApiError> {
+    let agents = st
+        .team
+        .agents()?
+        .into_iter()
+        .filter(|a| st.team.member_can_run_agent(&actor.0, a.id).unwrap_or(false))
+        .collect();
+    Ok(Json(agents))
 }
 
-pub async fn projects(State(st): State<AppState>) -> Result<Json<Vec<Project>>, ApiError> {
-    Ok(Json(st.team.projects()?))
+pub async fn projects(
+    State(st): State<AppState>,
+    Extension(actor): Extension<CurrentMember>,
+) -> Result<Json<Vec<Project>>, ApiError> {
+    let projects = st
+        .team
+        .projects()?
+        .into_iter()
+        .filter(|p| {
+            st.team
+                .member_can_access_project(&actor.0, p.id, false)
+                .unwrap_or(false)
+        })
+        .collect();
+    Ok(Json(projects))
 }
 
 pub async fn labels(State(st): State<AppState>) -> Result<Json<Vec<Label>>, ApiError> {

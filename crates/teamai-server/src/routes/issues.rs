@@ -1,6 +1,7 @@
 //! 任务：列表、详情、创建、改字段、改列、评论、评审。
 
 use axum::Json;
+use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
@@ -13,6 +14,7 @@ use teamai_service::NewIssue;
 use teamai_store::IssueFilter;
 
 use crate::error::{ApiError, parse_id};
+use crate::auth::CurrentMember;
 use crate::routes::{clamp_limit, double_option, flag, non_empty, non_empty_str};
 use crate::state::AppState;
 
@@ -62,9 +64,22 @@ impl IssueQuery {
 
 pub async fn list(
     State(st): State<AppState>,
+    Extension(actor): Extension<CurrentMember>,
     Query(q): Query<IssueQuery>,
 ) -> Result<Json<Vec<Issue>>, ApiError> {
-    Ok(Json(st.team.issues(&q.to_filter()?)?))
+    let issues = st
+        .team
+        .issues(&q.to_filter()?)?
+        .into_iter()
+        .filter(|i| match i.project_id {
+            Some(pid) => st
+                .team
+                .member_can_access_project(&actor.0, pid, false)
+                .unwrap_or(false),
+            None => true,
+        })
+        .collect();
+    Ok(Json(issues))
 }
 
 // ---------------------------------------------------------------- 单条
@@ -106,12 +121,23 @@ pub struct CreateIssue {
 
 pub async fn create(
     State(st): State<AppState>,
+    Extension(actor): Extension<CurrentMember>,
     Json(req): Json<CreateIssue>,
 ) -> Result<(StatusCode, Json<Issue>), ApiError> {
     let mut new = NewIssue::new(req.title).body(req.body);
     new.priority = req.priority;
     if let Some(p) = non_empty(&req.project_id) {
         new.project_id = Some(parse_id::<ProjectId>(p, "项目")?);
+    }
+    if let Some(pid) = new.project_id
+        && !st
+            .team
+            .member_can_access_project(&actor.0, pid, true)?
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "没有在该项目下创建任务的权限",
+        ));
     }
     if let Some(s) = non_empty(&req.state_id) {
         new.state_id = Some(parse_id::<StateId>(s, "状态列")?);

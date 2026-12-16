@@ -94,6 +94,14 @@ fn project_gate(
     let project_id = if let Some(rest) = path.strip_prefix("/projects/") {
         let seg = rest.split('/').next()?;
         seg.parse::<ProjectId>().ok()?
+    } else if let Some(rest) = path.strip_prefix("/issues/by-key/") {
+        let key = rest.split('/').next()?;
+        state
+            .team
+            .issue_by_key(key)
+            .ok()
+            .flatten()?
+            .project_id?
     } else if let Some(rest) = path.strip_prefix("/issues/") {
         let seg = rest.split('/').next()?;
         let issue_id = seg.parse::<IssueId>().ok()?;
