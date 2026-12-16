@@ -219,6 +219,9 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             if let Some(name) = args.opt("--assignee") {
                 new.assignee = Some(backend::find_member(ctx, &name)?.id);
             }
+            if let Some(parent) = args.opt("--parent") {
+                new.parent = Some(backend::find_issue(ctx, &parent)?.id);
+            }
             let issue = ctx.create_issue(new)?;
             let lookup = ctx.lookup()?;
             println!("{}  {}", lookup.issue_key(&issue), issue.title);
@@ -278,6 +281,11 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 if !names.is_empty() {
                     println!("标签 {}", names.join("、"));
                 }
+            }
+            if let Some(pid) = issue.parent
+                && let Ok(parent) = ctx.issue(pid)
+            {
+                println!("父任务 {}  {}", lookup.issue_key(&parent), parent.title);
             }
             if !issue.body.trim().is_empty() {
                 println!("\n{}", issue.body.trim());
@@ -344,6 +352,47 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             ctx.assign(issue.id, assignee)?;
             let lookup = ctx.lookup()?;
             println!("已更新负责人：{}", lookup.member(assignee));
+            Ok(())
+        }
+        "parent" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue parent <KEY> <父KEY|none>")?,
+            )?;
+            let raw = args.pos(1).ok_or("缺少父任务 KEY（none 表示清除）")?;
+            let parent = if raw == "none" || raw == "-" || raw == "0" {
+                None
+            } else {
+                Some(backend::find_issue(ctx, &raw)?.id)
+            };
+            let updated = ctx.set_parent(issue.id, parent)?;
+            let lookup = ctx.lookup()?;
+            let parent_key = match updated.parent {
+                Some(pid) => ctx
+                    .issue(pid)
+                    .map(|p| lookup.issue_key(&p))
+                    .unwrap_or_else(|_| pid.to_string()),
+                None => "无".into(),
+            };
+            println!("{}  父任务：{}", lookup.issue_key(&updated), parent_key);
+            Ok(())
+        }
+        "subtasks" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args.pos(0).ok_or("用法：teamai issue subtasks <KEY>")?,
+            )?;
+            let children = ctx.issue_children(issue.id)?;
+            let lookup = ctx.lookup()?;
+            if children.is_empty() {
+                println!("（没有子任务）");
+                return Ok(());
+            }
+            for child in &children {
+                println!("{}", issue_line(child, &lookup));
+            }
             Ok(())
         }
         "comment" => {
@@ -1894,6 +1943,7 @@ fn print_help() {
   issue rel-add <KEY> <目标KEY> [--kind blocks|blocked_by|relates|duplicates]
   issue rels <KEY> | issue rel-rm <KEY> <目标KEY> [--kind ...] | issue blockers <KEY>
   issue label-add <KEY> <标签id|名字> | issue label-rm <KEY> <标签id|名字>
+  issue parent <KEY> <父KEY|none> | issue subtasks <KEY>
 
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]

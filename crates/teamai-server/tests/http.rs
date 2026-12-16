@@ -1421,6 +1421,63 @@ async fn 任务标签接口() {
 }
 
 #[tokio::test]
+async fn 父子任务接口() {
+    let s = start("parents").await;
+    let parent: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "父任务"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let parent_id = parent["id"].as_str().unwrap().to_string();
+    let child: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "子任务", "parent": parent_id}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let child_id = child["id"].as_str().unwrap().to_string();
+    assert_eq!(child["parent"], parent_id);
+    let subtasks: Vec<Value> = s
+        .json_get(&format!("/api/issues/{parent_id}/subtasks"))
+        .await;
+    assert_eq!(subtasks.len(), 1);
+    assert_eq!(subtasks[0]["id"], child_id);
+
+    let res = s
+        .client
+        .patch(format!("{}/api/issues/{parent_id}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"parent": child_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "成环应被拒绝");
+
+    let res = s
+        .client
+        .patch(format!("{}/api/issues/{child_id}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"parent": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let cleared: Value = res.json().await.unwrap();
+    assert!(cleared["parent"].is_null());
+    let subtasks: Vec<Value> = s
+        .json_get(&format!("/api/issues/{parent_id}/subtasks"))
+        .await;
+    assert!(subtasks.is_empty());
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

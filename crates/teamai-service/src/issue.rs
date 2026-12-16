@@ -111,6 +111,9 @@ impl Team {
         issue.due_at = new.due_at;
         issue.estimate = new.estimate;
         issue.validate()?;
+        if let Some(parent) = issue.parent {
+            self.validate_parent(None, parent)?;
+        }
 
         self.store().insert_issue(&mut issue)?;
         self.record(issue.id, ActivityKind::Created)?;
@@ -196,6 +199,59 @@ impl Team {
         self.store().update_issue(&issue)?;
         self.publish_updated(id)?;
         Ok(issue)
+    }
+
+    /// 设置或清除父任务。跨工作区、自引用、成环都会被拒绝。
+    pub fn set_parent(&self, id: IssueId, parent: Option<IssueId>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        if let Some(parent_id) = parent {
+            self.validate_parent(Some(id), parent_id)?;
+        }
+        let changed = issue.parent != parent;
+        issue.parent = parent;
+        issue.updated_at = teamai_core::time::now_ms();
+        self.store().update_issue(&issue)?;
+        if changed {
+            self.record(id, ActivityKind::ParentChanged { parent })?;
+            self.publish_updated(id)?;
+        }
+        self.issue(id)
+    }
+
+    pub fn issue_children(&self, parent: IssueId) -> ServiceResult<Vec<Issue>> {
+        let _ = self.issue(parent)?;
+        Ok(self.store().list_child_issues(parent)?)
+    }
+
+    fn validate_parent(
+        &self,
+        child: Option<IssueId>,
+        parent: IssueId,
+    ) -> ServiceResult<()> {
+        let p = self.issue(parent)?;
+        if p.workspace_id != self.workspace().id {
+            return Err(ServiceError::not_found("父任务", parent));
+        }
+        if Some(parent) == child {
+            return Err(ServiceError::invalid("任务不能把自己设为父任务"));
+        }
+        let mut cursor = p.parent;
+        let mut depth = 0;
+        while let Some(pid) = cursor {
+            if Some(pid) == child {
+                return Err(ServiceError::invalid("父子关系不能成环"));
+            }
+            depth += 1;
+            if depth > 64 {
+                return Err(ServiceError::invalid("父子任务层级过深"));
+            }
+            let item = self.issue(pid)?;
+            if item.workspace_id != self.workspace().id {
+                break;
+            }
+            cursor = item.parent;
+        }
+        Ok(())
     }
 
     pub fn assign(&self, id: IssueId, assignee: Option<MemberId>) -> ServiceResult<Issue> {

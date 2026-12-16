@@ -734,6 +734,20 @@ impl Ctx {
         }
     }
 
+    pub fn set_parent(&self, id: IssueId, parent: Option<IssueId>) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_parent(id, parent)?),
+            Self::Remote(r) => r.set_parent(id, parent),
+        }
+    }
+
+    pub fn issue_children(&self, parent: IssueId) -> CliResult<Vec<Issue>> {
+        match self {
+            Self::Local(t) => Ok(t.issue_children(parent)?),
+            Self::Remote(r) => r.issue_children(parent),
+        }
+    }
+
     /// 评论：本机模式下 `@` 到智能体会立刻派活，
     /// 那条路要 runtime 上下文，所以这里显式收一个运行时进来。
     pub fn comment(

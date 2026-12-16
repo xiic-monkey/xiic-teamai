@@ -1332,3 +1332,40 @@ fn 任务详情能切换标签(cx: &mut TestAppContext) {
     重画(&mut vcx);
     assert!(team.issue(issue.id).unwrap().labels.is_empty());
 }
+
+#[gpui_kit::test]
+fn 父子任务能在详情里展示(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    let parent = team.create_issue(NewIssue::new("父任务")).unwrap();
+    let child = team.create_issue(NewIssue::new("子任务")).unwrap();
+    team.set_parent(child.id, Some(parent.id)).unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(parent.id);
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let subtasks = vcx.update(|_, cx| wb.read(cx).subtasks.iter().map(|i| i.id).collect::<Vec<_>>());
+    assert_eq!(subtasks, vec![child.id]);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.selected = Some(child.id);
+            this.reload();
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    let parent_of_child = vcx.update(|_, cx| {
+        wb.read(cx)
+            .issues
+            .iter()
+            .find(|i| i.id == child.id)
+            .and_then(|i| i.parent)
+    });
+    assert_eq!(parent_of_child, Some(parent.id));
+}

@@ -8,7 +8,7 @@
 |---|---|
 | 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持成员与邀请 CRUD、角色管理、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌，HTTP 层按角色限制读/写/管理操作 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队；任务标签可在详情页/CLI/API/MCP 挂载与移除 |
-| 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领 |
+| 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环） |
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；评审通过/打回/仅意见 |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；项目文档作为长期上下文拼进 Agent 提示词 |
 | 智能体与 Provider | 内置 `mcode` / `codex` / `claude` / `gemini` / `copilot` / `kimi` / `opencode` / `cursor` 预设；任意 ACP agent 可通过 `TEAMAI_PROVIDER_*` 接入 |
@@ -107,6 +107,9 @@ teamai issue pr-add 1 github 12 https://github.com/a/b/pull/12
 teamai issue pr-status 1 <pr_id> merged
 teamai issue label-add 1 紧急
 teamai issue label-rm 1 紧急
+teamai issue parent 2 1
+teamai issue subtasks 1
+teamai issue parent 2 none
 
 # 用量
 teamai usage

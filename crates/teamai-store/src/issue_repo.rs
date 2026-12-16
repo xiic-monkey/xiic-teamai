@@ -253,6 +253,19 @@ impl Store {
         )?)
     }
 
+    /// 某任务下的直接子任务，按看板位置排序。
+    pub fn list_child_issues(&self, parent: IssueId) -> StoreResult<Vec<Issue>> {
+        let conn = self.db();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {ISSUE_COLS} FROM issues i WHERE i.parent=?1
+             ORDER BY i.position, i.created_at, i.id"
+        ))?;
+        let rows = stmt.query_map([parent.to_string()], row_to_issue)?;
+        let mut out = collect(rows)?;
+        hydrate_labels(&conn, &mut out)?;
+        Ok(out)
+    }
+
     // ------------------------------------------------------------ 标签
 
     pub fn insert_label(&self, l: &Label) -> StoreResult<()> {

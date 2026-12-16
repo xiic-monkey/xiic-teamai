@@ -123,6 +123,8 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_blockers",
         "teamai_issue_label_add",
         "teamai_issue_label_remove",
+        "teamai_issue_set_parent",
+        "teamai_issue_subtasks",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -570,4 +572,46 @@ fn 任务标签工具() {
     );
     let removed: Value = serde_json::from_str(&text_of(&removed)).unwrap();
     assert_eq!(removed["labels"], json!([]));
+}
+
+#[test]
+fn 父子任务工具() {
+    let (_team, server) = fixture("parent");
+    for title in ["父任务", "子任务"] {
+        let res = call(&server, "teamai_issue_create", json!({"title": title}));
+        assert_eq!(res["isError"], false, "{}", text_of(&res));
+    }
+    let linked = call(
+        &server,
+        "teamai_issue_set_parent",
+        json!({"key": "MAIN-2", "parent": "MAIN-1"}),
+    );
+    assert_eq!(linked["isError"], false, "{}", text_of(&linked));
+    let linked: Value = serde_json::from_str(&text_of(&linked)).unwrap();
+    assert_eq!(linked["parent"], "MAIN-1");
+
+    let got = call(&server, "teamai_issue_get", json!({"key": "MAIN-2"}));
+    let got: Value = serde_json::from_str(&text_of(&got)).unwrap();
+    assert_eq!(got["parent"]["key"], "MAIN-1");
+    let subtasks = call(&server, "teamai_issue_subtasks", json!({"key": "MAIN-1"}));
+    let subtasks: Value = serde_json::from_str(&text_of(&subtasks)).unwrap();
+    assert_eq!(subtasks["count"], 1);
+    assert_eq!(subtasks["subtasks"][0]["key"], "MAIN-2");
+
+    let cycle = call(
+        &server,
+        "teamai_issue_set_parent",
+        json!({"key": "MAIN-1", "parent": "MAIN-2"}),
+    );
+    assert_eq!(cycle["isError"], true, "成环应被拒绝");
+
+    let cleared = call(
+        &server,
+        "teamai_issue_set_parent",
+        json!({"key": "MAIN-2", "parent": null}),
+    );
+    assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
+    let subtasks = call(&server, "teamai_issue_subtasks", json!({"key": "MAIN-1"}));
+    let subtasks: Value = serde_json::from_str(&text_of(&subtasks)).unwrap();
+    assert_eq!(subtasks["count"], 0);
 }

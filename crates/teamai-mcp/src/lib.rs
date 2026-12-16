@@ -6,6 +6,8 @@
 //! 传输用 MCP 的 stdio 约定：一行一条 JSON-RPC 消息。协议实现是手写的，
 //! 只依赖 `serde_json`：MCP 在这条链路上要的东西很少，引一个 SDK 反而更难对齐版本。
 
+#![recursion_limit = "512"]
+
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
@@ -132,6 +134,8 @@ impl McpServer {
             "teamai_issue_blockers" => self.issue_blockers(args),
             "teamai_issue_label_add" => self.issue_label_add(args),
             "teamai_issue_label_remove" => self.issue_label_remove(args),
+            "teamai_issue_set_parent" => self.issue_set_parent(args),
+            "teamai_issue_subtasks" => self.issue_subtasks(args),
             other => Err(format!("没有这个工具：{other}（先调 tools/list 看清单）")),
         }
     }
@@ -285,6 +289,10 @@ impl McpServer {
                 .filter_map(|id| labels.iter().find(|l| l.id == *id))
                 .map(|l| l.name.clone())
                 .collect::<Vec<_>>(),
+            "parent": issue.parent.and_then(|pid| self.team.issue(pid).ok()).map(|p| json!({
+                "key": self.key_of(p.project_id, p.number),
+                "title": p.title,
+            })),
             "comments": comments,
             "runs": runs,
         }))
@@ -827,6 +835,56 @@ impl McpServer {
         Ok(json!({
             "key": self.key_of(updated.project_id, updated.number),
             "labels": self.label_names(&updated),
+        }))
+    }
+
+    fn issue_set_parent(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let parent = match args.get("parent") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(raw)) => {
+                let raw = raw.trim();
+                if raw.is_empty() || raw == "none" || raw == "-" {
+                    None
+                } else {
+                    Some(self.find_issue(&json!({"key": raw}))?)
+                }
+            }
+            Some(_) => return Err("parent 必须是任务 KEY、null 或 none".into()),
+        };
+        let updated = self
+            .team
+            .set_parent(issue.id, parent.as_ref().map(|p| p.id))
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "parent": parent.as_ref().map(|p| self.key_of(p.project_id, p.number)),
+        }))
+    }
+
+    fn issue_subtasks(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let states = self.team.states().map_err(|e| e.to_string())?;
+        let children = self
+            .team
+            .issue_children(issue.id)
+            .map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = children
+            .iter()
+            .map(|i| {
+                let state = states.iter().find(|s| s.id == i.state_id);
+                json!({
+                    "key": self.key_of(i.project_id, i.number),
+                    "title": i.title,
+                    "state": state.map(|s| s.name.clone()),
+                    "category": state.map(|s| enum_name(s.category)),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": rows.len(),
+            "subtasks": rows,
         }))
     }
 
@@ -1714,6 +1772,27 @@ fn tool_list() -> Value {
                     "label": {"type": "string", "description": "标签名字或编号"}
                 },
                 "required": ["key", "label"]
+            }
+        },
+        {
+            "name": "teamai_issue_set_parent",
+            "description": "设置或清除任务的父任务；传 null / none 清除，不能成环。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "parent": {"type": ["string", "null"], "description": "父任务 KEY，或 null / none"}
+                },
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_subtasks",
+            "description": "列出任务下的直接子任务。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
             }
         },
         {

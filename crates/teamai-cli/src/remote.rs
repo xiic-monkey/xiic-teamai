@@ -591,6 +591,15 @@ impl Remote {
         self.block(self.patch(&format!("/api/issues/{id}"), body))
     }
 
+    pub fn set_parent(&self, id: IssueId, parent: Option<IssueId>) -> CliResult<Issue> {
+        let body = json!({ "parent": parent.map(|p| p.to_string()) });
+        self.block(self.patch(&format!("/api/issues/{id}"), body))
+    }
+
+    pub fn issue_children(&self, parent: IssueId) -> CliResult<Vec<Issue>> {
+        self.block(self.get(&format!("/api/issues/{parent}/subtasks")))
+    }
+
     pub fn comment(&self, id: IssueId, body: &str) -> CliResult<(Comment, Vec<String>)> {
         let fut = async {
             let res = self

@@ -1823,6 +1823,75 @@ impl Workbench {
                         .child(section_label("标签（点击切换）", p))
                         .child(row);
                 }
+                if let Some(pid) = issue.parent
+                    && let Ok(parent) = self.team.issue(pid)
+                {
+                    let parent_key = self.issue_key(&parent);
+                    col = col
+                        .child(section_label("父任务", p))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .py(px(3.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(p.accent)
+                                        .child(parent_key),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(p.text_2)
+                                        .child(parent.title.clone()),
+                                ),
+                        );
+                }
+                if !self.subtasks.is_empty() {
+                    col = col.child(section_label("子任务", p));
+                    for child in self.subtasks.clone() {
+                        let key = self.issue_key(&child);
+                        let state_name = self
+                            .states
+                            .iter()
+                            .find(|s| s.id == child.state_id)
+                            .map(|s| s.name.clone())
+                            .unwrap_or_default();
+                        col = col.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .py(px(3.))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(p.accent)
+                                        .child(key),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(p.text_2)
+                                        .child(child.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_3)
+                                        .child(state_name),
+                                ),
+                        );
+                    }
+                }
                 if !self.pull_requests.is_empty() {
                     col = col.child(section_label("关联 PR", p));
                     for pr in &self.pull_requests {

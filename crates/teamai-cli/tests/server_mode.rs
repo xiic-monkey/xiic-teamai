@@ -217,6 +217,12 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     );
     take(backend, &["issue", "ls", "--squad", "后端组"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "parent", "2", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "subtasks", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "parent", "2", "none"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "subtasks", "1"], &mut runs, &mut ids);
     take(
         backend,
         &["autopilot", "new", "巡检", "--prompt", "看看构建", "--project", "PJ", "--agent", "小码", "--squad", "后端组"],

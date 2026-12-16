@@ -151,6 +151,8 @@ pub struct PatchIssue {
     pub due_at: Option<Option<i64>>,
     #[serde(default, deserialize_with = "double_option")]
     pub estimate: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub parent: Option<Option<String>>,
 }
 
 pub async fn patch(
@@ -189,7 +191,22 @@ pub async fn patch(
     if let Some(estimate) = req.estimate {
         team.set_estimate(id, estimate)?;
     }
+    if let Some(parent) = req.parent {
+        let parent = match parent.as_deref().and_then(non_empty_str) {
+            Some(raw) => Some(parse_id::<IssueId>(raw, "父任务")?),
+            None => None,
+        };
+        team.set_parent(id, parent)?;
+    }
     Ok(Json(team.issue(id)?))
+}
+
+pub async fn subtasks(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Issue>>, ApiError> {
+    let id: IssueId = parse_id(&id, "任务")?;
+    Ok(Json(st.team.issue_children(id)?))
 }
 
 pub async fn delete(

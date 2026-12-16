@@ -344,6 +344,8 @@ pub struct Workbench {
     /// 当前选中任务的关系与未完成阻塞。
     pub(crate) relations: Vec<IssueRelation>,
     pub(crate) blockers: Vec<IssueId>,
+    /// 当前选中任务的直接子任务。
+    pub(crate) subtasks: Vec<Issue>,
     /// 顶栏搜索框。
     pub(crate) search_box: Option<Entity<InputState>>,
     /// 每个会话的消息条数（侧边栏要显示）。
@@ -391,6 +393,7 @@ impl Workbench {
             pull_requests: Vec::new(),
             relations: Vec::new(),
             blockers: Vec::new(),
+            subtasks: Vec::new(),
             threads: Vec::new(),
             active_thread: None,
             chat_messages: Vec::new(),
@@ -506,6 +509,7 @@ impl Workbench {
             self.pull_requests.clear();
             self.relations.clear();
             self.blockers.clear();
+            self.subtasks.clear();
             return;
         };
         self.latest_run = self.team.runs(id, 1).unwrap_or_default().into_iter().next();
@@ -513,6 +517,7 @@ impl Workbench {
         self.pull_requests = self.team.pull_requests(id).unwrap_or_default();
         self.relations = self.team.issue_relations(id).unwrap_or_default();
         self.blockers = self.team.open_blockers(id).unwrap_or_default();
+        self.subtasks = self.team.issue_children(id).unwrap_or_default();
         let (logs, grew) = match &self.latest_run {
             Some(run) => {
                 let logs = self.team.run_logs(run.id, 0, LOG_LIMIT).unwrap_or_default();

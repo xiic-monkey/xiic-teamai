@@ -138,6 +138,7 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/issues/{id}/runs", get(issues::runs))
         .route("/issues/{id}/activities", get(issues::activities))
+        .route("/issues/{id}/subtasks", get(issues::subtasks))
         .route(
             "/issues/{id}/reviews",
             get(issues::reviews).post(issues::review),
