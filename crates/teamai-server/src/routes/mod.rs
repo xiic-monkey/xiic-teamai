@@ -33,7 +33,10 @@ use crate::state::AppState;
 /// 组装完整的 axum 应用：`/health` 免鉴权，其余 `/api`、`/ws` 都要令牌。
 pub fn app(state: AppState) -> Router {
     let api = Router::new()
-        .route("/workspace", get(meta::workspace))
+        .route(
+            "/workspace",
+            get(meta::workspace).patch(meta::update_workspace),
+        )
         .route("/states", get(meta::states))
         .route("/members", get(meta::members).post(members::create))
         .route(

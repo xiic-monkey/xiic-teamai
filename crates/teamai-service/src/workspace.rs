@@ -51,6 +51,48 @@ impl Team {
         )
     }
 
+    /// 修改工作区名字 / 短名。修改当前工作区时会同步更新内存缓存，无需重启。
+    pub fn update_workspace(
+        &self,
+        selector: &str,
+        name: Option<&str>,
+        slug: Option<&str>,
+    ) -> ServiceResult<Workspace> {
+        if name.is_none() && slug.is_none() {
+            return Err(ServiceError::invalid("至少提供 name 或 slug 之一"));
+        }
+        let mut ws = Self::select_workspace(&self.store, selector)?;
+        if let Some(name) = name {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(ServiceError::invalid("工作区名字不能为空"));
+            }
+            ws.name = name.to_string();
+        }
+        if let Some(slug) = slug {
+            let raw = slug.trim();
+            if raw.is_empty() {
+                return Err(ServiceError::invalid("工作区短名不能为空"));
+            }
+            let next = slugify(raw);
+            if let Some(existing) = self.store.get_workspace_by_slug(&next)?
+                && existing.id != ws.id
+            {
+                return Err(ServiceError::invalid(format!("工作区短名已存在：{next}")));
+            }
+            ws.slug = next;
+        }
+        ws.updated_at = teamai_core::time::now_ms();
+        self.store.update_workspace(&ws)?;
+        if ws.id == self.workspace().id {
+            *self
+                .workspace
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = ws.clone();
+        }
+        Ok(ws)
+    }
+
     pub(crate) fn create_workspace_record(
         store: &SharedStore,
         name: &str,

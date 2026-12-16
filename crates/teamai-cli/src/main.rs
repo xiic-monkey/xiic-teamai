@@ -230,7 +230,20 @@ fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("用 --workspace {} 选择该工作区", ws.slug);
             Ok(())
         }
-        other => Err(format!("未知子命令：workspace {other}（info/ls/new）").into()),
+        "edit" | "rename" => {
+            let which = args.pos(0).ok_or(
+                "用法：teamai workspace edit <slug|编号> [--name 名字] [--slug 短名]",
+            )?;
+            let name = args.opt("--name");
+            let slug = args.opt("--slug");
+            if name.is_none() && slug.is_none() {
+                return Err("至少提供 --name 或 --slug".into());
+            }
+            let ws = team.update_workspace(&which, name.as_deref(), slug.as_deref())?;
+            println!("{}  {}  {}", ws.id, ws.slug, ws.name);
+            Ok(())
+        }
+        other => Err(format!("未知子命令：workspace {other}（info/ls/new/edit）").into()),
     }
 }
 
@@ -2100,6 +2113,8 @@ fn print_help() {
   ws [info]                       当前工作区总览
   ws ls                           列出所有工作区
   ws new <名字> [--slug 短名]     新建独立工作区（用 --workspace 选择）
+  ws edit <slug|编号> [--name 名字] [--slug 短名]
+                                  修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]
   issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队]
   issue show <KEY>

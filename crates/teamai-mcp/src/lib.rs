@@ -133,6 +133,8 @@ impl McpServer {
             "teamai_member_token_create" => self.member_token_create(args),
             "teamai_member_token_remove" => self.member_token_remove(args),
             "teamai_autopilot_fires" => self.autopilot_fires(args),
+            "teamai_workspace_info" => self.workspace_info(),
+            "teamai_workspace_update" => self.workspace_update(args),
             "teamai_integration_list" => self.integration_list(),
             "teamai_channel_list" => self.channel_list(),
             "teamai_issue_pr_list" => self.issue_pr_list(args),
@@ -365,6 +367,46 @@ impl McpServer {
             .map(|p| json!({ "name": p.name, "key": p.key }))
             .collect();
         Ok(json!({ "count": rows.len(), "projects": rows }))
+    }
+
+    fn workspace_info(&self) -> Result<Value, String> {
+        let ws = self.team.workspace();
+        let me = self.team.me();
+        let usage = self.team.usage_total().map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": ws.id.to_string(),
+            "name": ws.name,
+            "slug": ws.slug,
+            "me": { "id": me.id.to_string(), "name": me.name, "role": me.role.label() },
+            "states": self.team.states().map_err(|e| e.to_string())?.len(),
+            "members": self.team.members().map_err(|e| e.to_string())?.len(),
+            "agents": self.team.agents().map_err(|e| e.to_string())?.len(),
+            "usage": {
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "total_tokens": usage.total_tokens(),
+                "cost_usd": usage.cost_usd(),
+            },
+        }))
+    }
+
+    fn workspace_update(&self, args: &Value) -> Result<Value, String> {
+        let name = args.get("name").and_then(Value::as_str);
+        let slug = args.get("slug").and_then(Value::as_str);
+        if name.is_none() && slug.is_none() {
+            return Err("至少给 name 或 slug 之一".into());
+        }
+        let current = self.team.workspace().id.to_string();
+        let ws = self
+            .team
+            .update_workspace(&current, name, slug)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": ws.id.to_string(),
+            "name": ws.name,
+            "slug": ws.slug,
+            "updated": true,
+        }))
     }
 
     fn project_doc_list(&self, args: &Value) -> Result<Value, String> {
@@ -2040,6 +2082,22 @@ fn tool_list() -> Value {
                     "limit": {"type": "integer", "description": "最多返回条数，默认 20"}
                 },
                 "required": ["autopilot"]
+            }
+        },
+        {
+            "name": "teamai_workspace_info",
+            "description": "查看当前工作区信息、成员/状态列/智能体数量与累计用量。",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_workspace_update",
+            "description": "修改当前工作区名字或短名（至少给一个）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "slug": {"type": "string"}
+                }
             }
         },
         {

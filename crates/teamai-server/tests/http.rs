@@ -1902,6 +1902,75 @@ async fn 自动驾驶触发历史接口() {
 }
 
 #[tokio::test]
+async fn 工作区信息与重命名接口() {
+    let s = start("workspace_update").await;
+    let res = s
+        .client
+        .patch(format!("{}/api/workspace", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"name": "新团队", "slug": "new-team"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let ws: Value = res.json().await.unwrap();
+    assert_eq!(ws["name"], "新团队");
+    assert_eq!(ws["slug"], "new-team");
+    let info: Value = s.json_get("/api/workspace").await;
+    assert_eq!(info["workspace"]["name"], "新团队");
+    assert_eq!(info["workspace"]["slug"], "new-team");
+
+    // 短名冲突
+    s.team.create_workspace("另一个", Some("other")).unwrap();
+    let res = s
+        .client
+        .patch(format!("{}/api/workspace", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({"slug": "other"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    // 普通成员不能改工作区
+    let member = s
+        .team
+        .create_member(
+            "成员",
+            Some("member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let res = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": member.id.to_string(), "name": "test"}))
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    let token = payload["token"].as_str().unwrap().to_string();
+    let res = s
+        .client
+        .patch(format!("{}/api/workspace", s.base))
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&json!({"name": "不该能改"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let res = s
+        .client
+        .patch(format!("{}/api/workspace", s.base))
+        .bearer_auth(TOKEN)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

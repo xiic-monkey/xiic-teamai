@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use teamai_core::agent::Agent;
 use teamai_core::automation::Autopilot;
@@ -124,7 +124,7 @@ impl Default for TeamConfig {
 /// 团队上下文。`Arc<Team>` 是全局单例，UI / CLI / 调度器共享。
 pub struct Team {
     store: SharedStore,
-    workspace: Workspace,
+    workspace: RwLock<Workspace>,
     me: Member,
     repo: PathBuf,
     worktree_root: PathBuf,
@@ -188,7 +188,7 @@ impl Team {
 
         let team = Arc::new(Self {
             store,
-            workspace,
+            workspace: RwLock::new(workspace),
             me,
             repo: config.repo,
             worktree_root: config.worktree_root,
@@ -211,8 +211,11 @@ impl Team {
         &self.store
     }
 
-    pub fn workspace(&self) -> &Workspace {
-        &self.workspace
+    pub fn workspace(&self) -> Workspace {
+        self.workspace
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn me(&self) -> &Member {
@@ -287,7 +290,7 @@ impl Team {
     }
 
     pub fn states(&self) -> ServiceResult<Vec<WorkflowState>> {
-        Ok(self.store.list_states(self.workspace.id)?)
+        Ok(self.store.list_states(self.workspace().id)?)
     }
 
     pub fn state(&self, id: StateId) -> ServiceResult<WorkflowState> {
@@ -306,7 +309,7 @@ impl Team {
     }
 
     pub fn members(&self) -> ServiceResult<Vec<Member>> {
-        Ok(self.store.list_members(self.workspace.id)?)
+        Ok(self.store.list_members(self.workspace().id)?)
     }
 
     pub fn humans(&self) -> ServiceResult<Vec<Member>> {
@@ -318,11 +321,11 @@ impl Team {
     }
 
     pub fn agents(&self) -> ServiceResult<Vec<Agent>> {
-        Ok(self.store.list_agents(self.workspace.id)?)
+        Ok(self.store.list_agents(self.workspace().id)?)
     }
 
     pub fn projects(&self) -> ServiceResult<Vec<Project>> {
-        Ok(self.store.list_projects(self.workspace.id)?)
+        Ok(self.store.list_projects(self.workspace().id)?)
     }
 
     pub fn project(&self, id: ProjectId) -> ServiceResult<Project> {
@@ -332,33 +335,33 @@ impl Team {
     }
 
     pub fn labels(&self) -> ServiceResult<Vec<Label>> {
-        Ok(self.store.list_labels(self.workspace.id)?)
+        Ok(self.store.list_labels(self.workspace().id)?)
     }
 
     pub fn squads(&self) -> ServiceResult<Vec<Squad>> {
-        Ok(self.store.list_squads(self.workspace.id)?)
+        Ok(self.store.list_squads(self.workspace().id)?)
     }
 
     pub fn skills(&self) -> ServiceResult<Vec<Skill>> {
-        Ok(self.store.list_skills(self.workspace.id)?)
+        Ok(self.store.list_skills(self.workspace().id)?)
     }
 
     pub fn autopilots(&self) -> ServiceResult<Vec<Autopilot>> {
-        Ok(self.store.list_autopilots(self.workspace.id)?)
+        Ok(self.store.list_autopilots(self.workspace().id)?)
     }
 
     pub fn integrations(&self) -> ServiceResult<Vec<Integration>> {
-        Ok(self.store.list_integrations(self.workspace.id)?)
+        Ok(self.store.list_integrations(self.workspace().id)?)
     }
 
     pub fn channels(&self) -> ServiceResult<Vec<Channel>> {
-        Ok(self.store.list_channels(self.workspace.id)?)
+        Ok(self.store.list_channels(self.workspace().id)?)
     }
 
     // ------------------------------------------------------------ 任务查询
 
     pub fn issues(&self, filter: &IssueFilter) -> ServiceResult<Vec<Issue>> {
-        Ok(self.store.list_issues(self.workspace.id, filter)?)
+        Ok(self.store.list_issues(self.workspace().id, filter)?)
     }
 
     /// 看板用：全部未关闭任务。
@@ -405,7 +408,7 @@ impl Team {
     }
 
     pub fn active_runs(&self) -> ServiceResult<Vec<Run>> {
-        Ok(self.store.list_active_runs(self.workspace.id)?)
+        Ok(self.store.list_active_runs(self.workspace().id)?)
     }
 
     pub fn reviews(&self, issue: IssueId) -> ServiceResult<Vec<Review>> {
@@ -422,7 +425,7 @@ impl Team {
     }
 
     pub fn usage_total(&self) -> ServiceResult<Usage> {
-        Ok(self.store.workspace_usage(self.workspace.id)?)
+        Ok(self.store.workspace_usage(self.workspace().id)?)
     }
 
     // ------------------------------------------------------------ 收件箱
@@ -448,7 +451,7 @@ impl Team {
     pub(crate) fn deliver_inbox(&self, item: InboxItem) -> ServiceResult<()> {
         self.store.insert_inbox(&item)?;
         self.store.publish(DomainEvent::new(
-            self.workspace.id,
+            self.workspace().id,
             teamai_core::event::EventKind::InboxReceived {
                 item: item.id,
                 kind: item.kind,

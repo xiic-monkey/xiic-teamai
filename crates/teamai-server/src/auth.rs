@@ -141,6 +141,7 @@ fn admin_prefix(path: &str) -> bool {
         "/integrations",
         "/channels",
         "/runtimes/detect",
+        "/workspace",
     ]
     .iter()
     .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))

@@ -40,6 +40,29 @@ fn 可创建多个独立工作区并按slug或id选择() {
     assert!(team.create_workspace("  ", Some("x")).is_err());
     let auto = team.create_workspace("Team B", None).unwrap();
     assert_eq!(auto.slug, "team-b-2", "自动 slug 冲突时追加序号");
+
+    // 修改当前工作区：缓存立即生效
+    let renamed = team
+        .update_workspace(&first_id.to_string(), Some("一队改"), Some("team-a"))
+        .unwrap();
+    assert_eq!(renamed.name, "一队改");
+    assert_eq!(renamed.slug, "team-a");
+    assert_eq!(team.workspace().name, "一队改");
+    assert_eq!(team.workspace().slug, "team-a");
+    // 修改非当前工作区
+    let renamed2 = team
+        .update_workspace("team-b", Some("二队改"), None)
+        .unwrap();
+    assert_eq!(renamed2.name, "二队改");
+    assert_eq!(renamed2.slug, "team-b");
+    assert!(team.workspace().slug != "team-b", "当前工作区缓存不应被别的更新污染");
+    // 冲突、空值与缺参数
+    assert!(
+        team.update_workspace(&first_id.to_string(), None, Some("team-b"))
+            .is_err()
+    );
+    assert!(team.update_workspace(&first_id.to_string(), Some(" "), None).is_err());
+    assert!(team.update_workspace(&first_id.to_string(), None, None).is_err());
     drop(team);
 
     // 新工作区有独立的状态列、默认项目、本机运行时与 owner
@@ -53,6 +76,7 @@ fn 可创建多个独立工作区并按slug或id选择() {
     .unwrap();
     assert_eq!(selected.workspace().id, second.id);
     assert_eq!(selected.workspace().slug, "team-b");
+    assert_eq!(selected.workspace().name, "二队改");
     assert_eq!(selected.me().role, teamai_core::org::Role::Owner);
     assert_eq!(selected.me().name, "我");
     assert_eq!(selected.states().unwrap().len(), 6);

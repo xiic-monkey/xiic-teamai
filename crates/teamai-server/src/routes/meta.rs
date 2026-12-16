@@ -3,10 +3,11 @@
 use axum::Json;
 use axum::Extension;
 use axum::extract::State;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
 use teamai_core::issue::Label;
-use teamai_core::org::{Member, Skill};
+use teamai_core::org::{Member, Skill, Workspace};
 use teamai_core::project::Project;
 use teamai_core::workflow::WorkflowState;
 
@@ -28,6 +29,27 @@ pub async fn workspace(State(st): State<AppState>) -> Result<Json<Value>, ApiErr
         "states": team.states()?,
         "members": team.members()?,
     })))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateWorkspace {
+    pub name: Option<String>,
+    pub slug: Option<String>,
+}
+
+/// 修改当前工作区的名字或短名；同步更新进程内缓存。
+pub async fn update_workspace(
+    State(st): State<AppState>,
+    Json(req): Json<UpdateWorkspace>,
+) -> Result<Json<Workspace>, ApiError> {
+    if req.name.is_none() && req.slug.is_none() {
+        return Err(ApiError::bad_request("需要 name 或 slug 之一"));
+    }
+    let current = st.team.workspace().id.to_string();
+    let ws = st
+        .team
+        .update_workspace(&current, req.name.as_deref(), req.slug.as_deref())?;
+    Ok(Json(ws))
 }
 
 pub async fn states(State(st): State<AppState>) -> Result<Json<Vec<WorkflowState>>, ApiError> {

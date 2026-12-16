@@ -135,6 +135,8 @@ fn 工具清单覆盖读写与排障() {
         "teamai_member_token_list",
         "teamai_member_token_create",
         "teamai_member_token_remove",
+        "teamai_workspace_info",
+        "teamai_workspace_update",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -803,4 +805,29 @@ fn 成员访问令牌工具() {
     let listed = call(&server, "teamai_member_token_list", json!({}));
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 工作区信息与更新工具() {
+    let (team, server) = fixture("workspace-tools");
+    let info = call(&server, "teamai_workspace_info", json!({}));
+    assert_eq!(info["isError"], false, "{}", text_of(&info));
+    let info: Value = serde_json::from_str(&text_of(&info)).unwrap();
+    assert_eq!(info["slug"], team.workspace().slug);
+    assert_eq!(info["me"]["role"], "所有者");
+
+    let updated = call(
+        &server,
+        "teamai_workspace_update",
+        json!({"name": "新团队", "slug": "new-team"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["name"], "新团队");
+    assert_eq!(updated["slug"], "new-team");
+    assert_eq!(team.workspace().slug, "new-team");
+    assert_eq!(team.workspace().name, "新团队");
+
+    let bad = call(&server, "teamai_workspace_update", json!({}));
+    assert_eq!(bad["isError"], true);
 }
