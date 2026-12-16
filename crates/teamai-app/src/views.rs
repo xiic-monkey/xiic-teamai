@@ -4996,10 +4996,11 @@ impl Workbench {
                 ));
             }
             SettingsTab::Docs => {
+                let docs = self.visible_project_docs();
                 blocks.push(self.manage_list(
                     p,
                     ManageKind::Doc,
-                    self.project_docs
+                    docs
                         .iter()
                         .map(|d| {
                             let key = self
@@ -5031,6 +5032,53 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                let mut source_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, source) in [
+                    ("全部", None),
+                    ("本地", Some("local")),
+                    ("仓库同步", Some("repo")),
+                ] {
+                    let active = match source {
+                        None => {
+                            self.docs_source.is_none()
+                                || self.docs_source.as_deref() == Some("all")
+                        }
+                        Some(s) => self.docs_source.as_deref() == Some(s),
+                    };
+                    let key = source.unwrap_or("all");
+                    let source_owned = source.map(str::to_string);
+                    source_row = source_row.child(
+                        Button::new(ElementId::from(format!(
+                            "docs-source-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.docs_source = source_owned.clone();
+                            cx.notify();
+                        })),
+                    );
+                }
+                blocks.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .mb(px(ui::SP_3))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("文档来源："),
+                        )
+                        .child(source_row)
+                        .into_any_element(),
+                );
                 if !self.projects.is_empty() {
                     let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
                     for project in self.projects.clone() {

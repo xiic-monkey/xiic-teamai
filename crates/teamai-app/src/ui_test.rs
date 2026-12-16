@@ -915,6 +915,40 @@ fn 项目文档能在设置里新建编辑和删除(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 项目文档列表可按来源筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    team.create_project_doc(teamai_core::project::ProjectDoc::new(
+        project.id,
+        "本地说明",
+        "本地正文",
+    ))
+    .unwrap();
+    let mut repo_doc =
+        teamai_core::project::ProjectDoc::new(project.id, "仓库说明", "仓库正文");
+    repo_doc.source = teamai_core::project::DocSource::Repo;
+    team.create_project_doc(repo_doc).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Docs;
+            this.docs_source = Some("local".into());
+            let local = this.visible_project_docs();
+            assert_eq!(local.len(), 1);
+            assert_eq!(local[0].title, "本地说明");
+            this.docs_source = Some("repo".into());
+            let repo = this.visible_project_docs();
+            assert_eq!(repo.len(), 1);
+            assert_eq!(repo[0].title, "仓库说明");
+            this.docs_source = None;
+            assert_eq!(this.visible_project_docs().len(), 2);
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);

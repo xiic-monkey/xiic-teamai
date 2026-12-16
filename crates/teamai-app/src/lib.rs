@@ -31,7 +31,7 @@ use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
 use teamai_core::org::{
     AgentAccess, Invitation, Member, MemberToken, Role, Skill, Squad, Workspace,
 };
-use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
+use teamai_core::project::{AccessLevel, DocSource, Project, ProjectAccess, ProjectDoc};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
 
@@ -374,6 +374,8 @@ pub struct Workbench {
     pub(crate) audit_events: Vec<DomainEvent>,
     /// 设置页审计事件类型过滤；None 为全部。
     pub(crate) audit_kind: Option<String>,
+    /// 设置页项目文档来源过滤；None/Some("all") 为全部。
+    pub(crate) docs_source: Option<String>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -504,6 +506,7 @@ impl Workbench {
             workspaces: Vec::new(),
             audit_events: Vec::new(),
             audit_kind: None,
+            docs_source: None,
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -3289,6 +3292,18 @@ impl Workbench {
     }
 
     /// 最近一次运行的一句话摘要。
+    pub(crate) fn visible_project_docs(&self) -> Vec<ProjectDoc> {
+        self.project_docs
+            .iter()
+            .filter(|d| match self.docs_source.as_deref() {
+                Some("local") => d.source == DocSource::Local,
+                Some("repo") => d.source == DocSource::Repo,
+                _ => true,
+            })
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn run_summary(&self) -> String {
         let Some(run) = &self.latest_run else {
             return "还没有运行".to_string();
