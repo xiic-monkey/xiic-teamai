@@ -1007,6 +1007,30 @@ fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按优先级筛选任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let mut new_issue = NewIssue::new("高优任务");
+    new_issue.priority = teamai_core::issue::IssuePriority::High;
+    let high = team.create_issue(new_issue).unwrap();
+    let plain = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.insert("pr:high".into());
+            assert!(this.is_visible(&high, cx));
+            assert!(!this.is_visible(&plain, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);

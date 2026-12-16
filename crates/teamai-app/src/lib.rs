@@ -3216,6 +3216,10 @@ impl Workbench {
                 if !issue.labels.iter().any(|l| l.to_string() == lid) {
                     return false;
                 }
+            } else if let Some(want) = f.strip_prefix("pr:") {
+                if issue.priority.as_str() != want {
+                    return false;
+                }
             } else if let Some(pid) = f.strip_prefix("pj:") {
                 match issue.project_id {
                     Some(p) if p.to_string() == pid => {}

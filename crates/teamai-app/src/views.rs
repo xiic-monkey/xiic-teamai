@@ -761,6 +761,30 @@ impl Workbench {
                 }
                 groups.push(self.side_group(p, "排序", sort_rows, cx));
 
+                let mut priority_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for priority in [
+                    IssuePriority::Urgent,
+                    IssuePriority::High,
+                    IssuePriority::Medium,
+                    IssuePriority::Low,
+                    IssuePriority::None,
+                ] {
+                    let n = self
+                        .issues
+                        .iter()
+                        .filter(|i| i.priority == priority)
+                        .count() as i64;
+                    priority_rows.push(self.side_filter_row(
+                        p,
+                        priority.label(),
+                        false,
+                        &format!("pr:{}", priority.as_str()),
+                        n,
+                        cx,
+                    ));
+                }
+                groups.push(self.side_group(p, "优先级", priority_rows, cx));
+
                 if !self.projects.is_empty() {
                     let mut project_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                     for project in &self.projects {
