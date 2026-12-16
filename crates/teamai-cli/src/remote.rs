@@ -1053,6 +1053,19 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn notify_channel(&self, id: ChannelId, text: &str) -> CliResult<()> {
+        let fut = async {
+            let _: Value = self
+                .post(
+                    &format!("/api/channels/{id}/notify"),
+                    json!({ "text": text }),
+                )
+                .await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
     pub fn pull_requests(&self, issue_id: IssueId) -> CliResult<Vec<PullRequest>> {
         self.block(self.get(&format!("/api/issues/{issue_id}/pull_requests")))
     }

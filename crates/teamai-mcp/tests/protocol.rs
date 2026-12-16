@@ -172,6 +172,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_skill_update",
         "teamai_skill_delete",
         "teamai_issue_update",
+        "teamai_channel_notify",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1414,4 +1415,48 @@ fn 任务编辑工具() {
 
     let empty = call(&server, "teamai_issue_update", json!({"key": "MAIN-1"}));
     assert_eq!(empty["isError"], true);
+}
+
+#[test]
+fn webhook渠道推送工具() {
+    let (_team, server) = fixture("channel-notify");
+    let created = call(
+        &server,
+        "teamai_channel_create",
+        json!({
+            "name": "Slack 群",
+            "kind": "slack",
+            "room": "#dev",
+            "enabled": true
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let unsupported = call(
+        &server,
+        "teamai_channel_notify",
+        json!({"channel": "Slack 群", "text": "测试"}),
+    );
+    assert_eq!(unsupported["isError"], true);
+    assert!(text_of(&unsupported).contains("Webhook"));
+
+    let created = call(
+        &server,
+        "teamai_channel_create",
+        json!({
+            "name": "本地钩子",
+            "kind": "webhook",
+            "room": "not-a-url",
+            "enabled": true
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["kind_key"], "webhook");
+    let bad = call(
+        &server,
+        "teamai_channel_notify",
+        json!({"channel": "本地钩子", "text": "测试"}),
+    );
+    assert_eq!(bad["isError"], true);
+    assert!(text_of(&bad).contains("http"));
 }

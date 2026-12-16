@@ -2117,6 +2117,83 @@ async fn 任务字段编辑接口() {
 }
 
 #[tokio::test]
+async fn webhook渠道推送与事件通知() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(payload): axum::Json<Value>| {
+            let tx = tx.clone();
+            async move {
+                let _ = tx.send(payload);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let hook_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hook_addr = hook_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(hook_listener, hook).await;
+    });
+
+    let s = start("webhook-notify").await;
+    let hook_url = format!("http://{hook_addr}/hook");
+    let mut channel = teamai_core::integration::Channel::new(
+        s.team.workspace().id,
+        teamai_core::integration::ChannelKind::Webhook,
+        "构建通知",
+    );
+    channel.room = Some(hook_url.clone());
+    channel.enabled = true;
+    channel.config = json!({ "secret": "hook-secret" });
+    let channel = s.team.create_channel(channel).unwrap();
+
+    // 事件自动推送：建任务触发 IssueCreated
+    s.team.create_issue(NewIssue::new("通知任务")).unwrap();
+    let payload = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("应收到事件 Webhook 推送")
+        .unwrap();
+    assert_eq!(payload["event"]["type"], "issue_created");
+    assert_eq!(payload["channel"], "构建通知");
+    assert!(payload["text"].as_str().unwrap().contains("通知任务"));
+
+    // 手动推送接口
+    let res = s
+        .client
+        .post(format!("{}/api/channels/{}/notify", s.base, channel.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "text": "手动测试" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let payload = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+        .await
+        .expect("应收到手动 Webhook 推送")
+        .unwrap();
+    assert_eq!(payload["text"], "手动测试");
+    assert!(payload["event"].is_null());
+
+    // 非 Webhook 平台不支持通用出站
+    let slack = teamai_core::integration::Channel::new(
+        s.team.workspace().id,
+        teamai_core::integration::ChannelKind::Slack,
+        "Slack 群",
+    );
+    let slack = s.team.create_channel(slack).unwrap();
+    let res = s
+        .client
+        .post(format!("{}/api/channels/{}/notify", s.base, slack.id))
+        .bearer_auth(TOKEN)
+        .json(&json!({ "text": "不支持" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    assert_eq!(rx.try_recv().ok().is_some(), false);
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

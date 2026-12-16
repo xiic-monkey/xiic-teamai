@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind};
-use teamai_core::ids::{ChannelId, IntegrationId, MemberId, RuntimeId};
+use teamai_core::ids::{IntegrationId, MemberId, RuntimeId};
 use teamai_core::issue::{Issue, IssuePriority, RelationKind};
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
@@ -122,7 +122,7 @@ fn main() -> CliResult {
         "member" => cmd_member(&ctx, args),
         "token" => cmd_token(&ctx, args),
         "integration" => cmd_integration(&ctx, args),
-        "channel" => cmd_channel(&ctx, args),
+        "channel" => cmd_channel(&ctx, &rt, args),
         "label" => cmd_label(&ctx, args),
         "skill" => cmd_skill(&ctx, args),
         "squad" => cmd_squad(&ctx, &rt, args),
@@ -812,9 +812,10 @@ fn parse_channel_kind(raw: &str) -> CliResult<teamai_core::integration::ChannelK
         "wecom" | "wechatwork" => K::WeCom,
         "telegram" => K::Telegram,
         "wechat" => K::WeChat,
+        "webhook" => K::Webhook,
         other => {
             return Err(
-                format!("未知渠道类型：{other}（slack/feishu/dingtalk/wecom/telegram/wechat）").into(),
+                format!("未知渠道类型：{other}（slack/feishu/dingtalk/wecom/telegram/wechat/webhook）").into(),
             );
         }
     })
@@ -922,14 +923,14 @@ fn cmd_integration(ctx: &Ctx, raw: &[String]) -> CliResult {
     }
 }
 
-fn cmd_channel(ctx: &Ctx, raw: &[String]) -> CliResult {
+fn cmd_channel(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
     let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
     match sub {
         "new" => {
             let name = args
                 .pos(0)
-                .ok_or("用法：teamai channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat> [--room 群] [--enable]")?;
+                .ok_or("用法：teamai channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat|webhook> [--room 群/URL] [--enable]")?;
             let kind = parse_channel_kind(&args.pos(1).ok_or("缺少渠道类型")?)?;
             let c = ctx.create_channel(&name, kind, args.opt("--room"), args.has("--enable"))?;
             println!(
@@ -960,16 +961,10 @@ fn cmd_channel(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "edit" => {
-            let id: ChannelId = args
+            let key = args
                 .pos(0)
-                .ok_or("用法：teamai channel edit <id> [--name 名字] [--kind 类型] [--room 群] [--enable|--disable]")?
-                .parse()
-                .map_err(|_| "无法解析的渠道编号".to_string())?;
-            let mut c = ctx
-                .channels()?
-                .into_iter()
-                .find(|x| x.id == id)
-                .ok_or("找不到这个渠道")?;
+                .ok_or("用法：teamai channel edit <渠道id|名字> [--name 名字] [--kind 类型] [--room 群/URL] [--enable|--disable]")?;
+            let mut c = backend::find_channel(ctx, &key)?;
             if let Some(name) = args.opt("--name") {
                 c.name = name;
             }
@@ -994,13 +989,26 @@ fn cmd_channel(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "rm" | "delete" => {
-            let id: ChannelId = args
+            let key = args
                 .pos(0)
-                .ok_or("用法：teamai channel rm <id>")?
-                .parse()
-                .map_err(|_| "无法解析的渠道编号".to_string())?;
-            ctx.delete_channel(id)?;
-            println!("已删除渠道 {id}");
+                .ok_or("用法：teamai channel rm <渠道id|名字>")?;
+            let c = backend::find_channel(ctx, &key)?;
+            ctx.delete_channel(c.id)?;
+            println!("已删除渠道 {}", c.id);
+            Ok(())
+        }
+        "notify" => {
+            let pos = args.positional();
+            let key = pos
+                .first()
+                .ok_or("用法：teamai channel notify <渠道id|名字> <正文...>")?;
+            let text = pos[1..].join(" ");
+            if text.trim().is_empty() {
+                return Err("用法：teamai channel notify <渠道id|名字> <正文...>".into());
+            }
+            let c = backend::find_channel(ctx, key)?;
+            ctx.notify_channel(c.id, &text, rt)?;
+            println!("已推送到 {}（{}）", c.name, c.kind.label());
             Ok(())
         }
         other => Err(format!("未知子命令：channel {other}").into()),
@@ -2519,9 +2527,9 @@ fn print_help() {
   integration new <名字> <github|gitlab|gitea|forgejo> [--base-url URL]
   integration ls | integration edit <id> [--name] [--kind] [--base-url] [--enable|--disable]
   integration rm <id>
-  channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat> [--room 群] [--enable]
-  channel ls | channel edit <id> [--name] [--kind] [--room] [--enable|--disable]
-  channel rm <id>
+  channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat|webhook> [--room 群/URL] [--enable]
+  channel ls | channel edit <渠道id|名字> [--name] [--kind] [--room] [--enable|--disable]
+  channel notify <渠道id|名字> <正文...> | channel rm <渠道id|名字>
   label new <名字> [--color #fff] | label ls | label edit <名字|id> [--name N] [--color C] | label rm <名字|id>
   skill new <名字> --body <正文> | skill ls | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
   skill enable|disable <名字|id> | skill rm <名字|id>

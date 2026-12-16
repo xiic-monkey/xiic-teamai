@@ -184,6 +184,22 @@ pub async fn delete_channel(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+pub struct NotifyChannel {
+    pub text: String,
+}
+
+/// 手动向 Webhook 渠道发一条消息（管理员）。自动推送走同一条发送函数。
+pub async fn notify_channel(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<NotifyChannel>,
+) -> Result<Json<Value>, ApiError> {
+    let id: ChannelId = parse_id(&id, "渠道")?;
+    st.team.notify_channel(id, req.text).await?;
+    Ok(Json(json!({ "sent": true })))
+}
+
 // ---------------------------------------------------------------- PR 回链
 
 pub async fn list_pull_requests(

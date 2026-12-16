@@ -139,16 +139,19 @@ pub enum ChannelKind {
     Telegram,
     #[serde(rename = "wechat", alias = "we_chat")]
     WeChat,
+    /// 自定义 Webhook：room 存接收地址，config.secret 可选签名头。
+    Webhook,
 }
 
 impl ChannelKind {
-    pub const ALL: [ChannelKind; 6] = [
+    pub const ALL: [ChannelKind; 7] = [
         Self::Slack,
         Self::Feishu,
         Self::DingTalk,
         Self::WeCom,
         Self::Telegram,
         Self::WeChat,
+        Self::Webhook,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -159,6 +162,7 @@ impl ChannelKind {
             Self::WeCom => "企业微信",
             Self::Telegram => "Telegram",
             Self::WeChat => "微信",
+            Self::Webhook => "Webhook",
         }
     }
 
@@ -170,6 +174,7 @@ impl ChannelKind {
             Self::WeCom => "wecom",
             Self::Telegram => "telegram",
             Self::WeChat => "wechat",
+            Self::Webhook => "webhook",
         }
     }
 }

@@ -143,6 +143,7 @@ pub fn app(state: AppState) -> Router {
                 .patch(integrations::update_channel)
                 .delete(integrations::delete_channel),
         )
+        .route("/channels/{id}/notify", post(integrations::notify_channel))
         .route("/runtimes", get(meta::runtimes))
         .route("/runtimes/detect", post(meta::detect_runtimes))
         .route("/tokens", get(tokens::list).post(tokens::create))

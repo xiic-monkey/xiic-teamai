@@ -169,6 +169,7 @@ impl McpServer {
             "teamai_channel_create" => self.channel_create(args),
             "teamai_channel_update" => self.channel_update(args),
             "teamai_channel_delete" => self.channel_delete(args),
+            "teamai_channel_notify" => self.channel_notify(args),
             "teamai_label_list" => self.label_list(),
             "teamai_label_create" => self.label_create(args),
             "teamai_label_update" => self.label_update(args),
@@ -996,9 +997,10 @@ impl McpServer {
             "wecom" | "we_com" => ChannelKind::WeCom,
             "telegram" => ChannelKind::Telegram,
             "wechat" | "we_chat" => ChannelKind::WeChat,
+            "webhook" => ChannelKind::Webhook,
             other => {
                 return Err(format!(
-                    "未知渠道类型：{other}（slack/feishu/dingtalk/wecom/telegram/wechat）"
+                    "未知渠道类型：{other}（slack/feishu/dingtalk/wecom/telegram/wechat/webhook）"
                 ))
             }
         })
@@ -1177,6 +1179,27 @@ impl McpServer {
             "id": channel.id.to_string(),
             "name": channel.name,
             "deleted": true,
+        }))
+    }
+
+    fn channel_notify(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("channel")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("id").and_then(Value::as_str))
+            .ok_or("必须给 channel（编号或名字）")?;
+        let channel = self.find_channel(raw)?;
+        let text = args
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or("必须给 text")?;
+        self.rt
+            .block_on(self.team.notify_channel(channel.id, text))
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "channel": channel.id.to_string(),
+            "name": channel.name,
+            "sent": true,
         }))
     }
 
@@ -3603,6 +3626,18 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {"channel": {"type": "string"}},
                 "required": ["channel"]
+            }
+        },
+        {
+            "name": "teamai_channel_notify",
+            "description": "向 Webhook 渠道推送一条文本（room 存 http(s):// 接收地址，config.secret 可选放进 X-Teamai-Secret 头）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": {"type": "string", "description": "渠道编号或名字"},
+                    "text": {"type": "string"}
+                },
+                "required": ["channel", "text"]
             }
         },
         {

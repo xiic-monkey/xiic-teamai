@@ -130,5 +130,5 @@ cargo run -p teamai-app -- ~/.teamai/teamai.db --workspace team-b /path/to/repo
 
 - 当前 `teamai serve` 一个进程服务一个工作区；多工作区可用 `--workspace` 启动多个实例（使用同一个 SQLite 文件时注意 SQLite 单写者限制，建议每个实例独立数据库或仅一个实例写入）
 - 项目/成员个人访问范围、成员令牌等能力在 HTTP 层生效；本地 CLI 与桌面端直连模式不做令牌鉴权
-- 集成与渠道目前是配置与 PR 手动回链，不含真实 OAuth 授权、自动拉取 PR 或外部群消息推送
+- 集成与渠道支持配置、PR 手动回链与通用 Webhook 渠道出站推送（关键事件自动通知 + 手动 `/api/channels/{id}/notify`）；不含真实 OAuth 授权、自动拉取 PR 或各聊天平台的签名出站协议
 - 运行中的 Agent 暂不支持 steering（ACP v1 同一时间只允许一个 prompt turn）

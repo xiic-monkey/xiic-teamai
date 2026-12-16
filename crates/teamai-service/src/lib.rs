@@ -40,6 +40,7 @@ mod integration;
 mod issue;
 mod lease;
 mod member;
+mod notify;
 mod permission;
 mod project_access;
 mod relation;

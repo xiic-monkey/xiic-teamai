@@ -723,6 +723,23 @@ impl Ctx {
         }
     }
 
+    pub fn notify_channel(
+        &self,
+        id: ChannelId,
+        text: &str,
+        rt: &tokio::runtime::Runtime,
+    ) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                let team = Arc::clone(t);
+                let text = text.to_string();
+                rt.block_on(async move { team.notify_channel(id, text).await })?;
+                Ok(())
+            }
+            Self::Remote(r) => r.notify_channel(id, text),
+        }
+    }
+
     pub fn pull_requests(&self, issue_id: IssueId) -> CliResult<Vec<PullRequest>> {
         match self {
             Self::Local(t) => Ok(t.pull_requests(issue_id)?),
@@ -1237,6 +1254,19 @@ pub fn find_skill(ctx: &Ctx, key: &str) -> CliResult<teamai_core::org::Skill> {
         .into_iter()
         .find(|s| s.name == key)
         .ok_or_else(|| format!("找不到技能 {key}").into())
+}
+
+pub fn find_channel(ctx: &Ctx, key: &str) -> CliResult<Channel> {
+    let channels = ctx.channels()?;
+    if let Ok(id) = key.parse::<ChannelId>()
+        && let Some(channel) = channels.iter().find(|c| c.id == id)
+    {
+        return Ok(channel.clone());
+    }
+    channels
+        .into_iter()
+        .find(|c| c.name == key || c.name.eq_ignore_ascii_case(key))
+        .ok_or_else(|| format!("找不到渠道 {key}").into())
 }
 
 pub fn find_autopilot(

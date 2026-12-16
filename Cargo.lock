@@ -7570,6 +7570,7 @@ dependencies = [
 name = "teamai-service"
 version = "0.1.0"
 dependencies = [
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -729,3 +729,118 @@ async fn 远程模式拒绝本机专属命令并说明原因() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 起一个本地 Webhook 接收器，返回地址与收到的 JSON 队列。
+async fn start_hook() -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<serde_json::Value>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let hook = axum::Router::new().route(
+        "/hook",
+        axum::routing::post(move |axum::Json(payload): axum::Json<serde_json::Value>| {
+            let tx = tx.clone();
+            async move {
+                let _ = tx.send(payload);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, hook).await;
+    });
+    (format!("http://{addr}/hook"), rx)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn webhook渠道推送本机与远程() {
+    let dir = std::env::temp_dir().join(format!("teamai-webhook-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = dir.join("repo");
+    make_repo(&repo);
+
+    let (local_url, mut local_rx) = start_hook().await;
+    let (remote_url, mut remote_rx) = start_hook().await;
+
+    let local_db = dir.join("local.db");
+    let local_team = Team::bootstrap(
+        &local_db,
+        TeamConfig {
+            repo: repo.clone(),
+            worktree_root: dir.join("local-worktrees"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut local_channel = teamai_core::integration::Channel::new(
+        local_team.workspace().id,
+        teamai_core::integration::ChannelKind::Webhook,
+        "钩子",
+    );
+    local_channel.room = Some(local_url);
+    local_channel.enabled = true;
+    local_team.create_channel(local_channel).unwrap();
+
+    let remote_team = Team::bootstrap(
+        &dir.join("remote.db"),
+        TeamConfig {
+            repo: repo.clone(),
+            worktree_root: dir.join("remote-worktrees"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut remote_channel = teamai_core::integration::Channel::new(
+        remote_team.workspace().id,
+        teamai_core::integration::ChannelKind::Webhook,
+        "钩子",
+    );
+    remote_channel.room = Some(remote_url);
+    remote_channel.enabled = true;
+    remote_team.create_channel(remote_channel).unwrap();
+
+    let router = teamai_server::app(Arc::clone(&remote_team), TOKEN);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let out = Command::new(env!("CARGO_BIN_EXE_teamai"))
+        .current_dir(&repo)
+        .arg("--db")
+        .arg(&local_db)
+        .args(["channel", "notify", "钩子", "本机", "消息"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("已推送到 钩子（Webhook）"));
+    let payload = tokio::time::timeout(Duration::from_secs(3), local_rx.recv())
+        .await
+        .expect("本机应收到推送")
+        .unwrap();
+    assert_eq!(payload["text"], "本机 消息");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_teamai"))
+        .current_dir(&repo)
+        .arg("--server")
+        .arg(format!("http://{addr}"))
+        .arg("--token")
+        .arg(TOKEN)
+        .args(["channel", "notify", "钩子", "远程", "消息"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("已推送到 钩子（Webhook）"));
+    let payload = tokio::time::timeout(Duration::from_secs(3), remote_rx.recv())
+        .await
+        .expect("远程应收到推送")
+        .unwrap();
+    assert_eq!(payload["text"], "远程 消息");
+    assert_eq!(payload["channel"], "钩子");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

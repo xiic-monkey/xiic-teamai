@@ -20,7 +20,7 @@
 | Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |
 | 聊天与收件箱 | 工作区会话、`@智能体` 从聊天派活、未读计数与已读处理 |
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合 |
-| 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；PR 状态可在任务详情查看 |
+| 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD；新增 `Webhook` 渠道：`room` 存 `http(s)://` 接收地址，`config.secret` 作为 `X-Teamai-Secret` 头，服务端对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；PR 状态可在任务详情查看 |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
 | MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑字段/评论/派活/评审）、小队、项目（含创建/修改/删除与文档/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、集成/渠道（CRUD）、PR、标签（CRUD/挂载）、技能（CRUD/启停）、关系、Autopilot（CRUD/触发/历史）、工作区与审计事件、用量 |
 | 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、智能体、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗） |
@@ -133,6 +133,8 @@ teamai autopilot fires <autopilot id> [--limit 10]
 # 集成、渠道与 PR 回链
 teamai integration new GitHub github --base-url https://api.github.com
 teamai channel new 研发群 slack --room "#dev" --enable
+teamai channel new 构建通知 webhook --room https://example.com/hook --enable
+teamai channel notify 构建通知 发布完成
 teamai issue pr-add 1 github 12 https://github.com/a/b/pull/12
 teamai issue pr-status 1 <pr_id> merged
 teamai issue label-add 1 紧急
@@ -209,7 +211,7 @@ export TEAMAI_PROVIDER_MYAGENT="my-agent --acp"
 
 ## 当前边界
 
-- 集成 / 渠道目前是配置对象、PR 手动回链与 CRUD，不包含真实 OAuth 授权、拉取 PR 或向外部群推送消息。
+- 集成 / 渠道支持配置 CRUD、PR 手动回链，以及通用 Webhook 渠道出站推送（关键事件自动推送 + 手动 notify）；不包含真实 OAuth 授权、自动拉取 PR 或 Slack/飞书/钉钉/企微/Telegram/微信各自平台的签名与出站协议。
 - ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
 - 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务，项目列表、任务列表、按短号查询与在项目下新建任务都会按白名单过滤/拒绝；成员可配置可运行智能体白名单，配置后智能体列表与派发都只允许名单内智能体（未配置时按角色兜底）。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
 - 多工作区可在启动时通过 `--workspace <slug|编号>` 选择（CLI、`teamai serve`、`teamai mcp`、桌面端均支持）；桌面端设置页与 MCP 支持进程内切换，但 HTTP 服务端一次仍只服务一个选中的工作区，未提供 HTTP 切换接口。
