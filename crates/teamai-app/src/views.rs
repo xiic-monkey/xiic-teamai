@@ -160,6 +160,29 @@ fn prio_color(prio: IssuePriority, p: &Palette) -> (Hsla, &'static str) {
     }
 }
 
+/// 任务卡片上的截止徽标：返回（文案, 是否逾期）。已关闭（Done / Cancelled）不算逾期。
+fn due_badge_text(
+    issue: &Issue,
+    states: &[teamai_core::workflow::WorkflowState],
+    now: i64,
+) -> Option<(String, bool)> {
+    let due = issue.due_at?;
+    let closed = states
+        .iter()
+        .find(|s| s.id == issue.state_id)
+        .is_some_and(|s| matches!(s.category, StateCategory::Done | StateCategory::Cancelled));
+    let overdue = !closed && due < now;
+    let date = teamai_core::time::format_date(due);
+    Some((
+        if overdue {
+            format!("逾期 {date}")
+        } else {
+            format!("截止 {date}")
+        },
+        overdue,
+    ))
+}
+
 impl Workbench {
     // ------------------------------------------------------------ 外壳
 
@@ -1196,6 +1219,14 @@ impl Workbench {
             flags.push(chip("运行中", p.accent, Some(p.accent_soft), p));
         }
         // 标签：一眼看到这条任务归在哪些分类下
+        if let Some((text, overdue)) = due_badge_text(issue, &self.states, teamai_core::time::now_ms())
+        {
+            if overdue {
+                flags.push(chip(&text, p.danger, Some(p.danger_soft), p));
+            } else {
+                flags.push(chip(&text, p.text_3, Some(p.panel), p));
+            }
+        }
         for label_id in &issue.labels {
             if let Some(l) = self.labels.iter().find(|l| l.id == *label_id) {
                 let color = Hsla::from(rgb(parse_hex(&l.color)));
@@ -4444,6 +4475,42 @@ mod tests {
             prio_color(IssuePriority::Urgent, &p).0,
             prio_color(IssuePriority::None, &p).0
         );
+    }
+
+    #[test]
+    fn 截止徽标区分逾期与已关闭() {
+        let workspace = teamai_core::ids::WorkspaceId::new();
+        let todo = teamai_core::workflow::WorkflowState::new(
+            workspace,
+            "排队",
+            StateCategory::Todo,
+            0,
+        );
+        let done = teamai_core::workflow::WorkflowState::new(
+            workspace,
+            "完成",
+            StateCategory::Done,
+            1,
+        );
+        let mut issue = Issue::new(workspace, None, 0, "任务", todo.id);
+        issue.due_at = Some(teamai_core::time::parse_date_ms("2026-12-31").unwrap());
+        let now = teamai_core::time::parse_date_ms("2027-01-01").unwrap();
+        assert_eq!(
+            due_badge_text(&issue, &[todo.clone()], now),
+            Some(("逾期 2026-12-31".into(), true))
+        );
+        issue.state_id = done.id;
+        assert_eq!(
+            due_badge_text(&issue, &[done], now),
+            Some(("截止 2026-12-31".into(), false))
+        );
+        issue.due_at = Some(teamai_core::time::parse_date_ms("2027-01-02").unwrap());
+        assert_eq!(
+            due_badge_text(&issue, &[todo], now),
+            Some(("截止 2027-01-02".into(), false))
+        );
+        issue.due_at = None;
+        assert_eq!(due_badge_text(&issue, &[], now), None);
     }
 
     #[test]
