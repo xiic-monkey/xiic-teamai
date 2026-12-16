@@ -2351,6 +2351,44 @@ fn 侧栏能按项目筛选任务(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板能按优先级和截止日期排序(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let mut low = NewIssue::new("低优先");
+    low.priority = teamai_core::issue::IssuePriority::Low;
+    let low = team.create_issue(low).unwrap();
+    let state_id = low.state_id;
+    let mut high = NewIssue::new("高优先");
+    high.priority = teamai_core::issue::IssuePriority::Urgent;
+    team.create_issue(high).unwrap();
+    let mut early = NewIssue::new("早截止");
+    early.due_at = Some(teamai_core::time::parse_date_ms("2020-01-01").unwrap());
+    team.create_issue(early).unwrap();
+    let mut late = NewIssue::new("晚截止");
+    late.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    team.create_issue(late).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.issue_sort = teamai_store::IssueSort::Priority;
+            let items = this.board_items(state_id, cx);
+            let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+            assert_eq!(titles[0], "高优先", "{titles:?}");
+            let high_at = titles.iter().position(|t| *t == "高优先").unwrap();
+            let low_at = titles.iter().position(|t| *t == "低优先").unwrap();
+            assert!(high_at < low_at);
+
+            this.issue_sort = teamai_store::IssueSort::Due;
+            let items = this.board_items(state_id, cx);
+            let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+            assert_eq!(&titles[..2], &["早截止", "晚截止"], "{titles:?}");
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待指派")).unwrap();

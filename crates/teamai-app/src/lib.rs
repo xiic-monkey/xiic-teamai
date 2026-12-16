@@ -332,6 +332,8 @@ pub struct Workbench {
     pub(crate) detail_tab: DetailTab,
     /// 侧边栏里勾选的筛选项（负责人 / 智能体）。
     pub(crate) filters: std::collections::HashSet<String>,
+    /// 看板列表排序方式。
+    pub(crate) issue_sort: teamai_store::IssueSort,
 
     // ---- 工作区配置（设置页要展示与修改的对象）
     pub(crate) members: Vec<Member>,
@@ -462,6 +464,7 @@ impl Workbench {
             new_thread_title: None,
             detail_tab: DetailTab::Detail,
             filters: std::collections::HashSet::new(),
+            issue_sort: teamai_store::IssueSort::Board,
             search_box: None,
             global_search_box: None,
             global_search_results: None,

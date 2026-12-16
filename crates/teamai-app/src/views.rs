@@ -732,6 +732,18 @@ impl Workbench {
                 ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
+                let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for (label, sort) in [
+                    ("看板顺序", teamai_store::IssueSort::Board),
+                    ("优先级", teamai_store::IssueSort::Priority),
+                    ("截止日期", teamai_store::IssueSort::Due),
+                    ("最近创建", teamai_store::IssueSort::Created),
+                    ("最近更新", teamai_store::IssueSort::Updated),
+                ] {
+                    sort_rows.push(self.sort_row(p, label, sort, cx));
+                }
+                groups.push(self.side_group(p, "排序", sort_rows, cx));
+
                 if !self.projects.is_empty() {
                     let mut project_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                     for project in &self.projects {
@@ -1069,6 +1081,47 @@ impl Workbench {
             .into_any_element()
     }
 
+    fn sort_row(
+        &self,
+        p: &Palette,
+        label: &str,
+        sort: teamai_store::IssueSort,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let on = self.issue_sort == sort;
+        div()
+            .id(ElementId::from(format!("sort-{}", sort.as_str())))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_2))
+            .py(px(7.))
+            .rounded(px(ui::RADIUS - 4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.issue_sort = sort;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex()
+                    .items_center()
+                    .child(icon(IconName::Check, p.accent, 13.))
+                    .opacity(if on { 1.0 } else { 0.0 }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(if on { p.accent } else { p.text_2 })
+                    .child(label.to_string()),
+            )
+            .into_any_element()
+    }
+
     // ------------------------------------------------------------ 顶栏
 
     fn render_topbar(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -1185,18 +1238,67 @@ impl Workbench {
 
     // ------------------------------------------------------------ 看板
 
+    pub(crate) fn board_items(
+        &self,
+        state_id: teamai_core::ids::StateId,
+        cx: &mut Context<Self>,
+    ) -> Vec<Issue> {
+        let mut items: Vec<Issue> = self
+            .issues
+            .iter()
+            .filter(|i| i.state_id == state_id)
+            .filter(|i| self.is_visible(i, cx))
+            .cloned()
+            .collect();
+        match self.issue_sort {
+            teamai_store::IssueSort::Board => {}
+            teamai_store::IssueSort::Priority => items.sort_by(|a, b| {
+                let rank = |p: IssuePriority| match p {
+                    IssuePriority::Urgent => 0,
+                    IssuePriority::High => 1,
+                    IssuePriority::Medium => 2,
+                    IssuePriority::Low => 3,
+                    IssuePriority::None => 4,
+                };
+                rank(a.priority)
+                    .cmp(&rank(b.priority))
+                    .then_with(|| {
+                        a.position
+                            .partial_cmp(&b.position)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .then_with(|| a.number.cmp(&b.number))
+            }),
+            teamai_store::IssueSort::Due => items.sort_by(|a, b| {
+                (a.due_at.is_none(), a.due_at.unwrap_or(i64::MAX))
+                    .cmp(&(b.due_at.is_none(), b.due_at.unwrap_or(i64::MAX)))
+                    .then_with(|| {
+                        a.position
+                            .partial_cmp(&b.position)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .then_with(|| a.number.cmp(&b.number))
+            }),
+            teamai_store::IssueSort::Created => items.sort_by(|a, b| {
+                b.created_at
+                    .cmp(&a.created_at)
+                    .then_with(|| b.number.cmp(&a.number))
+            }),
+            teamai_store::IssueSort::Updated => items.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| b.number.cmp(&a.number))
+            }),
+        }
+        items
+    }
+
     fn render_board(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let states = self.states.clone();
         let mut columns: Vec<gpui_kit::AnyElement> = Vec::new();
 
         for state in &states {
-            let items: Vec<Issue> = self
-                .issues
-                .iter()
-                .filter(|i| i.state_id == state.id)
-                .filter(|i| self.is_visible(i, cx))
-                .cloned()
-                .collect();
+            let items = self.board_items(state.id, cx);
 
             let mut cards: Vec<gpui_kit::AnyElement> = Vec::new();
             for issue in &items {
