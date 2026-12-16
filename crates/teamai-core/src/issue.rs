@@ -30,6 +30,16 @@ impl Default for IssuePriority {
 }
 
 impl IssuePriority {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Urgent => "urgent",
+        }
+    }
+
     pub const ALL: [IssuePriority; 5] = [
         Self::None,
         Self::Low,
@@ -65,6 +75,21 @@ impl IssuePriority {
             Self::Medium => Self::High,
             Self::High => Self::Urgent,
             Self::Urgent => Self::None,
+        }
+    }
+}
+
+impl std::str::FromStr for IssuePriority {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" | "无" | "" => Ok(Self::None),
+            "low" | "低" => Ok(Self::Low),
+            "medium" | "mid" | "中" => Ok(Self::Medium),
+            "high" | "高" => Ok(Self::High),
+            "urgent" | "紧急" => Ok(Self::Urgent),
+            other => Err(format!("未知优先级：{other}（none/low/medium/high/urgent）")),
         }
     }
 }

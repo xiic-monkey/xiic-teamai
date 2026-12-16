@@ -283,6 +283,58 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             println!("{}  {}", lookup.issue_key(&issue), issue.title);
             Ok(())
         }
+        "edit" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]")?,
+            )?;
+            let mut changed = false;
+            if let Some(title) = args.opt("--title") {
+                ctx.set_issue_title(issue.id, &title)?;
+                changed = true;
+            }
+            if let Some(body) = args.opt("--body") {
+                ctx.set_issue_body(issue.id, &body)?;
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--priority") {
+                let priority = parse_priority(&raw)?;
+                ctx.set_issue_priority(issue.id, priority)?;
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--due") {
+                let due = if raw.is_empty() || raw == "none" || raw == "-" {
+                    None
+                } else {
+                    Some(
+                        teamai_core::time::parse_date_ms(&raw)
+                            .ok_or_else(|| format!("截止日期格式应为 YYYY-MM-DD：{raw}"))?,
+                    )
+                };
+                ctx.set_issue_due(issue.id, due)?;
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--estimate") {
+                let estimate = if raw.is_empty() || raw == "none" || raw == "-" {
+                    None
+                } else {
+                    Some(
+                        raw.parse::<i32>()
+                            .map_err(|_| format!("预估点数必须是整数：{raw}"))?,
+                    )
+                };
+                ctx.set_issue_estimate(issue.id, estimate)?;
+                changed = true;
+            }
+            if !changed {
+                return Err("至少给 --title / --body / --priority / --due / --estimate 之一".into());
+            }
+            let lookup = ctx.lookup()?;
+            println!("已更新 {}", lookup.issue_key(&issue));
+            Ok(())
+        }
         "ls" | "list" => {
             let filter = IssueFilter {
                 open_only: args.has("--open"),
@@ -321,6 +373,12 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 issue.priority.label(),
                 lookup.member(issue.assignee)
             );
+            if let Some(due) = issue.due_at {
+                println!("截止 {}", teamai_core::time::format_date(due));
+            }
+            if let Some(estimate) = issue.estimate {
+                println!("预估 {} 点", estimate);
+            }
             if let Some(sid) = issue.squad_id
                 && let Ok(squads) = ctx.squads()
                 && let Some(squad) = squads.iter().find(|s| s.id == sid)
@@ -2193,6 +2251,7 @@ fn print_help() {
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字]
   issue ls [--open] [--search 关键词] [--project 短码] [--squad 小队]
   issue show <KEY>
+  issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <backlog|todo|执行中|待评审|done|cancelled>
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>

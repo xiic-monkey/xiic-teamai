@@ -4,7 +4,7 @@ use axum::Json;
 use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use teamai_core::exec::{Review, ReviewVerdict, Run};
 use teamai_core::ids::{IssueId, LabelId, MemberId, ProjectId, SquadId, StateId};
@@ -173,12 +173,40 @@ pub struct PatchIssue {
     pub assignee: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub squad_id: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "double_option_date")]
     pub due_at: Option<Option<i64>>,
     #[serde(default, deserialize_with = "double_option")]
     pub estimate: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
     pub parent: Option<Option<String>>,
+}
+
+/// `due_at` 接受毫秒时间戳、`YYYY-MM-DD` 字符串或 `null`（清空）。
+fn double_option_date<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    match value {
+        Value::Null => Ok(Some(None)),
+        Value::Number(n) => n
+            .as_i64()
+            .map(|ms| Some(Some(ms)))
+            .ok_or_else(|| serde::de::Error::custom("due_at 必须是整数毫秒")),
+        Value::String(s) => {
+            let s = s.trim();
+            if s.is_empty() || s == "none" || s == "-" {
+                Ok(Some(None))
+            } else {
+                teamai_core::time::parse_date_ms(s)
+                    .map(|ms| Some(Some(ms)))
+                    .ok_or_else(|| serde::de::Error::custom("due_at 日期格式应为 YYYY-MM-DD"))
+            }
+        }
+        _ => Err(serde::de::Error::custom(
+            "due_at 必须是毫秒时间戳、YYYY-MM-DD 或 null",
+        )),
+    }
 }
 
 pub async fn patch(

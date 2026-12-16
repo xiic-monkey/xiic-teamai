@@ -2072,6 +2072,51 @@ async fn 审计事件接口() {
 }
 
 #[tokio::test]
+async fn 任务字段编辑接口() {
+    let s = start("issue-edit").await;
+    let issue = s.team.create_issue(NewIssue::new("旧标题")).unwrap();
+    let url = format!("{}/api/issues/{}", s.base, issue.id);
+    let res = s
+        .client
+        .patch(&url)
+        .bearer_auth(TOKEN)
+        .json(&json!({
+            "title": "新标题",
+            "body": "新正文",
+            "priority": "high",
+            "due_at": "2026-12-31",
+            "estimate": 5
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let updated = s.team.issue(issue.id).unwrap();
+    assert_eq!(updated.title, "新标题");
+    assert_eq!(updated.body, "新正文");
+    assert_eq!(updated.priority, teamai_core::issue::IssuePriority::High);
+    assert_eq!(
+        updated.due_at,
+        teamai_core::time::parse_date_ms("2026-12-31")
+    );
+    assert_eq!(updated.estimate, Some(5));
+
+    let res = s
+        .client
+        .patch(&url)
+        .bearer_auth(TOKEN)
+        .json(&json!({ "due_at": null, "estimate": null, "priority": "none" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.status());
+    let updated = s.team.issue(issue.id).unwrap();
+    assert!(updated.due_at.is_none());
+    assert!(updated.estimate.is_none());
+    assert_eq!(updated.priority, teamai_core::issue::IssuePriority::None);
+}
+
+#[tokio::test]
 async fn 非法输入给_4xx_不给_500() {
     let s = start("bad").await;
 

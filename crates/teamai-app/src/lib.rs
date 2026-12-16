@@ -148,6 +148,7 @@ impl SettingsTab {
 /// 管理模态里正在编辑的那一类对象。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManageKind {
+    Issue,
     Agent,
     Member,
     Invite,
@@ -168,6 +169,7 @@ pub enum ManageKind {
 impl ManageKind {
     pub(crate) fn label(&self) -> &'static str {
         match self {
+            Self::Issue => "任务编辑",
             Self::Agent => "智能体",
             Self::Member => "成员",
             Self::Invite => "邀请",
@@ -189,6 +191,7 @@ impl ManageKind {
     /// 新建按钮上的动作名。
     pub(crate) fn create_verb(&self) -> &'static str {
         match self {
+            Self::Issue => "编辑任务",
             Self::Agent => "新建智能体",
             Self::Member => "添加成员",
             Self::Invite => "发邀请",
@@ -244,6 +247,8 @@ pub(crate) struct ManageForm {
     pub(crate) agent_runtime: Option<teamai_core::ids::RuntimeId>,
     /// 项目访问白名单选中的级别。
     pub(crate) access_level: Option<AccessLevel>,
+    /// 任务编辑选中的优先级。
+    pub(crate) priority: Option<IssuePriority>,
     /// 小队队长。
     pub(crate) leader: Option<MemberId>,
     /// 小队成员。
@@ -707,6 +712,13 @@ impl Workbench {
         };
         // 占位文案按类别来，写在输入框本身上
         let (name_ph, sub_ph, text_ph, extra_a_ph, extra_b_ph) = match form.kind {
+            ManageKind::Issue => (
+                "任务标题",
+                "",
+                "任务描述",
+                "截止日期 YYYY-MM-DD（可选）",
+                "预估点数（可选）",
+            ),
             ManageKind::Agent => (
                 "智能体名字",
                 "provider（mcode/codex/claude/gemini/copilot/kimi/opencode/cursor）",
@@ -1156,6 +1168,19 @@ impl Workbench {
     fn open_manage(&mut self, kind: ManageKind, target: Option<String>, cx: &mut Context<Self>) {
         // 编辑已有对象时把当前值带进表单
         let prefill = match (&kind, &target) {
+            (ManageKind::Issue, Some(id)) => {
+                let issue = self.issues.iter().find(|i| i.id.to_string() == *id).cloned();
+                match issue {
+                    Some(i) => ManagePrefill {
+                        name: i.title,
+                        text: i.body,
+                        extra_a: i.due_at.map(teamai_core::time::format_date).unwrap_or_default(),
+                        extra_b: i.estimate.map(|e| e.to_string()).unwrap_or_default(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
             (ManageKind::Agent, Some(id)) => {
                 let a = self.agents.iter().find(|a| a.id.to_string() == *id).cloned();
                 match a {
@@ -1443,6 +1468,13 @@ impl Workbench {
         {
             access_level = Some(a.level);
         }
+        let mut priority = None;
+        if kind == ManageKind::Issue
+            && let Some(id) = &target
+            && let Some(i) = self.issues.iter().find(|i| i.id.to_string() == *id)
+        {
+            priority = Some(i.priority);
+        }
         self.manage = Some(ManageForm {
             kind,
             target,
@@ -1460,6 +1492,7 @@ impl Workbench {
             enabled,
             agent_runtime,
             access_level,
+            priority,
             leader,
             members,
             prefill,
@@ -1496,6 +1529,7 @@ impl Workbench {
         }
 
         let result: Result<String, String> = match form.kind {
+            ManageKind::Issue => self.save_issue(&form, &name, &text, &extra_a, &extra_b),
             ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
@@ -1526,6 +1560,56 @@ impl Workbench {
         }
         self.reload();
         cx.notify();
+    }
+
+    fn save_issue(
+        &self,
+        form: &ManageForm,
+        title: &str,
+        body: &str,
+        due: &str,
+        estimate: &str,
+    ) -> Result<String, String> {
+        let id = form
+            .target
+            .as_ref()
+            .ok_or("缺少任务编号")?
+            .parse::<teamai_core::ids::IssueId>()
+            .map_err(|_| "任务编号无效")?;
+        let due_at = if due.is_empty() {
+            None
+        } else {
+            Some(
+                teamai_core::time::parse_date_ms(due)
+                    .ok_or("截止日期格式应为 YYYY-MM-DD")?,
+            )
+        };
+        let estimate = if estimate.is_empty() {
+            None
+        } else {
+            Some(
+                estimate
+                    .parse::<i32>()
+                    .map_err(|_| "预估点数必须是整数")?,
+            )
+        };
+        let priority = form.priority.unwrap_or(IssuePriority::None);
+        self.team
+            .set_title(id, title)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        self.team
+            .set_body(id, body)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        self.team
+            .set_priority(id, priority)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        self.team
+            .set_due(id, due_at)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        self.team
+            .set_estimate(id, estimate)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        Ok("任务已更新".into())
     }
 
     fn save_agent(
@@ -2162,6 +2246,7 @@ impl Workbench {
     /// 删掉一个配置对象。
     fn delete_manage(&mut self, kind: ManageKind, id: &str) {
         let result: Result<(), String> = match kind {
+            ManageKind::Issue => Err("任务不能在这里删除".into()),
             ManageKind::Agent => match id.parse::<teamai_core::ids::AgentId>() {
                 Ok(id) => self.team.delete_agent(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),

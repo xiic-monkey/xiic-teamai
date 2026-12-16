@@ -218,6 +218,44 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["label", "rm", label_id.as_str()], &mut runs, &mut ids);
     take(backend, &["skill", "new", "写码", "--body", "只用 Rust"], &mut runs, &mut ids);
     take(backend, &["skill", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "issue",
+            "edit",
+            "1",
+            "--title",
+            "任务甲改",
+            "--body",
+            "新的正文",
+            "--priority",
+            "high",
+            "--due",
+            "2026-12-31",
+            "--estimate",
+            "3",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "issue",
+            "edit",
+            "1",
+            "--due",
+            "none",
+            "--estimate",
+            "none",
+            "--priority",
+            "none",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
 
     take(
         backend,
@@ -553,12 +591,12 @@ async fn 本地与远程后端给出同样的结果() {
     assert_eq!(local_issues.len(), remote_issues.len());
     let local_first = local_issues
         .iter()
-        .find(|i| i.title == "任务甲")
-        .expect("本机应有「任务甲」");
+        .find(|i| i.title == "任务甲改")
+        .expect("本机应有「任务甲改」");
     let remote_first = remote_issues
         .iter()
-        .find(|i| i.title == "任务甲")
-        .expect("服务端应有「任务甲」");
+        .find(|i| i.title == "任务甲改")
+        .expect("服务端应有「任务甲改」");
     assert_eq!(local_first.body, remote_first.body);
 
     let local_comments = local_team.comments(local_first.id, 20).unwrap();

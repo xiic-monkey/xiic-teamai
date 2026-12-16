@@ -118,6 +118,7 @@ fn parse_hex(hex: &str) -> u32 {
 /// 管理对象的稳定标识，用来做界面元素 id。
 fn kind_key(kind: ManageKind) -> &'static str {
     match kind {
+        ManageKind::Issue => "issue",
         ManageKind::Agent => "agent",
         ManageKind::Member => "member",
         ManageKind::Invite => "invite",
@@ -1693,9 +1694,25 @@ impl Workbench {
                         text
                     })
                     .unwrap_or_else(|| "-".into());
+                let issue_id = issue.id;
                 let mut col = div()
                     .flex()
                     .flex_col()
+                    .child(
+                        div().flex().justify_end().child(
+                            Button::new(ElementId::from(format!("edit-issue-{}", issue_id)))
+                                .compact()
+                                .label("编辑任务")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.open_manage(
+                                        ManageKind::Issue,
+                                        Some(issue_id.to_string()),
+                                        cx,
+                                    );
+                                }))
+                                .into_any_element(),
+                        ),
+                    )
                     .child(section_label("描述", p))
                     .child(
                         div()
@@ -1726,6 +1743,20 @@ impl Workbench {
                             .unwrap_or_else(|| "-".into()),
                     ),
                     ("小队", squad_label),
+                    (
+                        "截止",
+                        issue
+                            .due_at
+                            .map(teamai_core::time::format_date)
+                            .unwrap_or_else(|| "-".into()),
+                    ),
+                    (
+                        "预估",
+                        issue
+                            .estimate
+                            .map(|e| format!("{e} 点"))
+                            .unwrap_or_else(|| "-".into()),
+                    ),
                     (
                         "标签",
                         if issue.labels.is_empty() {
@@ -2686,6 +2717,7 @@ impl Workbench {
         // 名字（文档叫标题）
         if let Some(state) = form.name.clone() {
             let name_label = match kind {
+                ManageKind::Issue => "标题",
                 ManageKind::Doc => "标题",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
@@ -2743,6 +2775,7 @@ impl Workbench {
 
         // 正文：技能正文 / Autopilot 提示词 / 智能体系统提示词
         let (text_label, _) = match kind {
+            ManageKind::Issue => ("任务描述", ""),
             ManageKind::Skill => ("技能正文", ""),
             ManageKind::Doc => ("文档正文", ""),
             ManageKind::Autopilot => ("提示词", ""),
@@ -2754,6 +2787,38 @@ impl Workbench {
             && let Some(state) = form.text.clone()
         {
             body = body.child(field_label(text_label, p)).child(Textarea::new(&state));
+        }
+
+        // 项目：仓库地址 + 默认分支
+        if kind == ManageKind::Issue {
+            if let Some(state) = form.extra_a.clone() {
+                body = body.child(field_label("截止日期（YYYY-MM-DD，可选）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+            if let Some(state) = form.extra_b.clone() {
+                body = body.child(field_label("预估点数（可选）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
         }
 
         // 项目：仓库地址 + 默认分支
@@ -2878,6 +2943,38 @@ impl Workbench {
                 }
                 body = body.child(field_label("运行位置", p)).child(row);
             }
+        }
+
+        // 任务编辑：优先级点选
+        if kind == ManageKind::Issue {
+            let current = form.priority.unwrap_or(IssuePriority::None);
+            let mut row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+            for choice in IssuePriority::ALL {
+                let on = current == choice;
+                row = row.child(
+                    div()
+                        .id(ElementId::from(format!("manage-priority-{:?}", choice)))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .py(px(3.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if on { p.accent } else { p.line })
+                        .bg(if on { p.accent_soft } else { p.panel_2 })
+                        .text_xs()
+                        .text_color(if on { p.accent } else { p.text_2 })
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            if let Some(f) = this.manage.as_mut() {
+                                f.priority = Some(choice);
+                            }
+                            cx.notify();
+                        }))
+                        .child(choice.label()),
+                );
+            }
+            body = body.child(field_label("优先级", p)).child(row);
         }
 
         // 成员：角色点选

@@ -23,7 +23,7 @@ use teamai_core::ids::{
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
-use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
+use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
@@ -808,6 +808,41 @@ impl Ctx {
                 Ok(())
             }
             Self::Remote(r) => r.assign(id, assignee),
+        }
+    }
+
+    pub fn set_issue_title(&self, id: IssueId, title: &str) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_title(id, title)?),
+            Self::Remote(r) => r.set_issue_title(id, title),
+        }
+    }
+
+    pub fn set_issue_body(&self, id: IssueId, body: &str) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_body(id, body)?),
+            Self::Remote(r) => r.set_issue_body(id, body),
+        }
+    }
+
+    pub fn set_issue_priority(&self, id: IssueId, priority: IssuePriority) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_priority(id, priority)?),
+            Self::Remote(r) => r.set_issue_priority(id, priority),
+        }
+    }
+
+    pub fn set_issue_due(&self, id: IssueId, due_at: Option<i64>) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_due(id, due_at)?),
+            Self::Remote(r) => r.set_issue_due(id, due_at),
+        }
+    }
+
+    pub fn set_issue_estimate(&self, id: IssueId, estimate: Option<i32>) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_estimate(id, estimate)?),
+            Self::Remote(r) => r.set_issue_estimate(id, estimate),
         }
     }
 

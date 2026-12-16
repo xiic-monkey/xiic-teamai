@@ -171,6 +171,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_skill_create",
         "teamai_skill_update",
         "teamai_skill_delete",
+        "teamai_issue_update",
     ] {
         assert!(names.contains(&want), "缺少工具 {want}，实际 {names:?}");
     }
@@ -1366,4 +1367,51 @@ fn 标签与技能管理工具() {
     let listed = call(&server, "teamai_skill_list", json!({}));
     let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
     assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 任务编辑工具() {
+    let (_team, server) = fixture("issue-update");
+    let created = call(&server, "teamai_issue_create", json!({"title": "旧标题"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+
+    let updated = call(
+        &server,
+        "teamai_issue_update",
+        json!({
+            "key": "MAIN-1",
+            "title": "新标题",
+            "body": "新正文",
+            "priority": "high",
+            "due_at": "2026-12-31",
+            "estimate": 3
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["title"], "新标题");
+    assert_eq!(updated["body"], "新正文");
+    assert_eq!(updated["priority"], "高");
+    assert_eq!(updated["due_date"], "2026-12-31");
+    assert_eq!(updated["estimate"], 3);
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["title"], "新标题");
+    assert_eq!(fetched["due_date"], "2026-12-31");
+    assert_eq!(fetched["estimate"], 3);
+
+    let cleared = call(
+        &server,
+        "teamai_issue_update",
+        json!({"key": "MAIN-1", "due_at": null, "estimate": null, "priority": "none"}),
+    );
+    assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
+    let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
+    assert!(cleared["due_at"].is_null());
+    assert!(cleared["estimate"].is_null());
+    assert_eq!(cleared["priority"], "无");
+
+    let empty = call(&server, "teamai_issue_update", json!({"key": "MAIN-1"}));
+    assert_eq!(empty["isError"], true);
 }

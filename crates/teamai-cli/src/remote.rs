@@ -23,7 +23,7 @@ use teamai_core::ids::{
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
-use teamai_core::issue::{Activity, Comment, Issue, IssueRelation, RelationKind};
+use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
@@ -671,6 +671,35 @@ impl Remote {
             Ok(())
         };
         self.block(fut)
+    }
+
+    pub fn set_issue_title(&self, id: IssueId, title: &str) -> CliResult<Issue> {
+        self.block(self.patch(&format!("/api/issues/{id}"), json!({ "title": title })))
+    }
+
+    pub fn set_issue_body(&self, id: IssueId, body: &str) -> CliResult<Issue> {
+        self.block(self.patch(&format!("/api/issues/{id}"), json!({ "body": body })))
+    }
+
+    pub fn set_issue_priority(&self, id: IssueId, priority: IssuePriority) -> CliResult<Issue> {
+        self.block(self.patch(
+            &format!("/api/issues/{id}"),
+            json!({ "priority": priority }),
+        ))
+    }
+
+    pub fn set_issue_due(&self, id: IssueId, due_at: Option<i64>) -> CliResult<Issue> {
+        self.block(self.patch(
+            &format!("/api/issues/{id}"),
+            json!({ "due_at": due_at }),
+        ))
+    }
+
+    pub fn set_issue_estimate(&self, id: IssueId, estimate: Option<i32>) -> CliResult<Issue> {
+        self.block(self.patch(
+            &format!("/api/issues/{id}"),
+            json!({ "estimate": estimate }),
+        ))
     }
 
     pub fn assign_squad(&self, id: IssueId, squad: Option<SquadId>) -> CliResult<Issue> {

@@ -107,6 +107,7 @@ impl McpServer {
             "teamai_issue_create" => self.issue_create(args),
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
+            "teamai_issue_update" => self.issue_update(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(),
@@ -330,6 +331,9 @@ impl McpServer {
             "state": state.map(|s| s.name.clone()),
             "category": state.map(|s| enum_name(s.category)),
             "priority": issue.priority.label(),
+            "due_at": issue.due_at,
+            "due_date": issue.due_at.map(teamai_core::time::format_date),
+            "estimate": issue.estimate,
             "assignee": issue.assignee
                 .and_then(|m| members.iter().find(|x| x.id == m))
                 .map(|m| m.name.clone()),
@@ -2334,6 +2338,85 @@ impl McpServer {
         }))
     }
 
+    fn issue_update(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let mut changed = false;
+        if let Some(title) = args.get("title").and_then(Value::as_str) {
+            self.team
+                .set_title(issue.id, title)
+                .map_err(|e| e.to_string())?;
+            changed = true;
+        }
+        if let Some(body) = args.get("body").and_then(Value::as_str) {
+            self.team
+                .set_body(issue.id, body)
+                .map_err(|e| e.to_string())?;
+            changed = true;
+        }
+        if let Some(priority) = args.get("priority").and_then(Value::as_str) {
+            let priority: IssuePriority = priority.parse()?;
+            self.team
+                .set_priority(issue.id, priority)
+                .map_err(|e| e.to_string())?;
+            changed = true;
+        }
+        if let Some(value) = args.get("due_at") {
+            let due = match value {
+                Value::Null => None,
+                Value::Number(n) => Some(n.as_i64().ok_or("due_at 数字必须是整数毫秒")?),
+                Value::String(s) => {
+                    let s = s.trim();
+                    if s.is_empty() || s == "none" || s == "-" {
+                        None
+                    } else {
+                        Some(
+                            teamai_core::time::parse_date_ms(s)
+                                .ok_or_else(|| format!("due_at 日期格式应为 YYYY-MM-DD：{s}"))?,
+                        )
+                    }
+                }
+                _ => return Err("due_at 必须是毫秒时间戳、YYYY-MM-DD 或 null".into()),
+            };
+            self.team
+                .set_due(issue.id, due)
+                .map_err(|e| e.to_string())?;
+            changed = true;
+        }
+        if let Some(value) = args.get("estimate") {
+            let estimate = match value {
+                Value::Null => None,
+                Value::Number(n) => Some(n.as_i64().ok_or("estimate 必须是整数")? as i32),
+                Value::String(s) => {
+                    let s = s.trim();
+                    if s.is_empty() || s == "none" || s == "-" {
+                        None
+                    } else {
+                        Some(s.parse::<i32>().map_err(|_| format!("estimate 必须是整数：{s}"))?)
+                    }
+                }
+                _ => return Err("estimate 必须是整数或 null".into()),
+            };
+            self.team
+                .set_estimate(issue.id, estimate)
+                .map_err(|e| e.to_string())?;
+            changed = true;
+        }
+        if !changed {
+            return Err("至少给 title / body / priority / due_at / estimate 之一".into());
+        }
+        let updated = self.team.issue(issue.id).map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "title": updated.title,
+            "body": updated.body,
+            "priority": updated.priority.label(),
+            "due_at": updated.due_at,
+            "due_date": updated.due_at.map(teamai_core::time::format_date),
+            "estimate": updated.estimate,
+            "updated": true,
+        }))
+    }
+
     fn issue_review(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let verdict = match args.get("verdict").and_then(Value::as_str) {
@@ -2858,6 +2941,22 @@ fn tool_list() -> Value {
                     "body": {"type": "string"}
                 },
                 "required": ["key", "body"]
+            }
+        },
+        {
+            "name": "teamai_issue_update",
+            "description": "修改任务标题/描述/优先级/截止日期/预估点数；due_at 可传 null 或 none 清除。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "title": {"type": "string"},
+                    "body": {"type": "string"},
+                    "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
+                    "due_at": {"type": ["string", "integer", "null"], "description": "YYYY-MM-DD、毫秒时间戳或 null"},
+                    "estimate": {"type": ["integer", "string", "null"]}
+                },
+                "required": ["key"]
             }
         },
         {

@@ -1705,3 +1705,38 @@ fn 审计事件能在设置里展示(cx: &mut TestAppContext) {
     });
     assert!(has_created, "最近审计事件应包含新建任务");
 }
+
+#[gpui_kit::test]
+fn 任务编辑模态能修改标题优先级与截止日期(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue = team.create_issue(NewIssue::new("旧标题")).unwrap();
+    team.set_body(issue.id, "旧正文").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::Issue, Some(issue.id.to_string()), cx);
+            let form = this.manage.as_mut().unwrap();
+            assert_eq!(form.prefill.name, "旧标题");
+            assert_eq!(form.prefill.text, "旧正文");
+            form.prefill.name = "新标题".into();
+            form.prefill.text = "  新正文  ".into();
+            form.prefill.extra_a = " 2026-12-31 ".into();
+            form.prefill.extra_b = " 5 ".into();
+            form.priority = Some(teamai_core::issue::IssuePriority::High);
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let updated = team.issue(issue.id).unwrap();
+    assert_eq!(updated.title, "新标题");
+    assert_eq!(updated.body, "新正文");
+    assert_eq!(updated.priority, teamai_core::issue::IssuePriority::High);
+    assert_eq!(
+        updated.due_at,
+        teamai_core::time::parse_date_ms("2026-12-31")
+    );
+    assert_eq!(updated.estimate, Some(5));
+}

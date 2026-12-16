@@ -34,6 +34,37 @@ pub fn ymd(ms: i64) -> (i64, u32, u32) {
     civil_from_days(ms.div_euclid(86_400_000))
 }
 
+/// 解析 `YYYY-MM-DD` 为当天 00:00 UTC 的毫秒时间戳。
+/// 用于截止日期这类只关心日期的输入；非法日期返回 None。
+pub fn parse_date_ms(text: &str) -> Option<i64> {
+    let parts: Vec<&str> = text.trim().split('-').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let y: i64 = parts[0].parse().ok()?;
+    let m: u32 = parts[1].parse().ok()?;
+    let d: u32 = parts[2].parse().ok()?;
+    if parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+        return None;
+    }
+    if !(1..=12).contains(&m) || d == 0 || d > 31 {
+        return None;
+    }
+    let ms = days_from_civil(y, m, d) * 86_400_000;
+    (ymd(ms) == (y, m, d)).then_some(ms)
+}
+
+/// `days_from_civil`：`civil_from_days` 的逆运算。
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m as i64 - 3 } else { m as i64 + 9 };
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
 /// 毫秒 → `YYYY-MM-DD HH:MM`（本地时区偏移由调用方决定，这里用 UTC+8 换算）。
 pub fn format_datetime(ms: i64) -> String {
     let shifted = ms + 8 * 3_600_000;
@@ -77,5 +108,16 @@ mod tests {
         // 2023-11-14T22:13:20Z
         assert_eq!(format_date(1_700_000_000_000), "2023-11-14");
         assert_eq!(format_datetime(1_700_000_000_000), "2023-11-15 06:13");
+    }
+
+    #[test]
+    fn parse_date_roundtrip_and_rejects_invalid() {
+        let ms = parse_date_ms("2026-12-31").unwrap();
+        assert_eq!(format_date(ms), "2026-12-31");
+        assert_eq!(parse_date_ms("2024-02-29").map(format_date).as_deref(), Some("2024-02-29"));
+        assert!(parse_date_ms("2025-02-29").is_none());
+        assert!(parse_date_ms("2026-13-01").is_none());
+        assert!(parse_date_ms("2026-1-1").is_none());
+        assert!(parse_date_ms("abc").is_none());
     }
 }
