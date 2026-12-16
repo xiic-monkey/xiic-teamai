@@ -801,6 +801,26 @@ impl Workbench {
                     groups.push(self.side_group(p, "小队", squad_rows, cx));
                 }
 
+                if !self.labels.is_empty() {
+                    let mut label_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                    for l in &self.labels {
+                        let n = self
+                            .issues
+                            .iter()
+                            .filter(|i| i.labels.contains(&l.id))
+                            .count() as i64;
+                        label_rows.push(self.side_filter_row(
+                            p,
+                            &l.name,
+                            false,
+                            &format!("lb:{}", l.id),
+                            n,
+                            cx,
+                        ));
+                    }
+                    groups.push(self.side_group(p, "标签", label_rows, cx));
+                }
+
                 let members = self.team.members().unwrap_or_default();
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 for m in &members {

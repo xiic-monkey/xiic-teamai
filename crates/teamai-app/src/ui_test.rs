@@ -982,6 +982,31 @@ fn 技能列表可按来源筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let label = team.create_label("紧急", "#ff0000").unwrap();
+    let labeled = team
+        .create_issue(NewIssue::new("带标签任务").label(label.id))
+        .unwrap();
+    let plain = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|i| i.title == "写一个测试用例")
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.insert(format!("lb:{}", label.id));
+            assert!(this.is_visible(&labeled, cx));
+            assert!(!this.is_visible(&plain, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn autopilot能切到webhook触发并自动生成密钥(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     重画(&mut vcx);
