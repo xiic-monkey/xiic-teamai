@@ -785,6 +785,24 @@ impl Workbench {
                 }
                 groups.push(self.side_group(p, "优先级", priority_rows, cx));
 
+                let mut state_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for state in &self.states {
+                    let n = self
+                        .issues
+                        .iter()
+                        .filter(|i| i.state_id == state.id)
+                        .count() as i64;
+                    state_rows.push(self.side_filter_row(
+                        p,
+                        &state.name,
+                        false,
+                        &format!("st:{}", state.id),
+                        n,
+                        cx,
+                    ));
+                }
+                groups.push(self.side_group(p, "状态列", state_rows, cx));
+
                 if !self.projects.is_empty() {
                     let mut project_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                     for project in &self.projects {

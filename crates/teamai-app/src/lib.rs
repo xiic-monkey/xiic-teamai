@@ -3183,6 +3183,18 @@ impl Workbench {
                 }
             }
         }
+        let want_states: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("st:"))
+            .collect();
+        if !want_states.is_empty()
+            && !want_states
+                .iter()
+                .any(|sid| issue.state_id.to_string() == *sid)
+        {
+            return false;
+        }
         for f in &self.filters {
             if f == "mine" {
                 if issue.assignee != Some(self.team.me().id) {
