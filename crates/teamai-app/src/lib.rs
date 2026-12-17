@@ -391,6 +391,10 @@ pub struct Workbench {
     pub(crate) agents_enabled: Option<bool>,
     pub(crate) autopilots_enabled: Option<bool>,
     pub(crate) autopilots_trigger: Option<String>,
+    pub(crate) integrations_enabled: Option<bool>,
+    pub(crate) integrations_kind: Option<String>,
+    pub(crate) channels_enabled: Option<bool>,
+    pub(crate) channels_kind: Option<String>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -550,6 +554,10 @@ impl Workbench {
             agents_enabled: None,
             autopilots_enabled: None,
             autopilots_trigger: None,
+            integrations_enabled: None,
+            integrations_kind: None,
+            channels_enabled: None,
+            channels_kind: None,
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -3665,6 +3673,32 @@ impl Workbench {
                 Some("system") => entry.kind == RunLogKind::System,
                 Some("error") => entry.kind == RunLogKind::Error,
                 _ => true,
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn visible_integrations(&self) -> Vec<teamai_core::integration::Integration> {
+        self.integrations
+            .iter()
+            .filter(|i| self.integrations_enabled.is_none_or(|want| i.enabled == want))
+            .filter(|i| {
+                self.integrations_kind.as_deref().is_none_or(|kind| {
+                    kind == "all" || i.kind.as_str() == kind
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn visible_channels(&self) -> Vec<teamai_core::integration::Channel> {
+        self.channels
+            .iter()
+            .filter(|c| self.channels_enabled.is_none_or(|want| c.enabled == want))
+            .filter(|c| {
+                self.channels_kind
+                    .as_deref()
+                    .is_none_or(|kind| kind == "all" || c.kind.as_str() == kind)
             })
             .cloned()
             .collect()

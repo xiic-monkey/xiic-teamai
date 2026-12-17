@@ -1420,8 +1420,23 @@ impl Remote {
 
     // ------------------------------------------------------------ 集成 / 渠道 / PR
 
-    pub fn integrations(&self) -> CliResult<Vec<Integration>> {
-        self.block(self.get("/api/integrations"))
+    pub fn integrations_filtered(
+        &self,
+        enabled: Option<bool>,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<Integration>> {
+        let fut = async {
+            let mut req = self.auth(self.client.get(self.url("/api/integrations")));
+            if let Some(enabled) = enabled {
+                req = req.query(&[("enabled", if enabled { "true" } else { "false" })]);
+            }
+            if let Some(kind) = kind {
+                req = req.query(&[("kind", kind)]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn create_integration(
@@ -1461,8 +1476,23 @@ impl Remote {
         self.block(fut)
     }
 
-    pub fn channels(&self) -> CliResult<Vec<Channel>> {
-        self.block(self.get("/api/channels"))
+    pub fn channels_filtered(
+        &self,
+        enabled: Option<bool>,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<Channel>> {
+        let fut = async {
+            let mut req = self.auth(self.client.get(self.url("/api/channels")));
+            if let Some(enabled) = enabled {
+                req = req.query(&[("enabled", if enabled { "true" } else { "false" })]);
+            }
+            if let Some(kind) = kind {
+                req = req.query(&[("kind", kind)]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn create_channel(

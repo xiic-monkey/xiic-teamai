@@ -186,11 +186,11 @@ impl McpServer {
             "teamai_chat_dispatch" => self.chat_dispatch(args),
             "teamai_search" => self.search(args),
             "teamai_events" => self.events(args),
-            "teamai_integration_list" => self.integration_list(),
+            "teamai_integration_list" => self.integration_list(args),
             "teamai_integration_create" => self.integration_create(args),
             "teamai_integration_update" => self.integration_update(args),
             "teamai_integration_delete" => self.integration_delete(args),
-            "teamai_channel_list" => self.channel_list(),
+            "teamai_channel_list" => self.channel_list(args),
             "teamai_channel_create" => self.channel_create(args),
             "teamai_channel_update" => self.channel_update(args),
             "teamai_channel_delete" => self.channel_delete(args),
@@ -1704,10 +1704,12 @@ impl McpServer {
         Ok(json!({ "count": rows.len(), "members": rows }))
     }
 
-    fn integration_list(&self) -> Result<Value, String> {
+    fn integration_list(&self, args: &Value) -> Result<Value, String> {
+        let enabled = parse_filter_enabled(args.get("enabled"))?;
+        let kind = args.get("kind").and_then(Value::as_str);
         let rows: Vec<Value> = self
             .team
-            .integrations()
+            .integrations_filtered(enabled, kind)
             .map_err(|e| e.to_string())?
             .into_iter()
             .map(|i| {
@@ -1723,10 +1725,12 @@ impl McpServer {
         Ok(json!({ "count": rows.len(), "integrations": rows }))
     }
 
-    fn channel_list(&self) -> Result<Value, String> {
+    fn channel_list(&self, args: &Value) -> Result<Value, String> {
+        let enabled = parse_filter_enabled(args.get("enabled"))?;
+        let kind = args.get("kind").and_then(Value::as_str);
         let rows: Vec<Value> = self
             .team
-            .channels()
+            .channels_filtered(enabled, kind)
             .map_err(|e| e.to_string())?
             .into_iter()
             .map(|c| {
@@ -3908,6 +3912,19 @@ fn enum_name(category: StateCategory) -> &'static str {
     }
 }
 
+fn parse_filter_enabled(value: Option<&Value>) -> Result<Option<bool>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(Value::String(raw)) => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "enabled" | "启用" => Ok(Some(true)),
+            "false" | "0" | "no" | "disabled" | "停用" => Ok(Some(false)),
+            other => Err(format!("enabled 应为 true/false：{other}")),
+        },
+        _ => Err("enabled 必须是布尔值".into()),
+    }
+}
+
 fn parse_category(text: &str) -> Option<StateCategory> {
     let t = text.trim().to_ascii_lowercase();
     Some(match t.as_str() {
@@ -4885,7 +4902,13 @@ fn tool_list() -> Value {
         {
             "name": "teamai_integration_list",
             "description": "列出已配置的代码托管集成（名称、类型、地址、启用状态）。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enabled": {"type": "boolean", "description": "可选启用状态过滤：true 只看启用，false 只看停用"},
+                    "kind": {"type": "string", "description": "可选类型过滤：github/gitlab/gitea/forgejo/all"}
+                }
+            }
         },
         {
             "name": "teamai_integration_create",
@@ -4930,7 +4953,13 @@ fn tool_list() -> Value {
         {
             "name": "teamai_channel_list",
             "description": "列出已配置的聊天渠道。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enabled": {"type": "boolean", "description": "可选启用状态过滤：true 只看启用，false 只看停用"},
+                    "kind": {"type": "string", "description": "可选类型过滤：slack/feishu/dingtalk/wecom/telegram/wechat/webhook/all"}
+                }
+            }
         },
         {
             "name": "teamai_channel_create",

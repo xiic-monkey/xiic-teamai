@@ -877,9 +877,17 @@ impl Ctx {
     // ------------------------------------------------------------ 集成 / 渠道 / PR
 
     pub fn integrations(&self) -> CliResult<Vec<Integration>> {
+        self.integrations_filtered(None, None)
+    }
+
+    pub fn integrations_filtered(
+        &self,
+        enabled: Option<bool>,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<Integration>> {
         match self {
-            Self::Local(t) => Ok(t.integrations()?),
-            Self::Remote(r) => r.integrations(),
+            Self::Local(t) => Ok(t.integrations_filtered(enabled, kind)?),
+            Self::Remote(r) => r.integrations_filtered(enabled, kind),
         }
     }
 
@@ -914,9 +922,17 @@ impl Ctx {
     }
 
     pub fn channels(&self) -> CliResult<Vec<Channel>> {
+        self.channels_filtered(None, None)
+    }
+
+    pub fn channels_filtered(
+        &self,
+        enabled: Option<bool>,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<Channel>> {
         match self {
-            Self::Local(t) => Ok(t.channels()?),
-            Self::Remote(r) => r.channels(),
+            Self::Local(t) => Ok(t.channels_filtered(enabled, kind)?),
+            Self::Remote(r) => r.channels_filtered(enabled, kind),
         }
     }
 

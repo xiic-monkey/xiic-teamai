@@ -526,11 +526,81 @@ impl Team {
     }
 
     pub fn integrations(&self) -> ServiceResult<Vec<Integration>> {
-        Ok(self.store.list_integrations(self.workspace().id)?)
+        self.integrations_filtered(None, None)
+    }
+
+    /// 集成列表，可按启用状态与类型（github/gitlab/gitea/forgejo）过滤。
+    pub fn integrations_filtered(
+        &self,
+        enabled: Option<bool>,
+        kind: Option<&str>,
+    ) -> ServiceResult<Vec<Integration>> {
+        let mut list = self.store.list_integrations(self.workspace().id)?;
+        if let Some(enabled) = enabled {
+            list.retain(|i| i.enabled == enabled);
+        }
+        if let Some(raw) = kind.map(str::trim).filter(|s| !s.is_empty()) {
+            let want = match raw.to_ascii_lowercase().as_str() {
+                "all" | "*" | "全部" => None,
+                "github" => Some(teamai_core::integration::IntegrationKind::GitHub),
+                "gitlab" => Some(teamai_core::integration::IntegrationKind::GitLab),
+                "gitea" => Some(teamai_core::integration::IntegrationKind::Gitea),
+                "forgejo" => Some(teamai_core::integration::IntegrationKind::Forgejo),
+                other => {
+                    return Err(ServiceError::invalid(format!(
+                        "未知集成类型：{other}（支持 github/gitlab/gitea/forgejo）"
+                    )));
+                }
+            };
+            if let Some(want) = want {
+                list.retain(|i| i.kind == want);
+            }
+        }
+        Ok(list)
     }
 
     pub fn channels(&self) -> ServiceResult<Vec<Channel>> {
-        Ok(self.store.list_channels(self.workspace().id)?)
+        self.channels_filtered(None, None)
+    }
+
+    /// 渠道列表，可按启用状态与类型（slack/feishu/dingtalk/wecom/telegram/wechat/webhook）过滤。
+    pub fn channels_filtered(
+        &self,
+        enabled: Option<bool>,
+        kind: Option<&str>,
+    ) -> ServiceResult<Vec<Channel>> {
+        let mut list = self.store.list_channels(self.workspace().id)?;
+        if let Some(enabled) = enabled {
+            list.retain(|c| c.enabled == enabled);
+        }
+        if let Some(raw) = kind.map(str::trim).filter(|s| !s.is_empty()) {
+            let lower = raw.to_ascii_lowercase();
+            let want = if lower == "all" || lower == "*" || lower == "全部" {
+                None
+            } else {
+                let normalized = match lower.as_str() {
+                    "lark" | "飞书" => "feishu",
+                    "ding_talk" | "钉钉" => "dingtalk",
+                    "wecom" | "wechatwork" | "企业微信" => "wecom",
+                    "wechat" | "微信" => "wechat",
+                    other => other,
+                };
+                let found = teamai_core::integration::ChannelKind::ALL
+                    .iter()
+                    .find(|k| k.as_str() == normalized)
+                    .copied()
+                    .ok_or_else(|| {
+                        ServiceError::invalid(format!(
+                            "未知渠道类型：{raw}（支持 slack/feishu/dingtalk/wecom/telegram/wechat/webhook）"
+                        ))
+                    })?;
+                Some(found)
+            };
+            if let Some(want) = want {
+                list.retain(|c| c.kind == want);
+            }
+        }
+        Ok(list)
     }
 
     // ------------------------------------------------------------ 任务查询

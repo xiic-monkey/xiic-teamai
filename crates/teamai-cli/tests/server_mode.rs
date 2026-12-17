@@ -504,6 +504,13 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["integration", "ls"], &mut runs, &mut ids);
+    take(backend, &["integration", "ls", "--disabled"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["integration", "ls", "--kind", "github"],
+        &mut runs,
+        &mut ids,
+    );
     take(
         backend,
         &["channel", "new", "研发群", "slack", "--room", "#dev", "--enable"],
@@ -528,6 +535,13 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["channel", "ls"], &mut runs, &mut ids);
+    take(backend, &["channel", "ls", "--disabled"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["channel", "ls", "--kind", "slack"],
+        &mut runs,
+        &mut ids,
+    );
     take(
         backend,
         &[

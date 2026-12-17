@@ -6024,10 +6024,98 @@ impl Workbench {
                 );
             }
             SettingsTab::Integrations => {
+                let mut integration_enabled_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("启用", Some(true)),
+                    ("停用", Some(false)),
+                ] {
+                    let active = self.integrations_enabled == value;
+                    let key = match value {
+                        None => "all",
+                        Some(true) => "enabled",
+                        Some(false) => "disabled",
+                    };
+                    integration_enabled_row = integration_enabled_row.child(
+                        Button::new(ElementId::from(format!(
+                            "integration-enabled-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.integrations_enabled = value;
+                            cx.notify();
+                        })),
+                    );
+                }
+                let mut integration_kind_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("GitHub", Some("github")),
+                    ("GitLab", Some("gitlab")),
+                    ("Gitea", Some("gitea")),
+                    ("Forgejo", Some("forgejo")),
+                ] {
+                    let active = match value {
+                        None => {
+                            self.integrations_kind.is_none()
+                                || self.integrations_kind.as_deref() == Some("all")
+                        }
+                        Some(v) => self.integrations_kind.as_deref() == Some(v),
+                    };
+                    let key = value.unwrap_or("all");
+                    let value_owned = value.map(str::to_string);
+                    integration_kind_row = integration_kind_row.child(
+                        Button::new(ElementId::from(format!(
+                            "integration-kind-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.integrations_kind = value_owned.clone();
+                            cx.notify();
+                        })),
+                    );
+                }
+                blocks.push(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .mb(px(ui::SP_2))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("集成状态："),
+                        )
+                        .child(integration_enabled_row)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("类型："),
+                        )
+                        .child(integration_kind_row)
+                        .into_any_element(),
+                );
                 blocks.push(self.manage_list(
                     p,
                     ManageKind::Integration,
-                    self.integrations
+                    self.visible_integrations()
                         .iter()
                         .map(|i| {
                             (
@@ -6047,10 +6135,98 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+                let mut channel_enabled_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("启用", Some(true)),
+                    ("停用", Some(false)),
+                ] {
+                    let active = self.channels_enabled == value;
+                    let key = match value {
+                        None => "all",
+                        Some(true) => "enabled",
+                        Some(false) => "disabled",
+                    };
+                    channel_enabled_row = channel_enabled_row.child(
+                        Button::new(ElementId::from(format!(
+                            "channel-enabled-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.channels_enabled = value;
+                            cx.notify();
+                        })),
+                    );
+                }
+                let mut channel_kind_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("Slack", Some("slack")),
+                    ("飞书", Some("feishu")),
+                    ("钉钉", Some("dingtalk")),
+                    ("企业微信", Some("wecom")),
+                    ("Telegram", Some("telegram")),
+                    ("微信", Some("wechat")),
+                    ("Webhook", Some("webhook")),
+                ] {
+                    let active = match value {
+                        None => {
+                            self.channels_kind.is_none()
+                                || self.channels_kind.as_deref() == Some("all")
+                        }
+                        Some(v) => self.channels_kind.as_deref() == Some(v),
+                    };
+                    let key = value.unwrap_or("all");
+                    let value_owned = value.map(str::to_string);
+                    channel_kind_row = channel_kind_row.child(
+                        Button::new(ElementId::from(format!("channel-kind-{}", key)))
+                            .compact()
+                            .label(if active {
+                                format!("● {label}")
+                            } else {
+                                label.to_string()
+                            })
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.channels_kind = value_owned.clone();
+                                cx.notify();
+                            })),
+                    );
+                }
+                blocks.push(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .mb(px(ui::SP_2))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("渠道状态："),
+                        )
+                        .child(channel_enabled_row)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("类型："),
+                        )
+                        .child(channel_kind_row)
+                        .into_any_element(),
+                );
                 blocks.push(self.manage_list(
                     p,
                     ManageKind::Channel,
-                    self.channels
+                    self.visible_channels()
                         .iter()
                         .map(|c| {
                             (

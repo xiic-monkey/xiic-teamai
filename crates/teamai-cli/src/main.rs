@@ -183,6 +183,15 @@ impl<'a> Args<'a> {
     }
 }
 
+fn enabled_filter_flag(args: &Args) -> CliResult<Option<bool>> {
+    match (args.has("--enabled"), args.has("--disabled")) {
+        (true, true) => Err("--enabled 与 --disabled 不能同时给".into()),
+        (true, false) => Ok(Some(true)),
+        (false, true) => Ok(Some(false)),
+        (false, false) => Ok(None),
+    }
+}
+
 // ---------------------------------------------------------------- 工作区
 
 fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
@@ -1201,7 +1210,9 @@ fn cmd_integration(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "ls" | "list" => {
-            let list = ctx.integrations()?;
+            let enabled = enabled_filter_flag(&args)?;
+            let kind = args.opt("--kind");
+            let list = ctx.integrations_filtered(enabled, kind.as_deref())?;
             if list.is_empty() {
                 println!("（没有集成）");
             }
@@ -1289,7 +1300,9 @@ fn cmd_channel(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliRe
             Ok(())
         }
         "ls" | "list" => {
-            let list = ctx.channels()?;
+            let enabled = enabled_filter_flag(&args)?;
+            let kind = args.opt("--kind");
+            let list = ctx.channels_filtered(enabled, kind.as_deref())?;
             if list.is_empty() {
                 println!("（没有渠道）");
             }
@@ -3130,10 +3143,10 @@ fn print_help() {
   token new <成员id|名字> [--name 说明] | token ls | token rm <令牌id>
   member agent-access <成员> | member allow-agent <成员> <智能体> | member deny-agent <成员> <智能体>
   integration new <名字> <github|gitlab|gitea|forgejo> [--base-url URL]
-  integration ls | integration edit <id> [--name] [--kind] [--base-url] [--enable|--disable]
+  integration ls [--enabled|--disabled] [--kind github|gitlab|gitea|forgejo] | integration edit <id> [--name] [--kind] [--base-url] [--enable|--disable]
   integration rm <id>
   channel new <名字> <slack|feishu|dingtalk|wecom|telegram|wechat|webhook> [--room 群/URL] [--enable]
-  channel ls | channel edit <渠道id|名字> [--name] [--kind] [--room] [--enable|--disable]
+  channel ls [--enabled|--disabled] [--kind slack|feishu|dingtalk|wecom|telegram|wechat|webhook] | channel edit <渠道id|名字> [--name] [--kind] [--room] [--enable|--disable]
   channel notify <渠道id|名字> <正文...> | channel rm <渠道id|名字>
   label new <名字> [--color #fff] | label ls | label edit <名字|id> [--name N] [--color C] | label rm <名字|id>
   skill new <名字> --body <正文> | skill ls [--source local|repo] [--enabled|--disabled] | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]

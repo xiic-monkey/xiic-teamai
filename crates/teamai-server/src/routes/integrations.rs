@@ -1,7 +1,7 @@
 //! 代码托管集成、聊天渠道与任务 PR 回链接口。
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,8 +22,37 @@ fn default_config() -> Value {
 
 pub async fn list_integrations(
     State(st): State<AppState>,
+    Query(q): Query<IntegrationListQuery>,
 ) -> Result<Json<Vec<Integration>>, ApiError> {
-    Ok(Json(st.team.integrations()?))
+    Ok(Json(
+        st.team
+            .integrations_filtered(parse_enabled_query(q.enabled.as_deref())?, q.kind.as_deref())?,
+    ))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct IntegrationListQuery {
+    pub enabled: Option<String>,
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ChannelListQuery {
+    pub enabled: Option<String>,
+    pub kind: Option<String>,
+}
+
+fn parse_enabled_query(raw: Option<&str>) -> Result<Option<bool>, ApiError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "enabled" | "启用" => Ok(Some(true)),
+            "false" | "0" | "no" | "disabled" | "停用" => Ok(Some(false)),
+            other => Err(ApiError::bad_request(format!(
+                "enabled 应为 true/false：{other}"
+            ))),
+        },
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,8 +133,14 @@ pub async fn delete_integration(
 
 // ---------------------------------------------------------------- 渠道
 
-pub async fn list_channels(State(st): State<AppState>) -> Result<Json<Vec<Channel>>, ApiError> {
-    Ok(Json(st.team.channels()?))
+pub async fn list_channels(
+    State(st): State<AppState>,
+    Query(q): Query<ChannelListQuery>,
+) -> Result<Json<Vec<Channel>>, ApiError> {
+    Ok(Json(
+        st.team
+            .channels_filtered(parse_enabled_query(q.enabled.as_deref())?, q.kind.as_deref())?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

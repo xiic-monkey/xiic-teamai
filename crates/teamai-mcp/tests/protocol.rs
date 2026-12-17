@@ -1428,6 +1428,33 @@ fn 集成与渠道管理工具() {
     assert_eq!(updated["kind_key"], "gitlab");
     assert!(updated["base_url"].is_null());
     assert_eq!(updated["enabled"], false);
+    let disabled = call(
+        &server,
+        "teamai_integration_list",
+        json!({"enabled": false}),
+    );
+    let disabled: Value = serde_json::from_str(&text_of(&disabled)).unwrap();
+    assert_eq!(disabled["count"], 1);
+    let enabled = call(
+        &server,
+        "teamai_integration_list",
+        json!({"enabled": true}),
+    );
+    let enabled: Value = serde_json::from_str(&text_of(&enabled)).unwrap();
+    assert_eq!(enabled["count"], 0);
+    let gitlab = call(
+        &server,
+        "teamai_integration_list",
+        json!({"kind": "gitlab"}),
+    );
+    let gitlab: Value = serde_json::from_str(&text_of(&gitlab)).unwrap();
+    assert_eq!(gitlab["count"], 1);
+    let bad_kind = call(
+        &server,
+        "teamai_integration_list",
+        json!({"kind": "bad"}),
+    );
+    assert_eq!(bad_kind["isError"], true);
 
     let deleted = call(
         &server,
@@ -1454,6 +1481,26 @@ fn 集成与渠道管理工具() {
     let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
     assert_eq!(created["kind_key"], "slack");
     assert_eq!(created["room"], "#dev");
+    let slack = call(
+        &server,
+        "teamai_channel_list",
+        json!({"enabled": true, "kind": "slack"}),
+    );
+    let slack: Value = serde_json::from_str(&text_of(&slack)).unwrap();
+    assert_eq!(slack["count"], 1);
+    let webhook = call(
+        &server,
+        "teamai_channel_list",
+        json!({"kind": "webhook"}),
+    );
+    let webhook: Value = serde_json::from_str(&text_of(&webhook)).unwrap();
+    assert_eq!(webhook["count"], 0);
+    let bad_channel_kind = call(
+        &server,
+        "teamai_channel_list",
+        json!({"kind": "bad"}),
+    );
+    assert_eq!(bad_channel_kind["isError"], true);
 
     let updated = call(
         &server,

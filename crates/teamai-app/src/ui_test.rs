@@ -1140,6 +1140,59 @@ fn 设置页定时任务可按启用与触发方式筛选(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn 设置页集成与渠道可按启用与类型筛选(cx: &mut TestAppContext) {
+    use teamai_core::integration::{
+        Channel, ChannelKind, Integration, IntegrationKind,
+    };
+
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    team.create_integration(Integration::new(
+        team.workspace().id,
+        IntegrationKind::GitHub,
+        "GitHub",
+    ))
+    .unwrap();
+    let mut gl = Integration::new(team.workspace().id, IntegrationKind::GitLab, "GitLab");
+    gl.enabled = false;
+    team.create_integration(gl).unwrap();
+    let mut slack = Channel::new(team.workspace().id, ChannelKind::Slack, "Slack");
+    slack.enabled = true;
+    team.create_channel(slack).unwrap();
+    team.create_channel(Channel::new(
+        team.workspace().id,
+        ChannelKind::Feishu,
+        "飞书",
+    ))
+    .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Integrations;
+            this.integrations_enabled = Some(false);
+            let disabled = this.visible_integrations();
+            assert_eq!(disabled.len(), 1);
+            assert_eq!(disabled[0].name, "GitLab");
+            this.integrations_enabled = None;
+            this.integrations_kind = Some("github".into());
+            let github = this.visible_integrations();
+            assert_eq!(github.len(), 1);
+            assert_eq!(github[0].name, "GitHub");
+            this.channels_enabled = Some(true);
+            let enabled = this.visible_channels();
+            assert_eq!(enabled.len(), 1);
+            assert_eq!(enabled[0].name, "Slack");
+            this.channels_enabled = None;
+            this.channels_kind = Some("feishu".into());
+            let feishu = this.visible_channels();
+            assert_eq!(feishu.len(), 1);
+            assert_eq!(feishu[0].name, "飞书");
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let label = team.create_label("紧急", "#ff0000").unwrap();

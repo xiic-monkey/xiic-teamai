@@ -1122,6 +1122,23 @@ async fn 集成渠道与pr回链接口() {
     let edited: Value = res.json().await.unwrap();
     assert_eq!(edited["name"], "GitHub 企业");
     assert_eq!(edited["enabled"], false);
+    let disabled: Vec<Value> = s.json_get("/api/integrations?enabled=false").await;
+    assert_eq!(disabled.len(), 1);
+    assert_eq!(disabled[0]["name"], "GitHub 企业");
+    let enabled: Vec<Value> = s.json_get("/api/integrations?enabled=true").await;
+    assert!(enabled.is_empty(), "{enabled:?}");
+    let gitlab: Vec<Value> = s.json_get("/api/integrations?kind=gitlab").await;
+    assert!(gitlab.is_empty(), "{gitlab:?}");
+    let github: Vec<Value> = s.json_get("/api/integrations?kind=github").await;
+    assert_eq!(github.len(), 1);
+    let bad_kind = s
+        .client
+        .get(format!("{}/api/integrations?kind=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_kind.status(), 400);
     let res = s
         .post("/api/integrations")
         .json(&json!({"name": "坏", "kind": "github", "config": [1]}))
@@ -1152,6 +1169,22 @@ async fn 集成渠道与pr回链接口() {
     assert_eq!(edited["room"], Value::Null);
     let list: Vec<Value> = s.json_get("/api/channels").await;
     assert_eq!(list.len(), 1);
+    let enabled: Vec<Value> = s.json_get("/api/channels?enabled=true").await;
+    assert_eq!(enabled.len(), 1);
+    let disabled: Vec<Value> = s.json_get("/api/channels?enabled=false").await;
+    assert!(disabled.is_empty(), "{disabled:?}");
+    let slack: Vec<Value> = s.json_get("/api/channels?kind=slack").await;
+    assert_eq!(slack.len(), 1);
+    let feishu: Vec<Value> = s.json_get("/api/channels?kind=feishu").await;
+    assert!(feishu.is_empty(), "{feishu:?}");
+    let bad_channel_kind = s
+        .client
+        .get(format!("{}/api/channels?kind=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_channel_kind.status(), 400);
 
     // 建任务并挂 PR 回链
     let res = s
