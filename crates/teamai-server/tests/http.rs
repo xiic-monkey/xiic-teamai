@@ -329,6 +329,23 @@ async fn 过滤与搜索按查询串生效() {
         .await;
     assert_eq!(by_label.len(), 1, "{by_label:?}");
     assert_eq!(by_label[0]["title"], "带标签搜索");
+
+    let named_project = s
+        .team
+        .create_project(teamai_core::project::Project::new(
+            s.team.workspace().id,
+            "关键词项目",
+            "KW",
+        ))
+        .unwrap();
+    let mut in_named = NewIssue::new("挂名项目任务");
+    in_named.project_id = Some(named_project.id);
+    s.team.create_issue(in_named).unwrap();
+    let by_project_name: Vec<Value> = s
+        .json_get("/api/issues?search=%E5%85%B3%E9%94%AE%E8%AF%8D%E9%A1%B9%E7%9B%AE")
+        .await;
+    assert_eq!(by_project_name.len(), 1, "{by_project_name:?}");
+    assert_eq!(by_project_name[0]["title"], "挂名项目任务");
 }
 
 // ---------------------------------------------------------------- 聊天
@@ -4685,6 +4702,29 @@ async fn 全局搜索接口() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["total"], 1, "{body}");
     assert_eq!(body["issues"][0]["issue"]["title"], "全局搜索登录");
+
+    let search_project = s
+        .team
+        .create_project(teamai_core::project::Project::new(
+            s.team.workspace().id,
+            "搜索用项目",
+            "SRCH",
+        ))
+        .unwrap();
+    let mut in_project = NewIssue::new("搜索项目任务");
+    in_project.project_id = Some(search_project.id);
+    s.team.create_issue(in_project).unwrap();
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "搜索用项目"), ("kind", "issues")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["issues"][0]["issue"]["title"], "搜索项目任务");
 
     let res = s
         .client

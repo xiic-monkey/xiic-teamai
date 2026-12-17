@@ -3420,12 +3420,18 @@ impl Workbench {
                     .map(|l| l.name.as_str())
                     .collect::<Vec<_>>()
                     .join(" ");
+                let project_name = issue
+                    .project_id
+                    .and_then(|pid| self.projects.iter().find(|p| p.id == pid))
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
                 let hay = format!(
-                    "{} {} {} {}",
+                    "{} {} {} {} {}",
                     issue.title,
                     self.issue_key(issue),
                     issue.body,
-                    label_names
+                    label_names,
+                    project_name
                 )
                 .to_lowercase();
                 if !hay.contains(&q) {

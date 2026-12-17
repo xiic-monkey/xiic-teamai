@@ -106,6 +106,10 @@ impl Team {
                 .map(|p| p.issue_key(issue.number))
                 .unwrap_or_else(|| format!("#{}", issue.number));
             let key_hit = hit(&key) || hit(&format!("#{}", issue.number));
+            let project_hit = issue
+                .project_id
+                .and_then(|pid| projects.iter().find(|p| p.id == pid))
+                .is_some_and(|p| hit(&p.name));
             let label_hit = issue.labels.iter().any(|id| {
                 labels
                     .iter()
@@ -113,7 +117,11 @@ impl Team {
                     .is_some_and(|l| hit(&l.name))
             });
             if issues.len() < limit
-                && (hit(&issue.title) || hit(&issue.body) || key_hit || label_hit)
+                && (hit(&issue.title)
+                    || hit(&issue.body)
+                    || key_hit
+                    || project_hit
+                    || label_hit)
             {
                 issues.push(SearchIssueHit {
                     key: key.clone(),
