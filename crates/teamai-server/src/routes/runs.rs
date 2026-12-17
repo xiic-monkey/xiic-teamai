@@ -125,6 +125,8 @@ pub struct LogQuery {
     /// 只取 seq 大于它的日志，客户端断线重连时用来续读
     pub after_seq: Option<i64>,
     pub limit: Option<usize>,
+    /// 日志类型过滤（逗号多选）：text/thought/tool/permission/usage/system/error
+    pub kind: Option<String>,
 }
 
 /// 在跑（或还没收尾）的运行：全局视角，客户端据此显示「谁在忙」。
@@ -140,7 +142,12 @@ pub async fn logs(
     let run_id: RunId = parse_id(&id, "运行")?;
     let limit = clamp_limit(q.limit, 200, 5000);
     Ok(Json(
-        st.team.run_logs(run_id, q.after_seq.unwrap_or(0), limit)?,
+        st.team.run_logs_filtered(
+            run_id,
+            q.after_seq.unwrap_or(0),
+            limit,
+            q.kind.as_deref(),
+        )?,
     ))
 }
 

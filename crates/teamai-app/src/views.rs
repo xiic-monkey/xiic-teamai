@@ -2940,8 +2940,41 @@ impl Workbench {
                 col.into_any_element()
             }
             DetailTab::Log => {
+                let mut filter_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2)).mb(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("文本", Some("text")),
+                    ("思考", Some("thought")),
+                    ("工具", Some("tool")),
+                    ("权限", Some("permission")),
+                    ("用量", Some("usage")),
+                    ("系统", Some("system")),
+                    ("错误", Some("error")),
+                ] {
+                    let active = match value {
+                        None => self.log_kind.is_none() || self.log_kind.as_deref() == Some("all"),
+                        Some(v) => self.log_kind.as_deref() == Some(v),
+                    };
+                    let key = value.unwrap_or("all");
+                    let value_owned = value.map(str::to_string);
+                    filter_row = filter_row.child(
+                        Button::new(ElementId::from(format!("log-kind-{}", key)))
+                            .compact()
+                            .label(if active {
+                                format!("● {label}")
+                            } else {
+                                label.to_string()
+                            })
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.log_kind = value_owned.clone();
+                                cx.notify();
+                            })),
+                    );
+                }
                 let mut lines: Vec<gpui_kit::AnyElement> = Vec::new();
-                for entry in &self.logs {
+                let visible_logs = self.visible_logs();
+                for entry in &visible_logs {
                     let text = log_line(entry);
                     if text.is_empty() {
                         continue;
@@ -2990,7 +3023,12 @@ impl Workbench {
                             .child("（还没有运行记录）")
                     .into_any_element());
                 }
-                div().flex().flex_col().children(lines).into_any_element()
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(filter_row)
+                    .children(lines)
+                    .into_any_element()
             }
             DetailTab::Comment => {
                 let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();

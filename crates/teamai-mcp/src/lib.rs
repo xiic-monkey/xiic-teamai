@@ -646,9 +646,10 @@ impl McpServer {
                 run
             }
         };
+        let kind = args.get("kind").and_then(Value::as_str);
         let logs: Vec<Value> = self
             .team
-            .run_logs(run.id, 0, limit)
+            .run_logs_filtered(run.id, 0, limit, kind)
             .map_err(|e| e.to_string())?
             .into_iter()
             .map(|l| {
@@ -4474,7 +4475,8 @@ fn tool_list() -> Value {
                 "properties": {
                     "key": {"type": "string"},
                     "run": {"type": "string", "description": "可选运行编号（teamai_issue_get 的 runs[].run）；不传时查看最近一次运行"},
-                    "limit": {"type": "integer", "description": "最多几条，默认 80"}
+                    "limit": {"type": "integer", "description": "最多几条，默认 80"},
+                    "kind": {"type": "string", "description": "可选日志类型过滤（逗号多选）：text/thought/tool/permission/usage/system/error"}
                 },
                 "required": ["key"]
             }

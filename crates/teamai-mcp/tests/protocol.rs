@@ -2348,6 +2348,36 @@ fn 运行日志工具支持指定历史运行() {
     let old: Value = serde_json::from_str(&text_of(&old)).unwrap();
     assert_eq!(old["run"], old_run.id.to_string());
     assert_eq!(old["logs"][0]["text"], "旧运行日志");
+    team.store()
+        .append_log(
+            old_run.id,
+            teamai_core::exec::RunLogKind::Error,
+            &json!({"text": "旧错误日志"}),
+        )
+        .unwrap();
+    let errors = call(
+        &server,
+        "teamai_run_logs",
+        json!({"key": "MAIN-1", "run": old_run.id.to_string(), "kind": "error"}),
+    );
+    assert_eq!(errors["isError"], false, "{}", text_of(&errors));
+    let errors: Value = serde_json::from_str(&text_of(&errors)).unwrap();
+    assert_eq!(errors["logs"].as_array().unwrap().len(), 1);
+    assert_eq!(errors["logs"][0]["text"], "旧错误日志");
+    let texts = call(
+        &server,
+        "teamai_run_logs",
+        json!({"key": "MAIN-1", "run": old_run.id.to_string(), "kind": "text"}),
+    );
+    let texts: Value = serde_json::from_str(&text_of(&texts)).unwrap();
+    assert_eq!(texts["logs"].as_array().unwrap().len(), 1);
+    assert_eq!(texts["logs"][0]["text"], "旧运行日志");
+    let bad_kind = call(
+        &server,
+        "teamai_run_logs",
+        json!({"key": "MAIN-1", "kind": "not-a-kind"}),
+    );
+    assert_eq!(bad_kind["isError"], true);
     let bad = call(
         &server,
         "teamai_run_logs",

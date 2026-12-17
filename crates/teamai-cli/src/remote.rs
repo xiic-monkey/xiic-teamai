@@ -1186,10 +1186,19 @@ impl Remote {
         self.block(self.get(&format!("/api/issues/{id}/reviews")))
     }
 
-    pub fn run_logs(&self, run: RunId, after_seq: i64, limit: usize) -> CliResult<Vec<RunLogEntry>> {
-        self.block(self.get(&format!(
-            "/api/runs/{run}/logs?after_seq={after_seq}&limit={limit}"
-        )))
+    pub fn run_logs_filtered(
+        &self,
+        run: RunId,
+        after_seq: i64,
+        limit: usize,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<RunLogEntry>> {
+        let mut path = format!("/api/runs/{run}/logs?after_seq={after_seq}&limit={limit}");
+        if let Some(kind) = kind {
+            path.push_str("&kind=");
+            path.push_str(kind);
+        }
+        self.block(self.get(&path))
     }
 
     pub fn active_runs(&self) -> CliResult<Vec<Run>> {

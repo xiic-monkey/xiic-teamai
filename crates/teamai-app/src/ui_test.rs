@@ -1482,6 +1482,13 @@ fn 任务详情可查看历史运行的日志(cx: &mut TestAppContext) {
             &serde_json::json!({"text": "旧运行日志"}),
         )
         .unwrap();
+    team.store()
+        .append_log(
+            old_run.id,
+            teamai_core::exec::RunLogKind::Error,
+            &serde_json::json!({"text": "旧错误日志"}),
+        )
+        .unwrap();
     let mut new_run = teamai_core::exec::Run::new(team.workspace().id, issue.id, agent.id);
     new_run.started_at = now;
     team.store().insert_run(&new_run).unwrap();
@@ -1503,8 +1510,17 @@ fn 任务详情可查看历史运行的日志(cx: &mut TestAppContext) {
             this.view_run_logs(old_run.id, cx);
             assert_eq!(this.detail_tab, crate::DetailTab::Log);
             assert_eq!(this.view_run_id, Some(old_run.id));
-            assert_eq!(this.logs.len(), 1);
+            assert_eq!(this.logs.len(), 2);
             assert_eq!(this.logs[0].text(), Some("旧运行日志"));
+            this.log_kind = Some("error".into());
+            let errors = this.visible_logs();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].text(), Some("旧错误日志"));
+            this.log_kind = Some("text".into());
+            let texts = this.visible_logs();
+            assert_eq!(texts.len(), 1);
+            assert_eq!(texts[0].text(), Some("旧运行日志"));
+            this.log_kind = None;
         });
     });
     重画(&mut vcx);

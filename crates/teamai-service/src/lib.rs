@@ -599,6 +599,77 @@ impl Team {
         Ok(self.store.list_logs(run, after_seq, limit)?)
     }
 
+    /// 运行日志，可按类型（逗号多选）过滤；过滤在分页截断前完成。
+    pub fn run_logs_filtered(
+        &self,
+        run: RunId,
+        after_seq: i64,
+        limit: usize,
+        kinds: Option<&str>,
+    ) -> ServiceResult<Vec<teamai_core::exec::RunLogEntry>> {
+        let Some(raw) = kinds.map(str::trim).filter(|s| !s.is_empty()) else {
+            return self.run_logs(run, after_seq, limit);
+        };
+        let mut wanted: Vec<teamai_core::exec::RunLogKind> = Vec::new();
+        for token in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            match token.to_ascii_lowercase().as_str() {
+                "all" | "*" | "全部" => return self.run_logs(run, after_seq, limit),
+                "text" | "文本" => wanted.push(teamai_core::exec::RunLogKind::Text),
+                "thought" | "thinking" | "思考" => {
+                    wanted.push(teamai_core::exec::RunLogKind::Thought)
+                }
+                "tool" | "工具" => {
+                    wanted.push(teamai_core::exec::RunLogKind::ToolCall);
+                    wanted.push(teamai_core::exec::RunLogKind::ToolResult);
+                }
+                "tool_call" | "toolcall" => {
+                    wanted.push(teamai_core::exec::RunLogKind::ToolCall)
+                }
+                "tool_result" | "toolresult" => {
+                    wanted.push(teamai_core::exec::RunLogKind::ToolResult)
+                }
+                "permission" | "权限" => {
+                    wanted.push(teamai_core::exec::RunLogKind::Permission)
+                }
+                "usage" | "用量" => wanted.push(teamai_core::exec::RunLogKind::Usage),
+                "system" | "系统" => wanted.push(teamai_core::exec::RunLogKind::System),
+                "error" | "错误" => wanted.push(teamai_core::exec::RunLogKind::Error),
+                other => {
+                    return Err(ServiceError::invalid(format!(
+                        "未知日志类型：{other}（支持 text/thought/tool/permission/usage/system/error）"
+                    )));
+                }
+            }
+        }
+        wanted.sort_by_key(|k| *k as u8);
+        wanted.dedup();
+        if wanted.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        let mut cursor = after_seq;
+        loop {
+            let batch = self.store.list_logs(run, cursor, 500)?;
+            if batch.is_empty() {
+                break;
+            }
+            let last_seq = batch.last().map(|l| l.seq).unwrap_or(cursor);
+            for entry in batch {
+                if wanted.contains(&entry.kind) {
+                    out.push(entry);
+                    if out.len() >= limit {
+                        return Ok(out);
+                    }
+                }
+            }
+            if last_seq <= cursor {
+                break;
+            }
+            cursor = last_seq;
+        }
+        Ok(out)
+    }
+
     pub fn usage_total(&self) -> ServiceResult<Usage> {
         Ok(self.store.workspace_usage(self.workspace().id)?)
     }

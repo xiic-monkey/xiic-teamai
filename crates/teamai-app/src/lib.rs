@@ -340,6 +340,8 @@ pub struct Workbench {
     pub(crate) confirm_delete_workspace: Option<teamai_core::ids::WorkspaceId>,
     pub(crate) latest_run: Option<Run>,
     pub(crate) logs: Vec<RunLogEntry>,
+    /// 日志类型过滤：text/thought/tool/permission/usage/system/error
+    pub(crate) log_kind: Option<String>,
     pub(crate) last_log_seq: i64,
     pub(crate) follow_tail: bool,
     pub(crate) log_scroll: ScrollHandle,
@@ -478,6 +480,7 @@ impl Workbench {
             confirm_delete_workspace: None,
             latest_run: None,
             logs: Vec::new(),
+            log_kind: None,
             last_log_seq: 0,
             follow_tail: true,
             log_scroll: ScrollHandle::new(),
@@ -3634,6 +3637,28 @@ impl Workbench {
                             _ => true,
                         }
                 })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn visible_logs(&self) -> Vec<RunLogEntry> {
+        use teamai_core::exec::RunLogKind;
+        self.logs
+            .iter()
+            .filter(|entry| match self.log_kind.as_deref() {
+                None | Some("all") => true,
+                Some("text") => entry.kind == RunLogKind::Text,
+                Some("thought") => entry.kind == RunLogKind::Thought,
+                Some("tool") => matches!(
+                    entry.kind,
+                    RunLogKind::ToolCall | RunLogKind::ToolResult
+                ),
+                Some("permission") => entry.kind == RunLogKind::Permission,
+                Some("usage") => entry.kind == RunLogKind::Usage,
+                Some("system") => entry.kind == RunLogKind::System,
+                Some("error") => entry.kind == RunLogKind::Error,
+                _ => true,
             })
             .cloned()
             .collect()

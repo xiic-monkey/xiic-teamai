@@ -496,6 +496,22 @@ async fn 派活后经接口回复权限_运行跑完并进待评审() {
         logs.iter().any(|l| l["kind"] == "permission"),
         "权限环节应当进日志，便于回看"
     );
+    let permission_logs: Vec<Value> = s
+        .json_get(&format!("/api/runs/{run_id}/logs?kind=permission"))
+        .await;
+    assert!(!permission_logs.is_empty(), "按类型过滤后仍应有权限日志");
+    assert!(
+        permission_logs.iter().all(|l| l["kind"] == "permission"),
+        "{permission_logs:?}"
+    );
+    let bad_kind = s
+        .client
+        .get(format!("{}/api/runs/{run_id}/logs?kind=not-a-kind", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_kind.status(), 400);
 }
 
 // ---------------------------------------------------------------- 小队

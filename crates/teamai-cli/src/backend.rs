@@ -1226,16 +1226,16 @@ impl Ctx {
         }
     }
 
-    /// 运行日志：两种后端都是同一份数据，本机直接读库、远端走接口。
-    pub fn run_logs(
+    pub fn run_logs_filtered(
         &self,
         run: RunId,
         after_seq: i64,
         limit: usize,
+        kind: Option<&str>,
     ) -> CliResult<Vec<RunLogEntry>> {
         match self {
-            Self::Local(t) => Ok(t.run_logs(run, after_seq, limit)?),
-            Self::Remote(r) => r.run_logs(run, after_seq, limit),
+            Self::Local(t) => Ok(t.run_logs_filtered(run, after_seq, limit, kind)?),
+            Self::Remote(r) => r.run_logs_filtered(run, after_seq, limit, kind),
         }
     }
 
