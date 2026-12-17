@@ -797,6 +797,7 @@ impl Workbench {
         if self.selected == Some(id) {
             return;
         }
+        self.reset_detail_drafts();
         self.selected = Some(id);
         self.confirm_delete = None;
         self.confirm_delete_comment = None;
@@ -805,6 +806,12 @@ impl Workbench {
         self.follow_tail = true;
         self.view_run_id = None;
         self.reload_detail();
+    }
+
+    /// 切换任务时丢掉上一条任务的评论/评审草稿，避免误发到别的任务。
+    fn reset_detail_drafts(&mut self) {
+        self.comment_box = None;
+        self.review_note = None;
     }
 
     // ------------------------------------------------------------ 动作
@@ -1185,6 +1192,7 @@ impl Workbench {
         }
         match self.team.create_issue(new) {
             Ok(issue) => {
+                self.reset_detail_drafts();
                 self.selected = Some(issue.id);
                 self.composing = false;
                 let dispatched = self.claim_now(issue.id);
@@ -1364,6 +1372,7 @@ impl Workbench {
             .block_on(async move { team.dispatch_from_chat(thread, message.id, agent.id) });
         match result {
             Ok((issue, run)) => {
+                self.reset_detail_drafts();
                 self.selected = Some(issue);
                 self.view = View::Board;
                 self.say(format!("已派给 {}，运行 {run}", agent.name));
@@ -1585,6 +1594,7 @@ impl Workbench {
             Ok(()) => {
                 if self.selected == Some(issue_id) {
                     self.selected = None;
+                    self.reset_detail_drafts();
                 }
                 self.confirm_delete = None;
                 self.say("任务已删除");
@@ -1603,6 +1613,7 @@ impl Workbench {
     pub(crate) fn clone_issue_ui(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
         match self.team.clone_issue(issue_id, None) {
             Ok(clone) => {
+                self.reset_detail_drafts();
                 self.selected = Some(clone.id);
                 self.confirm_delete = None;
                 self.confirm_delete_comment = None;
@@ -1673,6 +1684,7 @@ impl Workbench {
         match self.team.switch_workspace(selector) {
             Ok(ws) => {
                 self.selected = None;
+                self.reset_detail_drafts();
                 self.comments.clear();
                 self.logs.clear();
                 self.latest_run = None;
@@ -1791,6 +1803,7 @@ impl Workbench {
         self.view = View::Board;
         self.detail_tab = DetailTab::Detail;
         self.view_run_id = None;
+        self.reset_detail_drafts();
         self.selected = Some(id);
         self.confirm_delete = None;
         self.logs.clear();
@@ -3205,6 +3218,7 @@ impl Workbench {
             .block_on(async move { team.fire_autopilot(id) });
         match result {
             Ok(Some(issue)) => {
+                self.reset_detail_drafts();
                 self.selected = Some(issue);
                 self.say("已触发，任务已建");
             }

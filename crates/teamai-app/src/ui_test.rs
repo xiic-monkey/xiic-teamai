@@ -1580,6 +1580,44 @@ fn 任务详情可查看历史运行的日志(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 切换任务会清空评论与评审草稿(cx: &mut TestAppContext) {
+    let (_team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let second = _team
+        .create_issue(NewIssue::new("切换到这条任务"))
+        .unwrap();
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let comment = this.comment_box.clone().expect("评论输入框");
+            comment.update(cx, |state, cx| {
+                state.set_value("尚未发送的评论", window, cx);
+            });
+            let review = this.review_note.clone().expect("评审意见输入框");
+            review.update(cx, |state, cx| {
+                state.set_value("尚未提交的评审意见", window, cx);
+            });
+            this.open_search_issue(second.id, cx);
+            assert!(this.comment_box.is_none(), "切换后应丢弃评论草稿");
+            assert!(this.review_note.is_none(), "切换后应丢弃评审草稿");
+        });
+    });
+    重画(&mut vcx);
+    let values = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (
+            this.comment_box
+                .clone()
+                .map(|s| s.read(cx).value().to_string()),
+            this.review_note
+                .clone()
+                .map(|s| s.read(cx).value().to_string()),
+        )
+    });
+    assert_eq!(values.0.as_deref(), Some(""));
+    assert_eq!(values.1.as_deref(), Some(""));
+}
+
+#[gpui_kit::test]
 fn 设置页用量展示按智能体与任务聚合(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("用量任务")).unwrap();
