@@ -1061,6 +1061,47 @@ fn 技能列表可按启用状态筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 智能体列表可按启用状态筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    team.create_agent(teamai_core::agent::Agent::new(
+        team.workspace().id,
+        "启用智能体",
+        "mcode",
+    ))
+    .unwrap();
+    let disabled = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "停用智能体",
+            "mcode",
+        ))
+        .unwrap();
+    team.set_agent_status(
+        disabled.id,
+        teamai_core::agent::AgentStatus::Disabled,
+    )
+    .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Agents;
+            this.agents_enabled = None;
+            assert_eq!(this.visible_agents().len(), 2);
+            this.agents_enabled = Some(true);
+            let enabled = this.visible_agents();
+            assert_eq!(enabled.len(), 1);
+            assert_eq!(enabled[0].name, "启用智能体");
+            this.agents_enabled = Some(false);
+            let disabled = this.visible_agents();
+            assert_eq!(disabled.len(), 1);
+            assert_eq!(disabled[0].name, "停用智能体");
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let label = team.create_label("紧急", "#ff0000").unwrap();

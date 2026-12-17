@@ -168,14 +168,35 @@ pub async fn members(State(st): State<AppState>) -> Result<Json<Vec<Member>>, Ap
 pub async fn agents(
     State(st): State<AppState>,
     Extension(actor): Extension<CurrentMember>,
+    Query(q): Query<AgentQuery>,
 ) -> Result<Json<Vec<Agent>>, ApiError> {
+    let enabled = parse_enabled_filter(q.enabled.as_deref())?;
     let agents = st
         .team
-        .agents()?
+        .agents_filtered(enabled)?
         .into_iter()
         .filter(|a| st.team.member_can_run_agent(&actor.0, a.id).unwrap_or(false))
         .collect();
     Ok(Json(agents))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct AgentQuery {
+    /// 启用状态过滤：true / false
+    pub enabled: Option<String>,
+}
+
+fn parse_enabled_filter(raw: Option<&str>) -> Result<Option<bool>, ApiError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "enabled" | "启用" => Ok(Some(true)),
+            "false" | "0" | "no" | "disabled" | "停用" => Ok(Some(false)),
+            other => Err(ApiError::bad_request(format!(
+                "enabled 应为 true/false：{other}"
+            ))),
+        },
+    }
 }
 
 pub async fn projects(
@@ -211,18 +232,7 @@ pub async fn skills(
     State(st): State<AppState>,
     Query(q): Query<SkillQuery>,
 ) -> Result<Json<Vec<Skill>>, ApiError> {
-    let enabled = match q.enabled.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        None => None,
-        Some(raw) => match raw.to_ascii_lowercase().as_str() {
-            "true" | "1" | "yes" | "enabled" | "启用" => Some(true),
-            "false" | "0" | "no" | "disabled" | "停用" => Some(false),
-            other => {
-                return Err(ApiError::bad_request(format!(
-                    "enabled 应为 true/false：{other}"
-                )));
-            }
-        },
-    };
+    let enabled = parse_enabled_filter(q.enabled.as_deref())?;
     Ok(Json(
         st.team.skills_filtered(q.source.as_deref(), enabled)?,
     ))

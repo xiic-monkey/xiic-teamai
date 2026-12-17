@@ -117,7 +117,7 @@ impl McpServer {
             "teamai_issue_delete" => self.issue_delete(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
-            "teamai_agent_list" => self.agent_list(),
+            "teamai_agent_list" => self.agent_list(args),
             "teamai_runtime_list" => self.runtime_list(),
             "teamai_state_list" => self.state_list(),
             "teamai_state_update" => self.state_update(args),
@@ -662,8 +662,21 @@ impl McpServer {
         }))
     }
 
-    fn agent_list(&self) -> Result<Value, String> {
-        let agents = self.team.agents().map_err(|e| e.to_string())?;
+    fn agent_list(&self, args: &Value) -> Result<Value, String> {
+        let enabled = match args.get("enabled") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(value)) => Some(*value),
+            Some(Value::String(raw)) => match raw.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "enabled" | "启用" => Some(true),
+                "false" | "0" | "no" | "disabled" | "停用" => Some(false),
+                other => return Err(format!("enabled 应为 true/false：{other}")),
+            },
+            _ => return Err("enabled 必须是布尔值".into()),
+        };
+        let agents = self
+            .team
+            .agents_filtered(enabled)
+            .map_err(|e| e.to_string())?;
         let rows: Vec<Value> = agents
             .iter()
             .map(|a| self.agent_json(a))
@@ -4116,7 +4129,12 @@ fn tool_list() -> Value {
         {
             "name": "teamai_agent_list",
             "description": "列出工作台里的智能体：名字、提供方、当前状态、并发上限。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enabled": {"type": "boolean", "description": "可选启用状态过滤：true 只看启用，false 只看停用"}
+                }
+            }
         },
         {
             "name": "teamai_runtime_list",

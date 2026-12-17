@@ -424,7 +424,23 @@ impl Team {
     }
 
     pub fn agents(&self) -> ServiceResult<Vec<Agent>> {
-        Ok(self.store.list_agents(self.workspace().id)?)
+        self.agents_filtered(None)
+    }
+
+    /// 智能体列表，可按启用状态过滤（启用=未停用）。
+    pub fn agents_filtered(&self, enabled: Option<bool>) -> ServiceResult<Vec<Agent>> {
+        let agents = self.store.list_agents(self.workspace().id)?;
+        Ok(match enabled {
+            None => agents,
+            Some(true) => agents
+                .into_iter()
+                .filter(|a| a.status != teamai_core::agent::AgentStatus::Disabled)
+                .collect(),
+            Some(false) => agents
+                .into_iter()
+                .filter(|a| a.status == teamai_core::agent::AgentStatus::Disabled)
+                .collect(),
+        })
     }
 
     pub fn projects(&self) -> ServiceResult<Vec<Project>> {

@@ -5766,10 +5766,51 @@ impl Workbench {
                 }
             }
             SettingsTab::Agents => {
+                let mut enabled_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("启用", Some(true)),
+                    ("停用", Some(false)),
+                ] {
+                    let active = self.agents_enabled == value;
+                    let key = match value {
+                        None => "all",
+                        Some(true) => "enabled",
+                        Some(false) => "disabled",
+                    };
+                    enabled_row = enabled_row.child(
+                        Button::new(ElementId::from(format!("agents-enabled-{}", key)))
+                            .compact()
+                            .label(if active {
+                                format!("● {label}")
+                            } else {
+                                label.to_string()
+                            })
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.agents_enabled = value;
+                                cx.notify();
+                            })),
+                    );
+                }
+                blocks.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .mb(px(ui::SP_3))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("启用状态："),
+                        )
+                        .child(enabled_row)
+                        .into_any_element(),
+                );
                 blocks.push(self.manage_list(
                     p,
                     ManageKind::Agent,
-                    self.agents
+                    self.visible_agents()
                         .iter()
                         .map(|x| {
                             let runtime = x

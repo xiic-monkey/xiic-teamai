@@ -2168,6 +2168,66 @@ async fn 任务列表支持筛选未挂小队() {
 }
 
 #[tokio::test]
+async fn 智能体列表支持按启用状态过滤() {
+    let s = start("agent-enabled-filter").await;
+    let active = s
+        .team
+        .create_agent(teamai_core::agent::Agent::new(
+            s.team.workspace().id,
+            "启用号",
+            "mcode",
+        ))
+        .unwrap();
+    let disabled = s
+        .team
+        .create_agent(teamai_core::agent::Agent::new(
+            s.team.workspace().id,
+            "停用号",
+            "mcode",
+        ))
+        .unwrap();
+    s.team
+        .set_agent_status(disabled.id, teamai_core::agent::AgentStatus::Disabled)
+        .unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/agents", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("enabled", "true")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["id"], active.id.to_string());
+
+    let res = s
+        .client
+        .get(format!("{}/api/agents", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("enabled", "false")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["id"], disabled.id.to_string());
+
+    let res = s
+        .client
+        .get(format!("{}/api/agents?enabled=maybe", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 任务列表支持筛选被阻塞任务() {
     use teamai_core::issue::RelationKind;
 

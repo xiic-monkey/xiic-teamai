@@ -1269,6 +1269,15 @@ fn 智能体管理工具() {
     assert_eq!(updated["name"], "小码改");
     assert_eq!(updated["model"], Value::Null);
     assert_eq!(updated["max_concurrency"], 5);
+    let disabled = call(&server, "teamai_agent_list", json!({"enabled": false}));
+    let disabled: Value = serde_json::from_str(&text_of(&disabled)).unwrap();
+    assert_eq!(disabled["count"], 1);
+    assert_eq!(disabled["agents"][0]["name"], "小码改");
+    let enabled = call(&server, "teamai_agent_list", json!({"enabled": true}));
+    let enabled: Value = serde_json::from_str(&text_of(&enabled)).unwrap();
+    assert_eq!(enabled["count"], 0);
+    let bad = call(&server, "teamai_agent_list", json!({"enabled": "maybe"}));
+    assert_eq!(bad["isError"], true);
     assert_eq!(updated["disabled"], true);
 
     let deleted = call(

@@ -1392,7 +1392,13 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         "ls" | "list" => {
-            let agents = ctx.agents()?;
+            let enabled = match (args.has("--enabled"), args.has("--disabled")) {
+                (true, true) => return Err("--enabled 与 --disabled 不能同时给".into()),
+                (true, false) => Some(true),
+                (false, true) => Some(false),
+                (false, false) => None,
+            };
+            let agents = ctx.agents_filtered(enabled)?;
             if agents.is_empty() {
                 println!("（没有智能体）");
                 return Ok(());
@@ -3090,7 +3096,7 @@ fn print_help() {
   agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
   agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
-  agent ls
+  agent ls [--enabled|--disabled]
   runtime ls                      查看本机与远程运行时
   state ls | state edit <列名|id> [--name 名字] [--color #hex] | state move <列名|id> up|down   查看/编辑/调整状态列顺序
   runtime detect                  重新探测本机 provider CLI

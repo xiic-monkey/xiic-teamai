@@ -296,8 +296,16 @@ impl Remote {
         self.block(self.get("/api/projects"))
     }
 
-    pub fn agents(&self) -> CliResult<Vec<Agent>> {
-        self.block(self.get("/api/agents"))
+    pub fn agents_filtered(&self, enabled: Option<bool>) -> CliResult<Vec<Agent>> {
+        let fut = async {
+            let mut req = self.auth(self.client.get(self.url("/api/agents")));
+            if let Some(enabled) = enabled {
+                req = req.query(&[("enabled", if enabled { "true" } else { "false" })]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn runtimes(&self) -> CliResult<Vec<teamai_core::agent::Runtime>> {

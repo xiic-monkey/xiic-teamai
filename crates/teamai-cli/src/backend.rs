@@ -235,9 +235,13 @@ impl Ctx {
     }
 
     pub fn agents(&self) -> CliResult<Vec<Agent>> {
+        self.agents_filtered(None)
+    }
+
+    pub fn agents_filtered(&self, enabled: Option<bool>) -> CliResult<Vec<Agent>> {
         match self {
-            Self::Local(t) => Ok(t.agents()?),
-            Self::Remote(r) => r.agents(),
+            Self::Local(t) => Ok(t.agents_filtered(enabled)?),
+            Self::Remote(r) => r.agents_filtered(enabled),
         }
     }
 

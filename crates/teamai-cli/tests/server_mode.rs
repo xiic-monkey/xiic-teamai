@@ -204,12 +204,14 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["agent", "ls"], &mut runs, &mut ids);
+    take(backend, &["agent", "ls", "--disabled"], &mut runs, &mut ids);
     take(
         backend,
         &["agent", "edit", "临时改", "--enable", "--model", "none", "--concurrency", "4"],
         &mut runs,
         &mut ids,
     );
+    take(backend, &["agent", "ls", "--enabled"], &mut runs, &mut ids);
     take(backend, &["agent", "ls"], &mut runs, &mut ids);
     take(backend, &["agent", "rm", "临时改"], &mut runs, &mut ids);
     take(backend, &["project", "new", "项目甲", "PJ"], &mut runs, &mut ids);
