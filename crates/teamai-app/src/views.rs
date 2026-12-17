@@ -5709,10 +5709,97 @@ impl Workbench {
                 ));
             }
             SettingsTab::Autopilots => {
+                let mut enabled_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("启用", Some(true)),
+                    ("停用", Some(false)),
+                ] {
+                    let active = self.autopilots_enabled == value;
+                    let key = match value {
+                        None => "all",
+                        Some(true) => "enabled",
+                        Some(false) => "disabled",
+                    };
+                    enabled_row = enabled_row.child(
+                        Button::new(ElementId::from(format!(
+                            "autopilots-enabled-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.autopilots_enabled = value;
+                            cx.notify();
+                        })),
+                    );
+                }
+                let mut trigger_row =
+                    div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+                for (label, value) in [
+                    ("全部", None),
+                    ("手动", Some("manual")),
+                    ("定时", Some("cron")),
+                    ("Webhook", Some("webhook")),
+                ] {
+                    let active = match value {
+                        None => {
+                            self.autopilots_trigger.is_none()
+                                || self.autopilots_trigger.as_deref() == Some("all")
+                        }
+                        Some(v) => self.autopilots_trigger.as_deref() == Some(v),
+                    };
+                    let key = value.unwrap_or("all");
+                    let value_owned = value.map(str::to_string);
+                    trigger_row = trigger_row.child(
+                        Button::new(ElementId::from(format!(
+                            "autopilot-trigger-{}",
+                            key
+                        )))
+                        .compact()
+                        .label(if active {
+                            format!("● {label}")
+                        } else {
+                            label.to_string()
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.autopilots_trigger = value_owned.clone();
+                            cx.notify();
+                        })),
+                    );
+                }
+                blocks.push(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .mb(px(ui::SP_3))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("启用状态："),
+                        )
+                        .child(enabled_row)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child("触发方式："),
+                        )
+                        .child(trigger_row)
+                        .into_any_element(),
+                );
                 blocks.push(self.manage_list(
                     p,
                     ManageKind::Autopilot,
-                    self.autopilots
+                    self.visible_autopilots()
                         .iter()
                         .map(|x| {
                             let state = if x.enabled { "已启用" } else { "已停用" };
@@ -5732,7 +5819,7 @@ impl Workbench {
                     cx,
                 ));
                 let mut fire_rows: Vec<(String, String)> = Vec::new();
-                for a in &self.autopilots {
+                for a in &self.visible_autopilots() {
                     if let Some(fires) = self.autopilot_fires.get(&a.id) {
                         for f in fires {
                             let issue = f

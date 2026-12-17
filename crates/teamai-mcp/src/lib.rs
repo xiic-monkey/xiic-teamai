@@ -162,7 +162,7 @@ impl McpServer {
             "teamai_member_token_create" => self.member_token_create(args),
             "teamai_member_token_remove" => self.member_token_remove(args),
             "teamai_autopilot_fires" => self.autopilot_fires(args),
-            "teamai_autopilot_list" => self.autopilot_list(),
+            "teamai_autopilot_list" => self.autopilot_list(args),
             "teamai_autopilot_create" => self.autopilot_create(args),
             "teamai_autopilot_update" => self.autopilot_update(args),
             "teamai_autopilot_delete" => self.autopilot_delete(args),
@@ -2543,8 +2543,22 @@ impl McpServer {
         })
     }
 
-    fn autopilot_list(&self) -> Result<Value, String> {
-        let autos = self.team.autopilots().map_err(|e| e.to_string())?;
+    fn autopilot_list(&self, args: &Value) -> Result<Value, String> {
+        let enabled = match args.get("enabled") {
+            None | Some(Value::Null) => None,
+            Some(Value::Bool(value)) => Some(*value),
+            Some(Value::String(raw)) => match raw.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "enabled" | "启用" => Some(true),
+                "false" | "0" | "no" | "disabled" | "停用" => Some(false),
+                other => return Err(format!("enabled 应为 true/false：{other}")),
+            },
+            _ => return Err("enabled 必须是布尔值".into()),
+        };
+        let trigger = args.get("trigger").and_then(Value::as_str);
+        let autos = self
+            .team
+            .autopilots_filtered(enabled, trigger)
+            .map_err(|e| e.to_string())?;
         let rows: Vec<Value> = autos.iter().map(|a| self.autopilot_json(a)).collect();
         Ok(json!({ "count": rows.len(), "autopilots": rows }))
     }
@@ -4632,7 +4646,13 @@ fn tool_list() -> Value {
         {
             "name": "teamai_autopilot_list",
             "description": "列出工作区全部 Autopilot（触发方式、cron、启用状态、下次/上次运行）。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enabled": {"type": "boolean", "description": "可选启用状态过滤：true 只看启用，false 只看停用"},
+                    "trigger": {"type": "string", "description": "可选触发方式过滤：manual/cron/webhook/all"}
+                }
+            }
         },
         {
             "name": "teamai_autopilot_create",

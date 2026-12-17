@@ -387,6 +387,8 @@ pub struct Workbench {
     pub(crate) skills_source: Option<String>,
     pub(crate) skills_enabled: Option<bool>,
     pub(crate) agents_enabled: Option<bool>,
+    pub(crate) autopilots_enabled: Option<bool>,
+    pub(crate) autopilots_trigger: Option<String>,
     /// 设置页当前分区。
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
@@ -543,6 +545,8 @@ impl Workbench {
             skills_source: None,
             skills_enabled: None,
             agents_enabled: None,
+            autopilots_enabled: None,
+            autopilots_trigger: None,
             settings_tab: SettingsTab::General,
             manage: None,
         };
@@ -3602,6 +3606,25 @@ impl Workbench {
             .filter(|a| {
                 self.agents_enabled.is_none_or(|want| {
                     (a.status != teamai_core::agent::AgentStatus::Disabled) == want
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn visible_autopilots(&self) -> Vec<teamai_core::automation::Autopilot> {
+        self.autopilots
+            .iter()
+            .filter(|a| self.autopilots_enabled.is_none_or(|want| a.enabled == want))
+            .filter(|a| {
+                self.autopilots_trigger.as_ref().is_none_or(|trigger| {
+                    trigger == "all"
+                        || match trigger.as_str() {
+                            "manual" => a.trigger == teamai_core::automation::TriggerKind::Manual,
+                            "cron" => a.trigger == teamai_core::automation::TriggerKind::Cron,
+                            "webhook" => a.trigger == teamai_core::automation::TriggerKind::Webhook,
+                            _ => true,
+                        }
                 })
             })
             .cloned()

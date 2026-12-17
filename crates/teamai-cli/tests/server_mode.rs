@@ -462,7 +462,15 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["autopilot", "ls"], &mut runs, &mut ids);
+    take(backend, &["autopilot", "ls", "--disabled"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["autopilot", "ls", "--trigger", "cron"],
+        &mut runs,
+        &mut ids,
+    );
     take(backend, &["autopilot", "enable", "临时巡检改"], &mut runs, &mut ids);
+    take(backend, &["autopilot", "ls", "--enabled"], &mut runs, &mut ids);
     take(backend, &["autopilot", "rm", "临时巡检改"], &mut runs, &mut ids);
     take(backend, &["autopilot", "ls"], &mut runs, &mut ids);
     let auto_id = ids.last().cloned().unwrap_or_default();

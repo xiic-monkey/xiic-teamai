@@ -331,8 +331,34 @@ pub async fn sync_skills(
 
 // ---------------------------------------------------------------- Autopilot
 
-pub async fn list_autopilots(State(st): State<AppState>) -> Result<Json<Vec<Autopilot>>, ApiError> {
-    Ok(Json(st.team.autopilots()?))
+#[derive(Debug, Default, Deserialize)]
+pub struct AutopilotQuery {
+    /// 启用状态：true / false
+    pub enabled: Option<String>,
+    /// 触发方式：manual / cron / webhook / all
+    pub trigger: Option<String>,
+}
+
+pub async fn list_autopilots(
+    State(st): State<AppState>,
+    Query(q): Query<AutopilotQuery>,
+) -> Result<Json<Vec<Autopilot>>, ApiError> {
+    let enabled = match q.enabled.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "enabled" | "启用" => Some(true),
+            "false" | "0" | "no" | "disabled" | "停用" => Some(false),
+            other => {
+                return Err(ApiError::bad_request(format!(
+                    "enabled 应为 true/false：{other}"
+                )));
+            }
+        },
+    };
+    Ok(Json(
+        st.team
+            .autopilots_filtered(enabled, q.trigger.as_deref())?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]

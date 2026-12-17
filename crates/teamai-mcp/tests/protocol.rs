@@ -1098,6 +1098,30 @@ fn 自动驾驶管理工具() {
     let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
     assert_eq!(updated["name"], "每日巡检");
     assert_eq!(updated["enabled"], false);
+    let disabled = call(&server, "teamai_autopilot_list", json!({"enabled": false}));
+    let disabled: Value = serde_json::from_str(&text_of(&disabled)).unwrap();
+    assert_eq!(disabled["count"], 1);
+    let enabled = call(&server, "teamai_autopilot_list", json!({"enabled": true}));
+    let enabled: Value = serde_json::from_str(&text_of(&enabled)).unwrap();
+    assert_eq!(enabled["count"], 0);
+    let cron = call(&server, "teamai_autopilot_list", json!({"trigger": "cron"}));
+    let cron: Value = serde_json::from_str(&text_of(&cron)).unwrap();
+    assert_eq!(cron["count"], 1);
+    let webhook = call(
+        &server,
+        "teamai_autopilot_list",
+        json!({"trigger": "webhook"}),
+    );
+    let webhook: Value = serde_json::from_str(&text_of(&webhook)).unwrap();
+    assert_eq!(webhook["count"], 0);
+    let bad = call(&server, "teamai_autopilot_list", json!({"trigger": "bad"}));
+    assert_eq!(bad["isError"], true);
+    let bad_enabled = call(
+        &server,
+        "teamai_autopilot_list",
+        json!({"enabled": "maybe"}),
+    );
+    assert_eq!(bad_enabled["isError"], true);
 
     let disabled_fire = call(
         &server,

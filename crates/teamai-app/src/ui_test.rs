@@ -1102,6 +1102,44 @@ fn 智能体列表可按启用状态筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 设置页定时任务可按启用与触发方式筛选(cx: &mut TestAppContext) {
+    use teamai_core::automation::{Autopilot, TriggerKind};
+
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    team.create_autopilot(Autopilot::new(team.workspace().id, "手动巡检", "看看"))
+        .unwrap();
+    let mut cron = Autopilot::new(team.workspace().id, "定时巡检", "看看");
+    cron.trigger = TriggerKind::Cron;
+    cron.cron_expr = Some("0 9 * * *".into());
+    let cron = team.create_autopilot(cron).unwrap();
+    team.set_autopilot_enabled(cron.id, false).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Autopilots;
+            this.autopilots_enabled = None;
+            this.autopilots_trigger = None;
+            assert_eq!(this.visible_autopilots().len(), 2);
+            this.autopilots_enabled = Some(false);
+            let disabled = this.visible_autopilots();
+            assert_eq!(disabled.len(), 1);
+            assert_eq!(disabled[0].name, "定时巡检");
+            this.autopilots_enabled = None;
+            this.autopilots_trigger = Some("manual".into());
+            let manual = this.visible_autopilots();
+            assert_eq!(manual.len(), 1);
+            assert_eq!(manual[0].name, "手动巡检");
+            this.autopilots_trigger = Some("cron".into());
+            let cron_only = this.visible_autopilots();
+            assert_eq!(cron_only.len(), 1);
+            assert_eq!(cron_only[0].name, "定时巡检");
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 看板侧栏可按标签筛选任务(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let label = team.create_label("紧急", "#ff0000").unwrap();

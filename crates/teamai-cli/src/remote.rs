@@ -794,8 +794,23 @@ impl Remote {
         ))
     }
 
-    pub fn autopilots(&self) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
-        self.block(self.get("/api/autopilots"))
+    pub fn autopilots_filtered(
+        &self,
+        enabled: Option<bool>,
+        trigger: Option<&str>,
+    ) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
+        let fut = async {
+            let mut req = self.auth(self.client.get(self.url("/api/autopilots")));
+            if let Some(enabled) = enabled {
+                req = req.query(&[("enabled", if enabled { "true" } else { "false" })]);
+            }
+            if let Some(trigger) = trigger {
+                req = req.query(&[("trigger", trigger)]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn create_autopilot(

@@ -2328,7 +2328,14 @@ fn cmd_autopilot(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> Cli
             Ok(())
         }
         "ls" | "list" => {
-            let autos = ctx.autopilots()?;
+            let enabled = match (args.has("--enabled"), args.has("--disabled")) {
+                (true, true) => return Err("--enabled 与 --disabled 不能同时给".into()),
+                (true, false) => Some(true),
+                (false, true) => Some(false),
+                (false, false) => None,
+            };
+            let trigger = args.opt("--trigger");
+            let autos = ctx.autopilots_filtered(enabled, trigger.as_deref())?;
             if autos.is_empty() {
                 println!("（没有 Autopilot）");
             }
@@ -3137,7 +3144,7 @@ fn print_help() {
   autopilot new <名字> --prompt P [--cron "0 9 * * *" | --webhook] [--agent 名字] [--project 短码] [--squad 小队]
   autopilot edit <id|名字> [--name N] [--prompt P] [--cron C|none] [--webhook|--manual] [--project 短码|none] [--agent 名字|none] [--squad 小队|none] [--enable|--disable]
   autopilot rotate-secret <id|名字>   重新生成 webhook 触发密钥
-  autopilot ls | autopilot enable|disable <id|名字> | autopilot rm <id|名字> | autopilot fire <id> | autopilot fires <id> [--limit N]
+  autopilot ls [--enabled|--disabled] [--trigger manual|cron|webhook] | autopilot enable|disable <id|名字> | autopilot rm <id|名字> | autopilot fire <id> | autopilot fires <id> [--limit N]
   chat new <标题>
   chat ls
   chat send <会话id> <正文>

@@ -493,7 +493,36 @@ impl Team {
     }
 
     pub fn autopilots(&self) -> ServiceResult<Vec<Autopilot>> {
-        Ok(self.store.list_autopilots(self.workspace().id)?)
+        self.autopilots_filtered(None, None)
+    }
+
+    /// Autopilot 列表，可按启用状态与触发方式（manual / cron / webhook）过滤。
+    pub fn autopilots_filtered(
+        &self,
+        enabled: Option<bool>,
+        trigger: Option<&str>,
+    ) -> ServiceResult<Vec<Autopilot>> {
+        let mut autos = self.store.list_autopilots(self.workspace().id)?;
+        if let Some(enabled) = enabled {
+            autos.retain(|a| a.enabled == enabled);
+        }
+        if let Some(raw) = trigger.map(str::trim).filter(|s| !s.is_empty()) {
+            let want = match raw.to_ascii_lowercase().as_str() {
+                "all" | "*" | "全部" => None,
+                "manual" | "手动" => Some(teamai_core::automation::TriggerKind::Manual),
+                "cron" | "定时" => Some(teamai_core::automation::TriggerKind::Cron),
+                "webhook" | "钩子" => Some(teamai_core::automation::TriggerKind::Webhook),
+                other => {
+                    return Err(ServiceError::invalid(format!(
+                        "未知触发方式：{other}（支持 manual/cron/webhook）"
+                    )));
+                }
+            };
+            if let Some(want) = want {
+                autos.retain(|a| a.trigger == want);
+            }
+        }
+        Ok(autos)
     }
 
     pub fn integrations(&self) -> ServiceResult<Vec<Integration>> {

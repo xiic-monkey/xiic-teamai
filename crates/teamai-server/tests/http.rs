@@ -838,6 +838,31 @@ async fn 管理对象写接口() {
     let patched: Value = res.json().await.unwrap();
     assert_eq!(patched["name"], "巡检改");
     assert_eq!(patched["enabled"], false);
+    let disabled: Vec<Value> = s.json_get("/api/autopilots?enabled=false").await;
+    assert_eq!(disabled.len(), 1);
+    assert_eq!(disabled[0]["name"], "巡检改");
+    let enabled: Vec<Value> = s.json_get("/api/autopilots?enabled=true").await;
+    assert!(enabled.is_empty(), "{enabled:?}");
+    let manual: Vec<Value> = s.json_get("/api/autopilots?trigger=manual").await;
+    assert_eq!(manual.len(), 1);
+    let cron: Vec<Value> = s.json_get("/api/autopilots?trigger=cron").await;
+    assert!(cron.is_empty(), "{cron:?}");
+    let bad = s
+        .client
+        .get(format!("{}/api/autopilots?trigger=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    let bad_enabled = s
+        .client
+        .get(format!("{}/api/autopilots?enabled=maybe", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_enabled.status(), 400);
     assert_eq!(del(format!("/api/autopilots/{aid}")).send().await.unwrap().status(), 204);
 }
 

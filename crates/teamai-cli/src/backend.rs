@@ -754,9 +754,17 @@ impl Ctx {
     }
 
     pub fn autopilots(&self) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
+        self.autopilots_filtered(None, None)
+    }
+
+    pub fn autopilots_filtered(
+        &self,
+        enabled: Option<bool>,
+        trigger: Option<&str>,
+    ) -> CliResult<Vec<teamai_core::automation::Autopilot>> {
         match self {
-            Self::Local(t) => Ok(t.autopilots()?),
-            Self::Remote(r) => r.autopilots(),
+            Self::Local(t) => Ok(t.autopilots_filtered(enabled, trigger)?),
+            Self::Remote(r) => r.autopilots_filtered(enabled, trigger),
         }
     }
 
