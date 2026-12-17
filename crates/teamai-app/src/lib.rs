@@ -3454,13 +3454,25 @@ impl Workbench {
                     .and_then(|pid| self.projects.iter().find(|p| p.id == pid))
                     .map(|p| p.name.clone())
                     .unwrap_or_default();
+                let assignee_name = issue
+                    .assignee
+                    .and_then(|mid| self.members.iter().find(|m| m.id == mid))
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default();
+                let squad_name = issue
+                    .squad_id
+                    .and_then(|sid| self.squads.iter().find(|s| s.id == sid))
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default();
                 let hay = format!(
-                    "{} {} {} {} {}",
+                    "{} {} {} {} {} {} {}",
                     issue.title,
                     self.issue_key(issue),
                     issue.body,
                     label_names,
-                    project_name
+                    project_name,
+                    assignee_name,
+                    squad_name
                 )
                 .to_lowercase();
                 if !hay.contains(&q) {

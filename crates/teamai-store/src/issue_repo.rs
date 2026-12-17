@@ -647,7 +647,11 @@ fn issue_conditions(filter: &IssueFilter) -> String {
                          AND ((p.key || '-' || i.number) LIKE ? OR p.name LIKE ?))
               OR EXISTS (SELECT 1 FROM issue_labels il
                          JOIN labels lb ON lb.id = il.label_id
-                         WHERE il.issue_id = i.id AND lb.name LIKE ?))",
+                         WHERE il.issue_id = i.id AND lb.name LIKE ?)
+              OR EXISTS (SELECT 1 FROM members m
+                         WHERE m.id = i.assignee AND m.name LIKE ?)
+              OR EXISTS (SELECT 1 FROM squads sq
+                         WHERE sq.id = i.squad_id AND sq.name LIKE ?))",
         );
     }
     if filter.overdue {
@@ -712,6 +716,8 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     }
     if let Some(q) = &filter.search {
         let like = format!("%{q}%");
+        args.push(Value::Text(like.clone()));
+        args.push(Value::Text(like.clone()));
         args.push(Value::Text(like.clone()));
         args.push(Value::Text(like.clone()));
         args.push(Value::Text(like.clone()));

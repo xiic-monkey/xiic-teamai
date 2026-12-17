@@ -346,6 +346,55 @@ async fn 过滤与搜索按查询串生效() {
         .await;
     assert_eq!(by_project_name.len(), 1, "{by_project_name:?}");
     assert_eq!(by_project_name[0]["title"], "挂名项目任务");
+
+    let assignee = s
+        .team
+        .create_member(
+            "搜索小码",
+            None,
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let mut assigned = NewIssue::new("负责人搜索任务");
+    assigned.assignee = Some(assignee.id);
+    s.team.create_issue(assigned).unwrap();
+    let by_assignee: Vec<Value> = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("search", "搜索小码")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(by_assignee.len(), 1, "{by_assignee:?}");
+    assert_eq!(by_assignee[0]["title"], "负责人搜索任务");
+
+    let squad = s
+        .team
+        .create_squad(teamai_core::org::Squad::new(
+            s.team.workspace().id,
+            "搜索小队",
+        ))
+        .unwrap();
+    let mut in_squad = NewIssue::new("小队搜索任务");
+    in_squad.squad_id = Some(squad.id);
+    s.team.create_issue(in_squad).unwrap();
+    let by_squad: Vec<Value> = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("search", "搜索小队")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(by_squad.len(), 1, "{by_squad:?}");
+    assert_eq!(by_squad[0]["title"], "小队搜索任务");
 }
 
 // ---------------------------------------------------------------- 聊天
@@ -4819,6 +4868,29 @@ async fn 全局搜索接口() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["total"], 1, "{body}");
     assert_eq!(body["issues"][0]["issue"]["title"], "搜索项目任务");
+
+    let search_member = s
+        .team
+        .create_member(
+            "全局搜索成员",
+            None,
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let mut member_issue = NewIssue::new("成员搜索任务");
+    member_issue.assignee = Some(search_member.id);
+    s.team.create_issue(member_issue).unwrap();
+    let res = s
+        .client
+        .get(format!("{}/api/search", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("q", "全局搜索成员"), ("kind", "issues")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["total"], 1, "{body}");
+    assert_eq!(body["issues"][0]["issue"]["title"], "成员搜索任务");
 
     let res = s
         .client

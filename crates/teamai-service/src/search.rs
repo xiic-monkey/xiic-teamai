@@ -96,6 +96,8 @@ impl Team {
         let hit = |text: &str| text.to_lowercase().contains(&needle);
         let projects = self.projects()?;
         let labels = self.labels()?;
+        let members = self.members()?;
+        let squads = self.squads()?;
 
         let mut issues = Vec::new();
         let mut comments = Vec::new();
@@ -116,12 +118,22 @@ impl Team {
                     .find(|l| l.id == *id)
                     .is_some_and(|l| hit(&l.name))
             });
+            let assignee_hit = issue
+                .assignee
+                .and_then(|id| members.iter().find(|m| m.id == id))
+                .is_some_and(|m| hit(&m.name));
+            let squad_hit = issue
+                .squad_id
+                .and_then(|id| squads.iter().find(|s| s.id == id))
+                .is_some_and(|s| hit(&s.name));
             if issues.len() < limit
                 && (hit(&issue.title)
                     || hit(&issue.body)
                     || key_hit
                     || project_hit
-                    || label_hit)
+                    || label_hit
+                    || assignee_hit
+                    || squad_hit)
             {
                 issues.push(SearchIssueHit {
                     key: key.clone(),
