@@ -3512,6 +3512,14 @@ impl Workbench {
                 if self.team.open_blockers(issue.id).unwrap_or_default().is_empty() {
                     return false;
                 }
+            } else if f == "no_due" {
+                if issue.due_at.is_some() {
+                    return false;
+                }
+            } else if f == "no_estimate" {
+                if issue.estimate.is_some() {
+                    return false;
+                }
             }
         }
         true

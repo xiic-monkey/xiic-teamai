@@ -834,6 +834,28 @@ impl Workbench {
                     blocked,
                     cx,
                 ));
+                let no_due = self.issues.iter().filter(|i| i.due_at.is_none()).count() as i64;
+                view_rows.push(self.side_filter_row(
+                    p,
+                    "无截止日期",
+                    false,
+                    "no_due",
+                    no_due,
+                    cx,
+                ));
+                let no_estimate = self
+                    .issues
+                    .iter()
+                    .filter(|i| i.estimate.is_none())
+                    .count() as i64;
+                view_rows.push(self.side_filter_row(
+                    p,
+                    "无预估点数",
+                    false,
+                    "no_estimate",
+                    no_estimate,
+                    cx,
+                ));
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
                 let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();

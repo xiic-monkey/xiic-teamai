@@ -1336,6 +1336,31 @@ fn 看板侧栏可按被阻塞筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 看板侧栏可按无截止与无预估筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let mut full = NewIssue::new("有截止有预估");
+    full.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    full.estimate = Some(3);
+    let full = team.create_issue(full).unwrap();
+    let bare = team.create_issue(NewIssue::new("无截止无预估")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters.insert("no_due".into());
+            assert!(!this.is_visible(&full, cx));
+            assert!(this.is_visible(&bare, cx));
+            this.filters.clear();
+            this.filters.insert("no_estimate".into());
+            assert!(!this.is_visible(&full, cx));
+            assert!(this.is_visible(&bare, cx));
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 任务详情加载评审记录(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("待评审任务")).unwrap();

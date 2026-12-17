@@ -247,6 +247,12 @@ impl McpServer {
         if args.get("blocked").and_then(Value::as_bool) == Some(true) {
             filter.blocked = true;
         }
+        if args.get("no_due").and_then(Value::as_bool) == Some(true) {
+            filter.no_due = true;
+        }
+        if args.get("no_estimate").and_then(Value::as_bool) == Some(true) {
+            filter.no_estimate = true;
+        }
         if let Some(raw) = args.get("sort").and_then(Value::as_str) {
             filter.sort = teamai_store::IssueSort::parse(raw).ok_or_else(|| {
                 format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）")
@@ -3968,6 +3974,8 @@ fn tool_list() -> Value {
                     "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},
                     "unlabeled": {"type": "boolean", "description": "只看没有任何标签的任务"},
                     "blocked": {"type": "boolean", "description": "只看存在未完成阻塞任务的被阻塞任务"},
+                    "no_due": {"type": "boolean", "description": "只看没有截止日期的任务"},
+                    "no_estimate": {"type": "boolean", "description": "只看没有预估点数的任务"},
                     "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
                     "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）；none 只看未挂小队"},

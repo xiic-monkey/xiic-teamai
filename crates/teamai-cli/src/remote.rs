@@ -986,6 +986,12 @@ impl Remote {
         if filter.blocked {
             pairs.push(("blocked".into(), "1".into()));
         }
+        if filter.no_due {
+            pairs.push(("no_due".into(), "1".into()));
+        }
+        if filter.no_estimate {
+            pairs.push(("no_estimate".into(), "1".into()));
+        }
         if filter.sort != teamai_store::IssueSort::Board {
             pairs.push(("sort".into(), filter.sort.as_str().into()));
         }

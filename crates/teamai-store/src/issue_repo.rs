@@ -91,6 +91,10 @@ pub struct IssueFilter {
     pub overdue: bool,
     /// 只看存在未完成阻塞任务的被阻塞任务
     pub blocked: bool,
+    /// 只看没有截止日期的任务
+    pub no_due: bool,
+    /// 只看没有预估点数的任务
+    pub no_estimate: bool,
     /// 列表排序方式，默认看板顺序
     pub sort: IssueSort,
     pub limit: Option<usize>,
@@ -655,6 +659,12 @@ fn issue_conditions(filter: &IssueFilter) -> String {
                          WHERE rel.to_id = i.id AND rel.kind = 'blocks'
                            AND bst.category NOT IN ('done','cancelled'))",
         );
+    }
+    if filter.no_due {
+        sql.push_str(" AND i.due_at IS NULL");
+    }
+    if filter.no_estimate {
+        sql.push_str(" AND i.estimate IS NULL");
     }
     if filter.open_only {
         sql.push_str(" AND s.category NOT IN ('done','cancelled')");

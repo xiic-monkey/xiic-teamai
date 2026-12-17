@@ -2193,6 +2193,45 @@ async fn 任务列表支持筛选未挂小队() {
 }
 
 #[tokio::test]
+async fn 任务列表支持筛选无截止与无预估任务() {
+    let s = start("issue-no-due-estimate").await;
+    let mut full = NewIssue::new("有截止有预估");
+    full.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    full.estimate = Some(5);
+    s.team.create_issue(full).unwrap();
+    s.team
+        .create_issue(NewIssue::new("无截止无预估"))
+        .unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("no_due", "1")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "无截止无预估");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("no_estimate", "1")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "无截止无预估");
+}
+
+#[tokio::test]
 async fn 智能体列表支持按启用状态过滤() {
     let s = start("agent-enabled-filter").await;
     let active = s

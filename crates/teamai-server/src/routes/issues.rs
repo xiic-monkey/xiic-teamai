@@ -45,6 +45,10 @@ pub struct IssueQuery {
     pub overdue: Option<String>,
     /// 只看存在未完成阻塞任务的被阻塞任务
     pub blocked: Option<String>,
+    /// 只看没有截止日期的任务
+    pub no_due: Option<String>,
+    /// 只看没有预估点数的任务
+    pub no_estimate: Option<String>,
     /// 只看没有任何标签的任务
     pub unlabeled: Option<String>,
     /// 排序：board（默认）/ priority / due / created / updated
@@ -139,6 +143,8 @@ impl IssueQuery {
         filter.open_only = flag(self.open_only.as_deref());
         filter.overdue = flag(self.overdue.as_deref());
         filter.blocked = flag(self.blocked.as_deref());
+        filter.no_due = flag(self.no_due.as_deref());
+        filter.no_estimate = flag(self.no_estimate.as_deref());
         filter.unlabeled = flag(self.unlabeled.as_deref());
         if let Some(raw) = non_empty(&self.sort) {
             filter.sort = IssueSort::parse(raw).ok_or_else(|| {

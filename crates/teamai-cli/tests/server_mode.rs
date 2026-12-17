@@ -153,6 +153,8 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
 
     take(backend, &["issue", "new", "任务甲", "--body", "正文甲"], &mut runs, &mut ids);
     take(backend, &["issue", "ls"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--no-due"], &mut runs, &mut ids);
+    take(backend, &["issue", "ls", "--no-estimate"], &mut runs, &mut ids);
     take(backend, &["issue", "comment", "1", "评论乙"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "ls", "--priority", "high"], &mut runs, &mut ids);

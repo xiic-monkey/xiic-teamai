@@ -2409,6 +2409,24 @@ fn 状态列可修改名称颜色工具() {
 }
 
 #[test]
+fn 任务列表支持筛选无截止与无预估工具() {
+    let (team, server) = fixture("issue-no-due-estimate");
+    let mut full = teamai_service::NewIssue::new("有截止有预估");
+    full.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    full.estimate = Some(5);
+    team.create_issue(full).unwrap();
+    team.create_issue(teamai_service::NewIssue::new("无截止无预估"))
+        .unwrap();
+    for filter in [json!({"no_due": true}), json!({"no_estimate": true})] {
+        let listed = call(&server, "teamai_issue_list", filter);
+        assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+        let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["issues"][0]["title"], "无截止无预估");
+    }
+}
+
+#[test]
 fn 任务列表支持筛选被阻塞工具() {
     use teamai_core::issue::RelationKind;
 
