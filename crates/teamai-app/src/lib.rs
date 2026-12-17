@@ -1221,6 +1221,9 @@ impl Workbench {
     }
 
     fn open_thread(&mut self, id: ChatThreadId, cx: &mut Context<Self>) {
+        if self.active_thread != Some(id) {
+            self.chat_input = None;
+        }
         self.active_thread = Some(id);
         self.rename_thread_target = None;
         self.confirm_delete_thread = None;
@@ -1272,6 +1275,7 @@ impl Workbench {
                 }
                 if self.active_thread == Some(id) {
                     self.active_thread = None;
+                    self.chat_input = None;
                     self.chat_messages.clear();
                 }
                 self.say("会话已删除");
@@ -1315,6 +1319,7 @@ impl Workbench {
             let title = format!("会话 {}", teamai_core::time::humanize(now, now));
             match self.team.create_thread(title) {
                 Ok(t) => {
+                    self.chat_input = None;
                     self.active_thread = Some(t.id);
                     self.say("已建会话");
                 }
@@ -1323,6 +1328,7 @@ impl Workbench {
         } else {
             match self.team.create_thread(title) {
                 Ok(t) => {
+                    self.chat_input = None;
                     self.active_thread = Some(t.id);
                     self.say("已建会话");
                 }
@@ -1689,6 +1695,7 @@ impl Workbench {
                 self.logs.clear();
                 self.latest_run = None;
                 self.active_thread = None;
+                self.chat_input = None;
                 self.manage = None;
                 self.say(format!("已切换到工作区 {}（{}）", ws.name, ws.slug));
             }

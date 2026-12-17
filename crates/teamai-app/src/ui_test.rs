@@ -1618,6 +1618,41 @@ fn 切换任务会清空评论与评审草稿(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 切换会话会清空聊天草稿(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let first = team.create_thread("会话甲").unwrap();
+    let second = team.create_thread("会话乙").unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.view = View::Chat;
+            this.open_thread(first.id, cx);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let input = this.chat_input.clone().expect("聊天输入框");
+            input.update(cx, |state, cx| {
+                state.set_value("还没发的消息", window, cx);
+            });
+            this.open_thread(second.id, cx);
+            assert!(this.chat_input.is_none(), "切换会话后应丢弃聊天草稿");
+        });
+    });
+    重画(&mut vcx);
+    let value = vcx.update(|_, cx| {
+        wb.read(cx)
+            .chat_input
+            .clone()
+            .map(|s| s.read(cx).value().to_string())
+    });
+    assert_eq!(value.as_deref(), Some(""));
+}
+
+#[gpui_kit::test]
 fn 设置页用量展示按智能体与任务聚合(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     let issue = team.create_issue(NewIssue::new("用量任务")).unwrap();
