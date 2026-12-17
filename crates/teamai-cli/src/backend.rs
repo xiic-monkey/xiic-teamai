@@ -106,9 +106,17 @@ impl Ctx {
     }
 
     pub fn members(&self) -> CliResult<Vec<Member>> {
+        self.members_filtered(None, None)
+    }
+
+    pub fn members_filtered(
+        &self,
+        role: Option<&str>,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<Member>> {
         match self {
-            Self::Local(t) => Ok(t.members()?),
-            Self::Remote(r) => r.members(),
+            Self::Local(t) => Ok(t.members_filtered(role, kind)?),
+            Self::Remote(r) => r.members_filtered(role, kind),
         }
     }
 

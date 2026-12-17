@@ -1316,6 +1316,47 @@ fn 智能体管理工具() {
 }
 
 #[test]
+fn 成员列表支持按角色与类型过滤工具() {
+    let (team, server) = fixture("member-list-filter");
+    team.create_member(
+        "过滤访客",
+        Some("filter-viewer@example.com".into()),
+        teamai_core::org::Role::Viewer,
+    )
+    .unwrap();
+    team.create_agent(teamai_core::agent::Agent::new(
+        team.workspace().id,
+        "过滤智能体",
+        "mcode",
+    ))
+    .unwrap();
+    let viewers = call(
+        &server,
+        "teamai_member_list",
+        json!({"role": "viewer"}),
+    );
+    let viewers: Value = serde_json::from_str(&text_of(&viewers)).unwrap();
+    assert_eq!(viewers["count"], 1);
+    assert_eq!(viewers["members"][0]["name"], "过滤访客");
+    let agents = call(&server, "teamai_member_list", json!({"kind": "agent"}));
+    let agents: Value = serde_json::from_str(&text_of(&agents)).unwrap();
+    assert_eq!(agents["count"], 1);
+    assert_eq!(agents["members"][0]["name"], "过滤智能体");
+    let bad_role = call(
+        &server,
+        "teamai_member_list",
+        json!({"role": "bad"}),
+    );
+    assert_eq!(bad_role["isError"], true);
+    let bad_kind = call(
+        &server,
+        "teamai_member_list",
+        json!({"kind": "bad"}),
+    );
+    assert_eq!(bad_kind["isError"], true);
+}
+
+#[test]
 fn 成员与邀请管理工具() {
     let (_team, server) = fixture("member-invite-manage");
     let invited = call(

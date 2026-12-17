@@ -161,8 +161,22 @@ pub async fn move_state(
     Ok(Json(st.team.move_workflow_state(id, &req.direction)?))
 }
 
-pub async fn members(State(st): State<AppState>) -> Result<Json<Vec<Member>>, ApiError> {
-    Ok(Json(st.team.members()?))
+#[derive(Debug, Default, Deserialize)]
+pub struct MemberQuery {
+    /// 角色过滤：owner/admin/member/viewer/all
+    pub role: Option<String>,
+    /// 类型过滤：human/agent/all
+    pub kind: Option<String>,
+}
+
+pub async fn members(
+    State(st): State<AppState>,
+    Query(q): Query<MemberQuery>,
+) -> Result<Json<Vec<Member>>, ApiError> {
+    Ok(Json(
+        st.team
+            .members_filtered(q.role.as_deref(), q.kind.as_deref())?,
+    ))
 }
 
 pub async fn agents(

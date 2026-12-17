@@ -2457,6 +2457,69 @@ async fn 任务列表支持筛选无截止与无预估任务() {
 }
 
 #[tokio::test]
+async fn 成员列表支持按角色与类型过滤() {
+    let s = start("member-list-filter").await;
+    s.team
+        .create_member("过滤访客", None, teamai_core::org::Role::Viewer)
+        .unwrap();
+    s.team
+        .create_member("过滤管理员", None, teamai_core::org::Role::Admin)
+        .unwrap();
+    s.team
+        .create_agent(teamai_core::agent::Agent::new(
+            s.team.workspace().id,
+            "过滤智能体",
+            "mcode",
+        ))
+        .unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/members", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("role", "viewer")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["name"], "过滤访客");
+
+    let res = s
+        .client
+        .get(format!("{}/api/members", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("kind", "agent")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert!(
+        rows.iter().any(|m| m["name"] == "过滤智能体"),
+        "{body}"
+    );
+    let res = s
+        .client
+        .get(format!("{}/api/members?role=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    let res = s
+        .client
+        .get(format!("{}/api/members?kind=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 智能体列表支持按启用状态过滤() {
     let s = start("agent-enabled-filter").await;
     let active = s

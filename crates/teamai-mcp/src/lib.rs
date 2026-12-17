@@ -147,7 +147,7 @@ impl McpServer {
             "teamai_usage" => self.usage(),
             "teamai_usage_by_agent" => self.usage_by_agent(),
             "teamai_usage_by_issue" => self.usage_by_issue(args),
-            "teamai_member_list" => self.member_list(),
+            "teamai_member_list" => self.member_list(args),
             "teamai_member_create" => self.member_create(args),
             "teamai_member_update" => self.member_update(args),
             "teamai_member_delete" => self.member_delete(args),
@@ -1691,10 +1691,12 @@ impl McpServer {
         Ok(json!({ "count": rows.len(), "issues": rows }))
     }
 
-    fn member_list(&self) -> Result<Value, String> {
+    fn member_list(&self, args: &Value) -> Result<Value, String> {
+        let role = args.get("role").and_then(Value::as_str);
+        let kind = args.get("kind").and_then(Value::as_str);
         let rows: Vec<Value> = self
             .team
-            .members()
+            .members_filtered(role, kind)
             .map_err(|e| e.to_string())?
             .into_iter()
             .map(|m| {
@@ -4557,7 +4559,13 @@ fn tool_list() -> Value {
         {
             "name": "teamai_member_list",
             "description": "列出工作区成员（人类与智能体）及其角色、邮箱。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "role": {"type": "string", "description": "可选角色过滤：owner/admin/member/viewer/all"},
+                    "kind": {"type": "string", "description": "可选类型过滤：human/agent/all"}
+                }
+            }
         },
         {
             "name": "teamai_member_create",

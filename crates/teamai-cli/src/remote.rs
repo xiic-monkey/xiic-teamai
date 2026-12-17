@@ -156,8 +156,23 @@ impl Remote {
         ))
     }
 
-    pub fn members(&self) -> CliResult<Vec<Member>> {
-        self.block(self.get("/api/members"))
+    pub fn members_filtered(
+        &self,
+        role: Option<&str>,
+        kind: Option<&str>,
+    ) -> CliResult<Vec<Member>> {
+        let fut = async {
+            let mut req = self.auth(self.client.get(self.url("/api/members")));
+            if let Some(role) = role {
+                req = req.query(&[("role", role)]);
+            }
+            if let Some(kind) = kind {
+                req = req.query(&[("kind", kind)]);
+            }
+            let res = req.send().await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
     }
 
     pub fn create_member(

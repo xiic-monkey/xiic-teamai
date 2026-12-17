@@ -412,7 +412,49 @@ impl Team {
     }
 
     pub fn members(&self) -> ServiceResult<Vec<Member>> {
-        Ok(self.store.list_members(self.workspace().id)?)
+        self.members_filtered(None, None)
+    }
+
+    /// 成员列表，可按角色（owner/admin/member/viewer）与类型（human/agent）过滤。
+    pub fn members_filtered(
+        &self,
+        role: Option<&str>,
+        kind: Option<&str>,
+    ) -> ServiceResult<Vec<Member>> {
+        let mut list = self.store.list_members(self.workspace().id)?;
+        if let Some(raw) = role.map(str::trim).filter(|s| !s.is_empty()) {
+            let want = match raw.to_ascii_lowercase().as_str() {
+                "all" | "*" | "全部" => None,
+                "owner" | "所有者" => Some(teamai_core::org::Role::Owner),
+                "admin" | "管理员" => Some(teamai_core::org::Role::Admin),
+                "member" | "成员" => Some(teamai_core::org::Role::Member),
+                "viewer" | "只读" | "访客" => Some(teamai_core::org::Role::Viewer),
+                other => {
+                    return Err(ServiceError::invalid(format!(
+                        "未知成员角色：{other}（支持 owner/admin/member/viewer）"
+                    )));
+                }
+            };
+            if let Some(want) = want {
+                list.retain(|m| m.role == want);
+            }
+        }
+        if let Some(raw) = kind.map(str::trim).filter(|s| !s.is_empty()) {
+            let want_agent = match raw.to_ascii_lowercase().as_str() {
+                "all" | "*" | "全部" => None,
+                "human" | "人类" | "人" => Some(false),
+                "agent" | "智能体" => Some(true),
+                other => {
+                    return Err(ServiceError::invalid(format!(
+                        "未知成员类型：{other}（支持 human/agent/all）"
+                    )));
+                }
+            };
+            if let Some(want_agent) = want_agent {
+                list.retain(|m| m.is_agent() == want_agent);
+            }
+        }
+        Ok(list)
     }
 
     pub fn humans(&self) -> ServiceResult<Vec<Member>> {

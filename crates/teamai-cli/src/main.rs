@@ -1809,7 +1809,9 @@ fn cmd_member(ctx: &Ctx, raw: &[String]) -> CliResult {
     match sub {
         "ls" | "list" | "" => {
             let squads = ctx.squads()?;
-            for m in ctx.members()? {
+            let role = args.opt("--role");
+            let kind = args.opt("--kind");
+            for m in ctx.members_filtered(role.as_deref(), kind.as_deref())? {
                 let in_squads: Vec<String> = ctx
                     .squads_of_member(m.id)?
                     .into_iter()
@@ -3168,7 +3170,7 @@ fn print_help() {
   project doc-rm <文档id>
   project doc-sync <项目>            从仓库 .teamai/docs/*.md 同步项目文档
   project access <项目> | project grant <项目> <成员> <read|write|admin> | project revoke <项目> <成员>
-  member [ls]                     成员列表
+  member [ls] [--role 角色] [--kind human|agent]   成员列表
   member new <名字> [--email 邮箱] [--role member]
   member edit <成员id|名字> [--name 名字] [--email 邮箱] [--role 角色]
   member rm <成员id|名字>
