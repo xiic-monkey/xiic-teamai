@@ -95,6 +95,10 @@ pub struct IssueFilter {
     pub no_due: bool,
     /// 只看没有预估点数的任务
     pub no_estimate: bool,
+    /// 只看截止日期不早于该时间（毫秒）的任务
+    pub due_after: Option<i64>,
+    /// 只看截止日期不晚于该时间（毫秒）的任务
+    pub due_before: Option<i64>,
     /// 列表排序方式，默认看板顺序
     pub sort: IssueSort,
     pub limit: Option<usize>,
@@ -651,6 +655,12 @@ fn issue_conditions(filter: &IssueFilter) -> String {
             " AND i.due_at IS NOT NULL AND i.due_at < ? AND s.category NOT IN ('done','cancelled')",
         );
     }
+    if filter.due_after.is_some() {
+        sql.push_str(" AND i.due_at IS NOT NULL AND i.due_at >= ?");
+    }
+    if filter.due_before.is_some() {
+        sql.push_str(" AND i.due_at IS NOT NULL AND i.due_at <= ?");
+    }
     if filter.blocked {
         sql.push_str(
             " AND EXISTS (SELECT 1 FROM issue_relations rel
@@ -711,6 +721,12 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     }
     if filter.overdue {
         args.push(Value::Integer(teamai_core::time::now_ms()));
+    }
+    if let Some(ts) = filter.due_after {
+        args.push(Value::Integer(ts));
+    }
+    if let Some(ts) = filter.due_before {
+        args.push(Value::Integer(ts));
     }
     args
 }

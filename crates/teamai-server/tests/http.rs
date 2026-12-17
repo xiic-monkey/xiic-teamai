@@ -2259,6 +2259,67 @@ async fn 任务列表支持筛选未挂小队() {
 }
 
 #[tokio::test]
+async fn 任务列表支持按截止日期区间筛选() {
+    let s = start("issue-due-range").await;
+    let mut early = NewIssue::new("早截止");
+    early.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    s.team.create_issue(early).unwrap();
+    let mut late = NewIssue::new("晚截止");
+    late.due_at = Some(teamai_core::time::parse_date_ms("2030-02-01").unwrap());
+    s.team.create_issue(late).unwrap();
+    s.team.create_issue(NewIssue::new("无截止")).unwrap();
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("due_before", "2030-01-15")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "早截止");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("due_after", "2030-01-15")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "晚截止");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("due_after", "2030-01-01"), ("due_before", "2030-01-01")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    let rows = body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["title"], "早截止");
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues?due_before=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}
+
+#[tokio::test]
 async fn 任务列表支持筛选无截止与无预估任务() {
     let s = start("issue-no-due-estimate").await;
     let mut full = NewIssue::new("有截止有预估");

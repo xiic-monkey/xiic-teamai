@@ -253,6 +253,8 @@ impl McpServer {
         if args.get("no_estimate").and_then(Value::as_bool) == Some(true) {
             filter.no_estimate = true;
         }
+        filter.due_after = parse_due_bound_arg(args, "due_after")?;
+        filter.due_before = parse_due_bound_arg(args, "due_before")?;
         if let Some(raw) = args.get("sort").and_then(Value::as_str) {
             filter.sort = teamai_store::IssueSort::parse(raw).ok_or_else(|| {
                 format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）")
@@ -3925,6 +3927,28 @@ fn parse_filter_enabled(value: Option<&Value>) -> Result<Option<bool>, String> {
     }
 }
 
+fn parse_due_bound_arg(args: &Value, key: &str) -> Result<Option<i64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => Ok(Some(
+            n.as_i64().ok_or_else(|| format!("{key} 必须是整数毫秒时间戳"))?,
+        )),
+        Some(Value::String(raw)) => {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                return Ok(None);
+            }
+            if let Ok(ms) = raw.parse::<i64>() {
+                return Ok(Some(ms));
+            }
+            teamai_core::time::parse_date_ms(raw).map(Some).ok_or_else(|| {
+                format!("{key} 日期格式应为 YYYY-MM-DD：{raw}")
+            })
+        }
+        _ => Err(format!("{key} 必须是 YYYY-MM-DD、毫秒时间戳或 null")),
+    }
+}
+
 fn parse_category(text: &str) -> Option<StateCategory> {
     let t = text.trim().to_ascii_lowercase();
     Some(match t.as_str() {
@@ -3994,6 +4018,8 @@ fn tool_list() -> Value {
                     "blocked": {"type": "boolean", "description": "只看存在未完成阻塞任务的被阻塞任务"},
                     "no_due": {"type": "boolean", "description": "只看没有截止日期的任务"},
                     "no_estimate": {"type": "boolean", "description": "只看没有预估点数的任务"},
+                    "due_after": {"type": "string", "description": "截止日期不早于该日期（YYYY-MM-DD）或毫秒时间戳"},
+                    "due_before": {"type": "string", "description": "截止日期不晚于该日期（YYYY-MM-DD）或毫秒时间戳"},
                     "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
                     "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）；none 只看未挂小队"},

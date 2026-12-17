@@ -2486,6 +2486,41 @@ fn 状态列可修改名称颜色工具() {
 }
 
 #[test]
+fn 任务列表支持按截止日期区间筛选工具() {
+    let (team, server) = fixture("issue-due-range");
+    let mut early = teamai_service::NewIssue::new("早截止");
+    early.due_at = Some(teamai_core::time::parse_date_ms("2030-01-01").unwrap());
+    team.create_issue(early).unwrap();
+    let mut late = teamai_service::NewIssue::new("晚截止");
+    late.due_at = Some(teamai_core::time::parse_date_ms("2030-02-01").unwrap());
+    team.create_issue(late).unwrap();
+    team.create_issue(teamai_service::NewIssue::new("无截止"))
+        .unwrap();
+    let before = call(
+        &server,
+        "teamai_issue_list",
+        json!({"due_before": "2030-01-15"}),
+    );
+    let before: Value = serde_json::from_str(&text_of(&before)).unwrap();
+    assert_eq!(before["count"], 1);
+    assert_eq!(before["issues"][0]["title"], "早截止");
+    let after = call(
+        &server,
+        "teamai_issue_list",
+        json!({"due_after": "2030-01-15"}),
+    );
+    let after: Value = serde_json::from_str(&text_of(&after)).unwrap();
+    assert_eq!(after["count"], 1);
+    assert_eq!(after["issues"][0]["title"], "晚截止");
+    let bad = call(
+        &server,
+        "teamai_issue_list",
+        json!({"due_before": "bad"}),
+    );
+    assert_eq!(bad["isError"], true);
+}
+
+#[test]
 fn 任务列表支持筛选无截止与无预估工具() {
     let (team, server) = fixture("issue-no-due-estimate");
     let mut full = teamai_service::NewIssue::new("有截止有预估");

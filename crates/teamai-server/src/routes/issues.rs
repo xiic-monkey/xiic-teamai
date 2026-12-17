@@ -49,6 +49,10 @@ pub struct IssueQuery {
     pub no_due: Option<String>,
     /// 只看没有预估点数的任务
     pub no_estimate: Option<String>,
+    /// 截止日期下限（YYYY-MM-DD 或毫秒时间戳）
+    pub due_after: Option<String>,
+    /// 截止日期上限（YYYY-MM-DD 或毫秒时间戳）
+    pub due_before: Option<String>,
     /// 只看没有任何标签的任务
     pub unlabeled: Option<String>,
     /// 排序：board（默认）/ priority / due / created / updated
@@ -145,6 +149,8 @@ impl IssueQuery {
         filter.blocked = flag(self.blocked.as_deref());
         filter.no_due = flag(self.no_due.as_deref());
         filter.no_estimate = flag(self.no_estimate.as_deref());
+        filter.due_after = parse_due_bound(self.due_after.as_deref(), "due_after")?;
+        filter.due_before = parse_due_bound(self.due_before.as_deref(), "due_before")?;
         filter.unlabeled = flag(self.unlabeled.as_deref());
         if let Some(raw) = non_empty(&self.sort) {
             filter.sort = IssueSort::parse(raw).ok_or_else(|| {
@@ -186,6 +192,18 @@ fn resolve_issue(team: &teamai_service::Team, raw: &str) -> Result<IssueId, ApiE
     team.issue_by_key(raw)?
         .map(|i| i.id)
         .ok_or_else(|| ApiError::bad_request(format!("找不到任务：{raw}")))
+}
+
+fn parse_due_bound(raw: Option<&str>, name: &str) -> Result<Option<i64>, ApiError> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if let Ok(ms) = raw.parse::<i64>() {
+        return Ok(Some(ms));
+    }
+    teamai_core::time::parse_date_ms(raw)
+        .map(Some)
+        .ok_or_else(|| ApiError::bad_request(format!("{name} 日期格式应为 YYYY-MM-DD：{raw}")))
 }
 
 fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<StateId, ApiError> {

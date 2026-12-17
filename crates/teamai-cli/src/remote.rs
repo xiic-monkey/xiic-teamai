@@ -992,6 +992,12 @@ impl Remote {
         if filter.no_estimate {
             pairs.push(("no_estimate".into(), "1".into()));
         }
+        if let Some(ts) = filter.due_after {
+            pairs.push(("due_after".into(), ts.to_string()));
+        }
+        if let Some(ts) = filter.due_before {
+            pairs.push(("due_before".into(), ts.to_string()));
+        }
         if filter.sort != teamai_store::IssueSort::Board {
             pairs.push(("sort".into(), filter.sort.as_str().into()));
         }
