@@ -2366,6 +2366,55 @@ async fn 任务列表支持按截止日期区间筛选() {
         .await
         .unwrap();
     assert_eq!(res.status(), 400);
+
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("created_before", "2100-01-01")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body.as_array().unwrap().len(), 3, "{body}");
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("created_after", "2100-01-01")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert!(body.as_array().unwrap().is_empty(), "{body}");
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("updated_after", "2000-01-01")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body.as_array().unwrap().len(), 3, "{body}");
+    let res = s
+        .client
+        .get(format!("{}/api/issues", s.base))
+        .bearer_auth(TOKEN)
+        .query(&[("updated_before", "2000-01-01")])
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert!(body.as_array().unwrap().is_empty(), "{body}");
+    let res = s
+        .client
+        .get(format!("{}/api/issues?created_after=bad", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
 }
 
 #[tokio::test]

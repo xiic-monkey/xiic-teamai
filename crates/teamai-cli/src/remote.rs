@@ -998,6 +998,18 @@ impl Remote {
         if let Some(ts) = filter.due_before {
             pairs.push(("due_before".into(), ts.to_string()));
         }
+        if let Some(ts) = filter.created_after {
+            pairs.push(("created_after".into(), ts.to_string()));
+        }
+        if let Some(ts) = filter.created_before {
+            pairs.push(("created_before".into(), ts.to_string()));
+        }
+        if let Some(ts) = filter.updated_after {
+            pairs.push(("updated_after".into(), ts.to_string()));
+        }
+        if let Some(ts) = filter.updated_before {
+            pairs.push(("updated_before".into(), ts.to_string()));
+        }
         if filter.sort != teamai_store::IssueSort::Board {
             pairs.push(("sort".into(), filter.sort.as_str().into()));
         }

@@ -2518,6 +2518,26 @@ fn 任务列表支持按截止日期区间筛选工具() {
         json!({"due_before": "bad"}),
     );
     assert_eq!(bad["isError"], true);
+    let all = call(
+        &server,
+        "teamai_issue_list",
+        json!({"created_before": "2100-01-01"}),
+    );
+    let all: Value = serde_json::from_str(&text_of(&all)).unwrap();
+    assert_eq!(all["count"], 3);
+    let none = call(
+        &server,
+        "teamai_issue_list",
+        json!({"updated_before": "2000-01-01"}),
+    );
+    let none: Value = serde_json::from_str(&text_of(&none)).unwrap();
+    assert_eq!(none["count"], 0);
+    let bad_created = call(
+        &server,
+        "teamai_issue_list",
+        json!({"created_after": "bad"}),
+    );
+    assert_eq!(bad_created["isError"], true);
 }
 
 #[test]

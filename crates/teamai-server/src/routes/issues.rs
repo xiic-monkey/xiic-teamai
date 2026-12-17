@@ -53,6 +53,14 @@ pub struct IssueQuery {
     pub due_after: Option<String>,
     /// 截止日期上限（YYYY-MM-DD 或毫秒时间戳）
     pub due_before: Option<String>,
+    /// 创建时间下限（YYYY-MM-DD 或毫秒时间戳）
+    pub created_after: Option<String>,
+    /// 创建时间上限（YYYY-MM-DD 或毫秒时间戳）
+    pub created_before: Option<String>,
+    /// 更新时间下限（YYYY-MM-DD 或毫秒时间戳）
+    pub updated_after: Option<String>,
+    /// 更新时间上限（YYYY-MM-DD 或毫秒时间戳）
+    pub updated_before: Option<String>,
     /// 只看没有任何标签的任务
     pub unlabeled: Option<String>,
     /// 排序：board（默认）/ priority / due / created / updated
@@ -149,8 +157,16 @@ impl IssueQuery {
         filter.blocked = flag(self.blocked.as_deref());
         filter.no_due = flag(self.no_due.as_deref());
         filter.no_estimate = flag(self.no_estimate.as_deref());
-        filter.due_after = parse_due_bound(self.due_after.as_deref(), "due_after")?;
-        filter.due_before = parse_due_bound(self.due_before.as_deref(), "due_before")?;
+        filter.due_after = parse_time_bound(self.due_after.as_deref(), "due_after")?;
+        filter.due_before = parse_time_bound(self.due_before.as_deref(), "due_before")?;
+        filter.created_after =
+            parse_time_bound(self.created_after.as_deref(), "created_after")?;
+        filter.created_before =
+            parse_time_bound(self.created_before.as_deref(), "created_before")?;
+        filter.updated_after =
+            parse_time_bound(self.updated_after.as_deref(), "updated_after")?;
+        filter.updated_before =
+            parse_time_bound(self.updated_before.as_deref(), "updated_before")?;
         filter.unlabeled = flag(self.unlabeled.as_deref());
         if let Some(raw) = non_empty(&self.sort) {
             filter.sort = IssueSort::parse(raw).ok_or_else(|| {
@@ -194,7 +210,7 @@ fn resolve_issue(team: &teamai_service::Team, raw: &str) -> Result<IssueId, ApiE
         .ok_or_else(|| ApiError::bad_request(format!("找不到任务：{raw}")))
 }
 
-fn parse_due_bound(raw: Option<&str>, name: &str) -> Result<Option<i64>, ApiError> {
+fn parse_time_bound(raw: Option<&str>, name: &str) -> Result<Option<i64>, ApiError> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };

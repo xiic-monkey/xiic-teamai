@@ -462,6 +462,22 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                     .opt("--due-before")
                     .map(|raw| parse_due_bound(&raw, "--due-before"))
                     .transpose()?,
+                created_after: args
+                    .opt("--created-after")
+                    .map(|raw| parse_due_bound(&raw, "--created-after"))
+                    .transpose()?,
+                created_before: args
+                    .opt("--created-before")
+                    .map(|raw| parse_due_bound(&raw, "--created-before"))
+                    .transpose()?,
+                updated_after: args
+                    .opt("--updated-after")
+                    .map(|raw| parse_due_bound(&raw, "--updated-after"))
+                    .transpose()?,
+                updated_before: args
+                    .opt("--updated-before")
+                    .map(|raw| parse_due_bound(&raw, "--updated-before"))
+                    .transpose()?,
                 unlabeled: args.has("--unlabeled"),
                 state_ids: match args.opt("--state") {
                     Some(raw) => raw
@@ -3111,7 +3127,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
-  issue ls [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
+  issue ls [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <列名|类别|状态id>

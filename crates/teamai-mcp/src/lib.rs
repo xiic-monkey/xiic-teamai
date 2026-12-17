@@ -255,6 +255,10 @@ impl McpServer {
         }
         filter.due_after = parse_due_bound_arg(args, "due_after")?;
         filter.due_before = parse_due_bound_arg(args, "due_before")?;
+        filter.created_after = parse_due_bound_arg(args, "created_after")?;
+        filter.created_before = parse_due_bound_arg(args, "created_before")?;
+        filter.updated_after = parse_due_bound_arg(args, "updated_after")?;
+        filter.updated_before = parse_due_bound_arg(args, "updated_before")?;
         if let Some(raw) = args.get("sort").and_then(Value::as_str) {
             filter.sort = teamai_store::IssueSort::parse(raw).ok_or_else(|| {
                 format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）")
@@ -4020,6 +4024,10 @@ fn tool_list() -> Value {
                     "no_estimate": {"type": "boolean", "description": "只看没有预估点数的任务"},
                     "due_after": {"type": "string", "description": "截止日期不早于该日期（YYYY-MM-DD）或毫秒时间戳"},
                     "due_before": {"type": "string", "description": "截止日期不晚于该日期（YYYY-MM-DD）或毫秒时间戳"},
+                    "created_after": {"type": "string", "description": "创建时间不早于该日期（YYYY-MM-DD）或毫秒时间戳"},
+                    "created_before": {"type": "string", "description": "创建时间不晚于该日期（YYYY-MM-DD）或毫秒时间戳"},
+                    "updated_after": {"type": "string", "description": "更新时间不早于该日期（YYYY-MM-DD）或毫秒时间戳"},
+                    "updated_before": {"type": "string", "description": "更新时间不晚于该日期（YYYY-MM-DD）或毫秒时间戳"},
                     "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
                     "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）；none 只看未挂小队"},
