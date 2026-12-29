@@ -88,6 +88,9 @@ pub struct Run {
     pub ended_at: Option<i64>,
     /// 最后一次心跳时间。执行中的 agent 定期续约；超时未续约即判定失联。
     pub heartbeat_at: Option<i64>,
+    /// ACP 会话编号。后续同一任务、同一智能体的运行会尝试续接它。
+    #[serde(default)]
+    pub session_id: Option<String>,
     pub usage: Usage,
     pub error: Option<String>,
 }
@@ -107,6 +110,7 @@ impl Run {
             started_at: now_ms(),
             ended_at: None,
             heartbeat_at: None,
+            session_id: None,
             usage: Usage::default(),
             error: None,
         }

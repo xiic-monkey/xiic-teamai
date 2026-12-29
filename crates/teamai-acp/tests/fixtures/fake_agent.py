@@ -25,6 +25,7 @@ def send(obj):
 
 def main():
     prompt_id = None
+    session_id = SESSION_ID
     while True:
         line = sys.stdin.readline()
         if not line:
@@ -37,14 +38,32 @@ def main():
         method = msg.get("method")
 
         if method == "initialize":
+            capabilities = (
+                {}
+                if os.environ.get("FAKE_AGENT_NO_LOAD")
+                else {"loadSession": True}
+            )
             send({"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": 1,
-                "agentCapabilities": {},
+                "agentCapabilities": capabilities,
                 "authMethods": [],
             }})
         elif method == "session/new":
-            send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": SESSION_ID}})
+            session_id = SESSION_ID
+            send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": session_id}})
+        elif method == "session/load":
+            session_id = msg.get("params", {}).get("sessionId") or SESSION_ID
+            out = os.environ.get("FAKE_AGENT_LOAD_OUT")
+            if out:
+                with open(out, "w") as f:
+                    f.write(str(session_id))
+            send({"jsonrpc": "2.0", "id": mid, "result": {}})
         elif method == "session/prompt":
+            prompt_session = msg.get("params", {}).get("sessionId")
+            session_out = os.environ.get("FAKE_AGENT_SESSION_OUT")
+            if session_out:
+                with open(session_out, "w") as f:
+                    f.write(str(prompt_session))
             prompt_out = os.environ.get("FAKE_AGENT_PROMPT_OUT")
             if prompt_out:
                 with open(prompt_out, "w") as f:
@@ -58,7 +77,7 @@ def main():
             prompt_id = mid
             send({"jsonrpc": "2.0", "id": PERM_ID, "method": "session/request_permission",
                   "params": {
-                      "sessionId": SESSION_ID,
+                      "sessionId": session_id,
                       "toolCall": {
                           "toolCallId": "tc-1",
                           "title": "写入 perm.txt",

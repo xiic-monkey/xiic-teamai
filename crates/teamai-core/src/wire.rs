@@ -97,6 +97,9 @@ pub struct RunRequest {
     /// 单次运行的最长时长（秒）。0 表示不限制。
     #[serde(default = "default_run_timeout_secs")]
     pub run_timeout_secs: u64,
+    /// 上一次运行留下的 ACP 会话编号；有就尝试续接。
+    #[serde(default)]
+    pub resume_session: Option<String>,
 }
 
 fn default_run_timeout_secs() -> u64 {

@@ -13,7 +13,7 @@ use teamai_core::ids::{AgentId, IssueId, MemberId, ReviewId, RunId, RuntimeId, W
 use teamai_core::usage::Usage;
 
 const RUN_COLS: &str = "id,workspace_id,issue_id,agent_id,runtime_id,status,attempt,\
-workspace_path,branch,started_at,ended_at,heartbeat_at,usage,error";
+workspace_path,branch,started_at,ended_at,heartbeat_at,session_id,usage,error";
 const REVIEW_COLS: &str = "id,issue_id,run_id,reviewer,verdict,body,created_at";
 
 impl Store {
@@ -23,8 +23,8 @@ impl Store {
         self.db().execute(
             "INSERT INTO runs
              (id,workspace_id,issue_id,agent_id,runtime_id,status,attempt,workspace_path,branch,
-              started_at,ended_at,heartbeat_at,usage,error)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+              started_at,ended_at,heartbeat_at,session_id,usage,error)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
             params![
                 r.id.to_string(),
                 r.workspace_id.to_string(),
@@ -38,6 +38,7 @@ impl Store {
                 r.started_at,
                 r.ended_at,
                 r.heartbeat_at,
+                r.session_id,
                 write_json(&r.usage)?,
                 r.error,
             ],
@@ -48,7 +49,7 @@ impl Store {
     pub fn update_run(&self, r: &Run) -> StoreResult<()> {
         self.db().execute(
             "UPDATE runs SET runtime_id=?2, status=?3, attempt=?4, workspace_path=?5, branch=?6,
-                ended_at=?7, heartbeat_at=?8, usage=?9, error=?10 WHERE id=?1",
+                ended_at=?7, heartbeat_at=?8, session_id=?9, usage=?10, error=?11 WHERE id=?1",
             params![
                 r.id.to_string(),
                 r.runtime_id.map(|x| x.to_string()),
@@ -58,6 +59,7 @@ impl Store {
                 r.branch,
                 r.ended_at,
                 r.heartbeat_at,
+                r.session_id,
                 write_json(&r.usage)?,
                 r.error,
             ],
@@ -380,8 +382,9 @@ fn row_to_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
         started_at: row.get(9)?,
         ended_at: row.get(10)?,
         heartbeat_at: row.get(11)?,
-        usage: read_json::<Usage>(&row.get::<_, String>(12)?, 12)?,
-        error: row.get(13)?,
+        session_id: row.get(12)?,
+        usage: read_json::<Usage>(&row.get::<_, String>(13)?, 13)?,
+        error: row.get(14)?,
     })
 }
 

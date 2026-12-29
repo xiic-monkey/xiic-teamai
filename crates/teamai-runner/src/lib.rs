@@ -72,6 +72,8 @@ pub struct RunSpec {
     ///
     /// `None` 表示不限制，通常留给测试或显式关掉超时的场景。
     pub run_timeout: Option<Duration>,
+    /// 上一次同一任务、同一智能体留下的 ACP 会话编号；有就尝试续接。
+    pub resume_session: Option<String>,
     /// 取消信号。`None` 表示这次运行不可取消。
     ///
     /// 用 watch 而不是 abort：abort 会打断 await 点，ACP 子进程的
@@ -156,7 +158,12 @@ impl Runner {
             .run_timeout
             .map(|limit| tokio::time::Instant::now() + limit);
 
-        let start = teamai_acp::start(spec.provider, cwd, prompt);
+        let start = teamai_acp::start_with_session(
+            spec.provider,
+            cwd,
+            prompt,
+            spec.resume_session.clone(),
+        );
         tokio::pin!(start);
         let mut session = tokio::select! {
             res = &mut start => match res {
@@ -220,6 +227,22 @@ impl Runner {
             tokio::select! {
                 Some(ev) = session.events.recv() => {
                     match ev {
+                        AcpEvent::SessionStarted { session_id: sid, resumed } => {
+                            run.session_id = Some(sid);
+                            self.store.update_run(&run)?;
+                            if resumed {
+                                self.emit(
+                                    DomainEvent::new(
+                                        spec.workspace_id,
+                                        EventKind::System {
+                                            message: "已续接上一次的 Agent 会话".into(),
+                                        },
+                                    )
+                                    .with_issue(spec.issue_id)
+                                    .with_run(run.id),
+                                )?;
+                            }
+                        }
                         AcpEvent::Output { text } => {
                             buf.push_str(&text);
                             if buf.chars().count() >= FLUSH_CHARS {
@@ -451,6 +474,7 @@ impl Runner {
                             } else {
                                 stop_reason
                             };
+                            run.session_id = Some(outcome.session_id);
                             return self.finish(run, usage, &reason, worktree.as_ref(), None);
                         }
                         Ok(Err(e)) => {
@@ -752,6 +776,7 @@ mod tests {
             worktree_root: PathBuf::from("/tmp/wt"),
             permission_timeout: Duration::from_secs(1),
             run_timeout: None,
+            resume_session: None,
             cancel: None,
         }
     }

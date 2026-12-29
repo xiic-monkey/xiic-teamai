@@ -8,10 +8,10 @@
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, InitializeRequest, NewSessionRequest, PermissionOptionKind as AcpPermissionKind,
-    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionNotification, SessionUpdate, StopReason, TextContent,
-    ToolCallStatus, UsageUpdate,
+    ContentBlock, InitializeRequest, LoadSessionRequest, NewSessionRequest,
+    PermissionOptionKind as AcpPermissionKind, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
+    SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallStatus, UsageUpdate,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent};
 use std::path::PathBuf;
@@ -126,6 +126,8 @@ impl ProviderSpec {
 /// Agent 侧产生的事件（已从 ACP 的 wire 结构里归一化）。
 #[derive(Debug, Clone)]
 pub enum AcpEvent {
+    /// ACP 会话已经建好或续接成功。发出后上层就能持久化 session ID。
+    SessionStarted { session_id: String, resumed: bool },
     /// Agent 回复的文本片段
     Output { text: String },
     /// Agent 的思考片段
@@ -300,6 +302,18 @@ pub struct AcpSession {
 /// - `permissions` 流出权限请求，**必须**逐个 `decide`，否则 Agent 挂起；
 /// - `done` 等待最终结果。
 pub async fn start(spec: ProviderSpec, cwd: PathBuf, prompt: String) -> AcpResult<AcpSession> {
+    start_with_session(spec, cwd, prompt, None).await
+}
+
+/// 与 [`start`] 相同，但可以尝试续接一个已有的 ACP 会话。
+///
+/// Agent 不声明 `loadSession` 或续接失败时会自动新建会话，不阻断运行。
+pub async fn start_with_session(
+    spec: ProviderSpec,
+    cwd: PathBuf,
+    prompt: String,
+    resume_session: Option<String>,
+) -> AcpResult<AcpSession> {
     let agent = build_agent(&spec)?;
 
     let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -396,23 +410,43 @@ pub async fn start(spec: ProviderSpec, cwd: PathBuf, prompt: String) -> AcpResul
                 agent_client_protocol::on_receive_request!(),
             )
             .connect_with(agent, async move |connection: ConnectionTo<Agent>| {
-                let _init = connection
+                let init = connection
                     .send_request(InitializeRequest::new(ProtocolVersion::V1))
                     .block_task()
                     .await
                     .map_err(agent_client_protocol::Error::into_internal_error)?;
 
-                let session = connection
-                    .send_request(NewSessionRequest::new(cwd))
-                    .block_task()
-                    .await
-                    .map_err(agent_client_protocol::Error::into_internal_error)?;
-
-                let session_id = session.session_id.to_string();
+                let mut resumed = false;
+                let session_id = 'session: {
+                    if let Some(loaded) = resume_session.as_deref()
+                        && init.agent_capabilities.load_session
+                        && connection
+                            .send_request(LoadSessionRequest::new(
+                                loaded.to_string(),
+                                cwd.clone(),
+                            ))
+                            .block_task()
+                            .await
+                            .is_ok()
+                    {
+                        resumed = true;
+                        break 'session loaded.to_string();
+                    }
+                    let session = connection
+                        .send_request(NewSessionRequest::new(cwd))
+                        .block_task()
+                        .await
+                        .map_err(agent_client_protocol::Error::into_internal_error)?;
+                    session.session_id.to_string()
+                };
+                let _ = tx_events.send(AcpEvent::SessionStarted {
+                    session_id: session_id.clone(),
+                    resumed,
+                });
 
                 let response = connection
                     .send_request(PromptRequest::new(
-                        session.session_id.clone(),
+                        session_id.clone(),
                         vec![ContentBlock::Text(TextContent::new(prompt))],
                     ))
                     .block_task()

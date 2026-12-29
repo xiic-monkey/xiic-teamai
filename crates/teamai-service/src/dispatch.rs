@@ -414,6 +414,7 @@ impl Team {
 
         // 交接评论与技能片段：远程派发用的是同一份素材，见 `remote.rs`
         let (handoff, skills, docs) = self.prompt_context(&issue)?;
+        let resume_session = self.resume_session_for(run.issue_id, run.agent_id, run.id)?;
 
         Ok(RunSpec {
             run_id: run.id,
@@ -432,8 +433,24 @@ impl Team {
             worktree_root: self.worktree_root().to_path_buf(),
             permission_timeout: self.permission_timeout(),
             run_timeout: Some(self.run_timeout()),
+            resume_session,
             cancel: Some(cancel),
         })
+    }
+
+    /// 最近一次同一任务、同一智能体留下的 ACP 会话编号。调用方按需尝试续接。
+    pub(crate) fn resume_session_for(
+        &self,
+        issue_id: IssueId,
+        agent_id: AgentId,
+        exclude_run: RunId,
+    ) -> ServiceResult<Option<String>> {
+        Ok(self
+            .store()
+            .list_runs(issue_id, 50)?
+            .into_iter()
+            .find(|r| r.id != exclude_run && r.agent_id == agent_id && r.session_id.is_some())
+            .and_then(|r| r.session_id))
     }
 
     /// 启用的技能渲染成提示词片段。

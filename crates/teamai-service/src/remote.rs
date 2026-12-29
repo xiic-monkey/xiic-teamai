@@ -160,6 +160,7 @@ impl Team {
         self.store().set_agent_status(agent_id, AgentStatus::Busy)?;
 
         let (handoff, skills, docs) = self.prompt_context(&issue)?;
+        let resume_session = self.resume_session_for(issue_id, agent_id, run.id)?;
         Ok(RunRequest {
             run_id: run.id,
             workspace_id: self.workspace().id,
@@ -176,6 +177,7 @@ impl Team {
             provider: agent.provider.clone(),
             permission_timeout_secs: self.permission_timeout().as_secs(),
             run_timeout_secs: self.run_timeout().as_secs(),
+            resume_session,
         })
     }
 

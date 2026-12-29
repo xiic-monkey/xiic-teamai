@@ -101,6 +101,7 @@ fn setup(name: &str, provider: ProviderSpec, timeout: Duration) -> Fixture {
         worktree_root: worktrees,
         permission_timeout: timeout,
         run_timeout: None,
+        resume_session: None,
         cancel: None,
     };
     Fixture { store, spec }
@@ -148,6 +149,11 @@ async fn 批准后_agent_继续并记录已批准() {
 
     assert_eq!(result.stop_reason, "end_turn");
     assert_eq!(result.run.status, RunStatus::Succeeded);
+    assert_eq!(
+        result.run.session_id.as_deref(),
+        Some("sess-fake-0001"),
+        "运行要保存 ACP 会话编号，供后续运行续接"
+    );
 
     let events = fx.store.events_for_run(run_id).unwrap();
     assert!(

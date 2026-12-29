@@ -454,3 +454,8 @@ CREATE TABLE inbound_events (
     PRIMARY KEY (channel_id, event_key)
 );
 "#;
+
+/// v10：运行记录保存 ACP 会话编号，供后续运行续接同一会话。
+pub const V10: &str = r#"
+ALTER TABLE runs ADD COLUMN session_id TEXT;
+"#;

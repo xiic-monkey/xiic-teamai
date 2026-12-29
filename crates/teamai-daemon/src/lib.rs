@@ -338,6 +338,7 @@ async fn execute(ctx: Ctx, req: RunRequest) {
         permission_timeout: Duration::from_secs(req.permission_timeout_secs),
         run_timeout: (req.run_timeout_secs > 0)
             .then(|| Duration::from_secs(req.run_timeout_secs)),
+        resume_session: req.resume_session.clone(),
         cancel: Some(cancel_rx),
     };
 
