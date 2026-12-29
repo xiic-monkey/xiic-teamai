@@ -336,6 +336,8 @@ async fn execute(ctx: Ctx, req: RunRequest) {
         repo: ctx.cfg.repo.clone(),
         worktree_root: ctx.cfg.worktree_root.clone(),
         permission_timeout: Duration::from_secs(req.permission_timeout_secs),
+        run_timeout: (req.run_timeout_secs > 0)
+            .then(|| Duration::from_secs(req.run_timeout_secs)),
         cancel: Some(cancel_rx),
     };
 

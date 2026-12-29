@@ -202,6 +202,49 @@ impl Team {
         self.running_lock().contains_key(&run_id)
     }
 
+    /// 手动重试一次失败或已取消的运行。
+    ///
+    /// 重试会按同任务、同智能体新开一条运行，而不是复用旧运行编号：
+    /// 每次尝试的日志、diff 与用量都独立保存。超时不会自动重试，
+    /// 但人可以在这里显式再来一次。
+    pub fn retry_run(self: &Arc<Self>, run_id: RunId) -> ServiceResult<RunId> {
+        let run = self
+            .store()
+            .get_run(run_id)?
+            .ok_or_else(|| ServiceError::not_found("运行", run_id))?;
+        if !matches!(run.status, RunStatus::Failed | RunStatus::Cancelled) {
+            return Err(ServiceError::invalid(
+                "只有失败或已取消的运行可以重试",
+            ));
+        }
+        let issue = self.issue(run.issue_id)?;
+        let _agent = self
+            .store()
+            .get_agent(run.agent_id)?
+            .ok_or_else(|| ServiceError::not_found("智能体", run.agent_id))?;
+
+        let already = self
+            .store()
+            .list_runs(run.issue_id, 50)?
+            .iter()
+            .any(|r| r.agent_id == run.agent_id && r.status.is_active());
+        if already {
+            return Err(ServiceError::invalid(
+                "这个任务下该智能体已有运行在进行中，先等它结束或取消",
+            ));
+        }
+
+        // Backlog 不能直接进执行中，先推到排队，沿用评论接力的做法。
+        if self
+            .state(issue.state_id)
+            .map(|s| s.category == StateCategory::Backlog)
+            .unwrap_or(false)
+        {
+            self.move_issue_to(issue.id, StateCategory::Todo)?;
+        }
+        self.dispatch(run.issue_id, run.agent_id)
+    }
+
     /// 后台执行体。所有错误都在这里消化成状态与事件，不向上抛。
     ///
     /// 失败的运行会自动重试：每次重试新建一条 `Run`（`attempt + 1`），
@@ -214,8 +257,13 @@ impl Team {
                 Ok(o) => o.run.status,
                 Err(_) => RunStatus::Failed,
             };
-            let can_retry =
-                status == RunStatus::Failed && !*cancel.borrow() && run.attempt < MAX_ATTEMPTS;
+            // 超时往往意味着任务本身过大或 Agent 卡住，自动重试只会再烧一遍
+            // 同样的时长；交给人在界面上显式重试。
+            let timed_out = matches!(&outcome, Ok(o) if o.stop_reason == "timeout");
+            let can_retry = status == RunStatus::Failed
+                && !*cancel.borrow()
+                && run.attempt < MAX_ATTEMPTS
+                && !timed_out;
 
             if !can_retry {
                 let _ = self.store().set_agent_status(agent.id, AgentStatus::Idle);
@@ -383,6 +431,7 @@ impl Team {
             repo: self.repo().to_path_buf(),
             worktree_root: self.worktree_root().to_path_buf(),
             permission_timeout: self.permission_timeout(),
+            run_timeout: Some(self.run_timeout()),
             cancel: Some(cancel),
         })
     }

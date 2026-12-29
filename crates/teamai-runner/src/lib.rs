@@ -68,6 +68,10 @@ pub struct RunSpec {
     pub worktree_root: PathBuf,
     /// 等待用户确认权限的上限。超时按取消收尾，避免任务永久停在「执行中」。
     pub permission_timeout: Duration,
+    /// 单次运行的最长时长。超时按失败收尾，不会自动重试。
+    ///
+    /// `None` 表示不限制，通常留给测试或显式关掉超时的场景。
+    pub run_timeout: Option<Duration>,
     /// 取消信号。`None` 表示这次运行不可取消。
     ///
     /// 用 watch 而不是 abort：abort 会打断 await 点，ACP 子进程的
@@ -148,19 +152,46 @@ impl Runner {
             .as_ref()
             .map(|w| w.path.clone())
             .unwrap_or_else(|| spec.repo.clone());
+        let run_deadline = spec
+            .run_timeout
+            .map(|limit| tokio::time::Instant::now() + limit);
 
-        let mut session = match teamai_acp::start(spec.provider, cwd, prompt).await {
-            Ok(s) => s,
-            Err(e) => {
-                // Agent 根本起不来：直接收尾成失败，不留下「执行中」的僵尸运行
-                let outcome = self.finish(
+        let start = teamai_acp::start(spec.provider, cwd, prompt);
+        tokio::pin!(start);
+        let mut session = tokio::select! {
+            res = &mut start => match res {
+                Ok(s) => s,
+                Err(e) => {
+                    // Agent 根本起不来：直接收尾成失败，不留下「执行中」的僵尸运行
+                    let outcome = self.finish(
+                        run,
+                        Usage::default(),
+                        "spawn_failed",
+                        worktree.as_ref(),
+                        Some(e.to_string()),
+                    )?;
+                    return Ok(outcome);
+                }
+            },
+            _ = wait_for_deadline(run_deadline) => {
+                let message = timeout_message(spec.run_timeout);
+                self.emit(
+                    DomainEvent::new(
+                        spec.workspace_id,
+                        EventKind::System {
+                            message: format!("⚠ {message}"),
+                        },
+                    )
+                    .with_issue(spec.issue_id)
+                    .with_run(run.id),
+                )?;
+                return self.finish(
                     run,
                     Usage::default(),
-                    "spawn_failed",
+                    "timeout",
                     worktree.as_ref(),
-                    Some(e.to_string()),
-                )?;
-                return Ok(outcome);
+                    Some(message),
+                );
             }
         };
         let closed = session.closed.clone();
@@ -299,11 +330,16 @@ impl Runner {
                     // 运行会永久停在「待确认」。
                     let mut closed_rx = closed.clone();
                     let mut timed_out = false;
+                    let mut run_timed_out = false;
                     let decision = tokio::select! {
                         d = future => d,
                         _ = closed_rx.changed() => PermissionDecision::Cancel,
                         _ = tokio::time::sleep(spec.permission_timeout) => {
                             timed_out = true;
+                            PermissionDecision::Cancel
+                        }
+                        _ = wait_for_deadline(run_deadline) => {
+                            run_timed_out = true;
                             PermissionDecision::Cancel
                         }
                     };
@@ -346,6 +382,26 @@ impl Runner {
                             Some("权限确认超时".into()),
                         );
                     }
+                    if run_timed_out {
+                        let message = timeout_message(spec.run_timeout);
+                        self.emit(
+                            DomainEvent::new(
+                                spec.workspace_id,
+                                EventKind::System {
+                                    message: format!("⚠ {message}"),
+                                },
+                            )
+                            .with_issue(spec.issue_id)
+                            .with_run(run.id),
+                        )?;
+                        return self.finish(
+                            run,
+                            usage,
+                            "timeout",
+                            worktree.as_ref(),
+                            Some(message),
+                        );
+                    }
                     self.advance(&mut run, RunStatus::Running)?;
                 }
                 _ = &mut cancel_fut => {
@@ -360,6 +416,28 @@ impl Runner {
                         "cancelled",
                         worktree.as_ref(),
                         Some("用户取消".into()),
+                    );
+                }
+                _ = wait_for_deadline(run_deadline) => {
+                    self.flush(&run, &mut buf, false)?;
+                    self.flush(&run, &mut thought_buf, true)?;
+                    let message = timeout_message(spec.run_timeout);
+                    self.emit(
+                        DomainEvent::new(
+                            spec.workspace_id,
+                            EventKind::System {
+                                message: format!("⚠ {message}"),
+                            },
+                        )
+                        .with_issue(spec.issue_id)
+                        .with_run(run.id),
+                    )?;
+                    return self.finish(
+                        run,
+                        usage,
+                        "timeout",
+                        worktree.as_ref(),
+                        Some(message),
                     );
                 }
                 res = &mut session.done => {
@@ -574,6 +652,30 @@ fn parse_tool_status(s: &str) -> ToolCallStatus {
     }
 }
 
+/// 等到运行截止时间；没设超时就永远不醒。
+async fn wait_for_deadline(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// 超时提示文案。默认 3600 秒显示成「60 分钟」之类的人话。
+fn timeout_message(limit: Option<Duration>) -> String {
+    let Some(limit) = limit else {
+        return "运行超时，已停止".into();
+    };
+    let secs = limit.as_secs();
+    let label = if secs >= 3600 && secs % 3600 == 0 {
+        format!("{} 小时", secs / 3600)
+    } else if secs >= 60 && secs % 60 == 0 {
+        format!("{} 分钟", secs / 60)
+    } else {
+        format!("{secs} 秒")
+    };
+    format!("运行超过 {label} 未结束，已超时停止")
+}
+
 /// 提示词 = 技能 + 系统提示 + 任务标题正文。
 fn build_prompt(spec: &RunSpec) -> String {
     let mut p = String::new();
@@ -649,6 +751,7 @@ mod tests {
             repo: PathBuf::from("/tmp"),
             worktree_root: PathBuf::from("/tmp/wt"),
             permission_timeout: Duration::from_secs(1),
+            run_timeout: None,
             cancel: None,
         }
     }

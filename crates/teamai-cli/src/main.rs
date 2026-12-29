@@ -12,7 +12,7 @@ mod remote;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind};
+use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind, RunStatus};
 use teamai_core::ids::{InboxItemId, IntegrationId, MemberId, RuntimeId};
 use teamai_core::issue::{Issue, IssuePriority, RelationKind};
 use teamai_core::workflow::StateCategory;
@@ -932,6 +932,33 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             } else {
                 println!("这次运行已经结束");
             }
+            Ok(())
+        }
+        "retry" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue retry <KEY> [--run 运行id]")?,
+            )?;
+            let run = match args.opt("--run") {
+                Some(raw) => {
+                    let run_id: teamai_core::ids::RunId = raw
+                        .parse()
+                        .map_err(|_| format!("无法解析的运行编号：{raw}"))?;
+                    ctx.runs(issue.id, 500)?
+                        .into_iter()
+                        .find(|r| r.id == run_id)
+                        .ok_or_else(|| format!("这个任务没有这次运行：{raw}"))?
+                }
+                None => ctx
+                    .runs(issue.id, 50)?
+                    .into_iter()
+                    .find(|r| matches!(r.status, RunStatus::Failed | RunStatus::Cancelled))
+                    .ok_or("这个任务没有失败或已取消的运行可以重试")?,
+            };
+            let new_run = ctx.retry_run(run.id, rt)?;
+            println!("已重试运行 {}，新运行 {}", run.id, new_run);
             Ok(())
         }
         "rm" | "delete" => {
@@ -3140,6 +3167,7 @@ fn print_help() {
   issue review <KEY> approve|changes|comment [--body 正文]
   issue dispatch <KEY> [--agent 名字]
   issue cancel <KEY>
+  issue retry <KEY> [--run 运行id]   重试最近一次失败/已取消的运行（超时不会自动重试）
   issue rm <KEY>
   issue clone <KEY> [--title 新标题]   复制任务（保留正文/项目/优先级/负责人/父任务/小队/标签/截止/预估）
   issue prs <KEY> | issue pr-add <KEY> <provider> <number> <url> [--integration id]

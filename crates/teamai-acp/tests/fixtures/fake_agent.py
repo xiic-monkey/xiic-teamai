@@ -12,6 +12,7 @@
 import json
 import os
 import sys
+import time
 
 SESSION_ID = "sess-fake-0001"
 PERM_ID = 9001
@@ -48,6 +49,12 @@ def main():
             if prompt_out:
                 with open(prompt_out, "w") as f:
                     f.write(str(msg.get("params", {}).get("prompt", "")))
+            # 睡一会儿再正常收尾：用来验证运行级超时。
+            sleep_secs = os.environ.get("FAKE_AGENT_SLEEP_SECS")
+            if sleep_secs:
+                time.sleep(float(sleep_secs))
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+                continue
             prompt_id = mid
             send({"jsonrpc": "2.0", "id": PERM_ID, "method": "session/request_permission",
                   "params": {

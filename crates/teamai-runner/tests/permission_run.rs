@@ -100,6 +100,7 @@ fn setup(name: &str, provider: ProviderSpec, timeout: Duration) -> Fixture {
         repo,
         worktree_root: worktrees,
         permission_timeout: timeout,
+        run_timeout: None,
         cancel: None,
     };
     Fixture { store, spec }
@@ -232,6 +233,50 @@ async fn agent_等待权限时退出_运行能收尾() {
             .iter()
             .any(|e| matches!(e.kind, EventKind::RunFinished { .. })),
         "必须广播收尾事件"
+    );
+}
+
+/// 运行级超时：Agent 迟迟不返回时按失败收尾，不能永久占着「执行中」。
+#[tokio::test]
+async fn 运行超时会停止并标记失败() {
+    let mut provider = fake_provider();
+    provider
+        .env
+        .push(("FAKE_AGENT_SLEEP_SECS".into(), "2".into()));
+    let mut fx = setup("run-timeout", provider, Duration::from_secs(30));
+    fx.spec.run_timeout = Some(Duration::from_millis(200));
+    let run_id = fx.spec.run_id;
+    let runner = Runner::new(fx.store.clone());
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        runner.run(fx.spec, |_prompt| -> (i64, PermissionFuture) {
+            (1, Box::pin(std::future::pending()))
+        }),
+    )
+    .await
+    .expect("超时必须在限定时间内收尾");
+
+    let outcome = result.expect("超时应当落到运行结果上，而不是 runner 报错");
+    assert_eq!(outcome.run.status, RunStatus::Failed, "超时按失败处理");
+    assert_eq!(outcome.stop_reason, "timeout");
+    assert!(
+        outcome
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("超时")),
+        "错误信息要说明超时：{:?}",
+        outcome.error
+    );
+    assert!(outcome.run.ended_at.is_some(), "收尾必须落 ended_at");
+
+    let events = fx.store.events_for_run(run_id).unwrap();
+    assert!(
+        events.iter().any(|e| matches!(
+            &e.kind,
+            EventKind::System { message } if message.contains("超时")
+        )),
+        "应当给出一条例外提示，方便回看"
     );
 }
 

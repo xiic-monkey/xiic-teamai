@@ -11,6 +11,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
+use teamai_core::exec::{Run, RunStatus};
 use teamai_core::ids::IssueId;
 use teamai_service::{NewIssue, Team, TeamConfig};
 use tokio::net::TcpStream;
@@ -578,6 +579,53 @@ async fn 派活后经接口回复权限_运行跑完并进待评审() {
         .await
         .unwrap();
     assert_eq!(bad_kind.status(), 400);
+}
+
+#[tokio::test]
+async fn 失败运行可经接口重试() {
+    let s = start("run-retry").await;
+    let agent = s
+        .team
+        .create_agent(Agent::new(s.team.workspace().id, "重试码", "httpfake"))
+        .unwrap();
+    let issue = s.team.create_issue(NewIssue::new("可重试任务")).unwrap();
+
+    let mut failed = Run::new(s.team.workspace().id, issue.id, agent.id);
+    failed.status = RunStatus::Failed;
+    failed.error = Some("上次失败".into());
+    failed.ended_at = Some(teamai_core::time::now_ms());
+    s.team.store().insert_run(&failed).unwrap();
+
+    let res = s
+        .post(&format!("/api/runs/{}/retry", failed.id))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 202, "重试应当立即受理");
+    let body: Value = res.json().await.unwrap();
+    let new_run = body["run_id"].as_str().expect("应当返回新运行编号").to_string();
+    assert_ne!(new_run, failed.id.to_string());
+
+    let runs: Vec<Value> = s
+        .json_get(&format!("/api/issues/{}/runs", issue.id))
+        .await;
+    assert!(
+        runs.iter().any(|r| r["id"] == json!(new_run)),
+        "新运行应当已经落库：{runs:?}"
+    );
+
+    let mut succeeded = Run::new(s.team.workspace().id, issue.id, agent.id);
+    succeeded.status = RunStatus::Succeeded;
+    succeeded.ended_at = Some(teamai_core::time::now_ms());
+    s.team.store().insert_run(&succeeded).unwrap();
+    let res = s
+        .post(&format!("/api/runs/{}/retry", succeeded.id))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "成功运行不能重试");
 }
 
 // ---------------------------------------------------------------- 小队

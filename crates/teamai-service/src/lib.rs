@@ -117,6 +117,8 @@ pub struct TeamConfig {
     pub worktree_root: PathBuf,
     /// 权限等待上限
     pub permission_timeout: Duration,
+    /// 单次运行最长时长。默认 1 小时，可用 `TEAMAI_RUN_TIMEOUT_SECS` 覆盖。
+    pub run_timeout: Duration,
     /// 失败重试的退避基数。第 n 次失败后等 `基数 × 4^(n-1)`（上限 8 倍）。
     /// 默认 2s，给出 2s / 8s / 16s 的节奏。
     pub retry_base_backoff: Duration,
@@ -135,6 +137,12 @@ impl Default for TeamConfig {
             repo: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             worktree_root: std::env::temp_dir().join("teamai-worktrees"),
             permission_timeout: Duration::from_secs(600),
+            run_timeout: std::env::var("TEAMAI_RUN_TIMEOUT_SECS")
+                .ok()
+                .and_then(|raw| raw.trim().parse::<u64>().ok())
+                .filter(|secs| *secs > 0)
+                .map(Duration::from_secs)
+                .unwrap_or(Duration::from_secs(3600)),
             retry_base_backoff: Duration::from_secs(2),
             heartbeat_interval: Duration::from_secs(10),
             lease_ttl: Duration::from_secs(90),
@@ -150,6 +158,7 @@ pub struct Team {
     repo: PathBuf,
     worktree_root: PathBuf,
     permission_timeout: Duration,
+    run_timeout: Duration,
     retry_base_backoff: Duration,
     heartbeat_interval: Duration,
     lease_ttl: Duration,
@@ -214,6 +223,7 @@ impl Team {
             repo: config.repo,
             worktree_root: config.worktree_root,
             permission_timeout: config.permission_timeout,
+            run_timeout: config.run_timeout,
             retry_base_backoff: config.retry_base_backoff,
             heartbeat_interval: config.heartbeat_interval,
             lease_ttl: config.lease_ttl,
@@ -266,6 +276,11 @@ impl Team {
 
     pub(crate) fn permission_timeout(&self) -> Duration {
         self.permission_timeout
+    }
+
+    /// 单次运行最长时长。
+    pub fn run_timeout(&self) -> Duration {
+        self.run_timeout
     }
 
     pub fn heartbeat_interval(&self) -> Duration {

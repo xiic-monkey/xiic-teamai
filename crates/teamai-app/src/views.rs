@@ -2940,6 +2940,32 @@ impl Workbench {
                 col.into_any_element()
             }
             DetailTab::Log => {
+                let mut log_panel = div().flex().flex_col();
+                if let Some(run) = self
+                    .recent_runs
+                    .iter()
+                    .find(|r| {
+                        Some(r.id) == self.view_run_id
+                            && matches!(
+                                r.status,
+                                teamai_core::exec::RunStatus::Failed
+                                    | teamai_core::exec::RunStatus::Cancelled
+                            )
+                    })
+                {
+                    let run_id = run.id;
+                    log_panel = log_panel.child(
+                        div().flex().mb(px(ui::SP_2)).child(
+                            Button::new(ElementId::from(format!("run-retry-{}", run_id)))
+                                .compact()
+                                .label("重试这次运行")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.retry_run(run_id);
+                                    cx.notify();
+                                })),
+                        ),
+                    );
+                }
                 let mut filter_row =
                     div().flex().flex_wrap().items_center().gap(px(ui::SP_2)).mb(px(ui::SP_2));
                 for (label, value) in [
@@ -3023,9 +3049,7 @@ impl Workbench {
                             .child("（还没有运行记录）")
                     .into_any_element());
                 }
-                div()
-                    .flex()
-                    .flex_col()
+                log_panel
                     .child(filter_row)
                     .children(lines)
                     .into_any_element()

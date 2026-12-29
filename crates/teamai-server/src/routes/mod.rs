@@ -222,6 +222,7 @@ pub fn app(state: AppState) -> Router {
         .route("/runs/active", get(runs::active))
         .route("/runs/{id}/logs", get(runs::logs))
         .route("/runs/{id}/cancel", post(runs::cancel))
+        .route("/runs/{id}/retry", post(runs::retry))
         .route("/inbox", get(inbox::list))
         .route("/inbox/unread_count", get(inbox::unread_count))
         .route("/inbox/read_all", post(inbox::read_all))

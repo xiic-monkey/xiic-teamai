@@ -107,6 +107,13 @@ fn project_gate(
         let seg = rest.split('/').next()?;
         let issue_id = seg.parse::<IssueId>().ok()?;
         state.team.store().get_issue(issue_id).ok().flatten()?.project_id?
+    } else if let Some(rest) = path.strip_prefix("/runs/") {
+        // 重试/取消/日志等运行级路径也要按所属任务的项目白名单检查，
+        // 否则成员可以借运行编号绕开项目访问限制。
+        let seg = rest.split('/').next()?;
+        let run_id = seg.parse::<teamai_core::ids::RunId>().ok()?;
+        let run = state.team.store().get_run(run_id).ok().flatten()?;
+        state.team.store().get_issue(run.issue_id).ok().flatten()?.project_id?
     } else {
         return None;
     };

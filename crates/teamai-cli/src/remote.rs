@@ -1304,6 +1304,16 @@ impl Remote {
         self.block(fut)
     }
 
+    pub fn retry_run(&self, run: RunId) -> CliResult<RunId> {
+        let fut = async {
+            let payload: Value = self
+                .post(&format!("/api/runs/{run}/retry"), json!({}))
+                .await?;
+            Ok(serde_json::from_value(payload["run_id"].clone())?)
+        };
+        self.block(fut)
+    }
+
     // ------------------------------------------------------------ 收件箱
 
     pub fn inbox_filtered(

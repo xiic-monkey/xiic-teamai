@@ -1440,6 +1440,16 @@ impl Workbench {
         self.reload();
     }
 
+    fn retry_run(&mut self, run_id: teamai_core::ids::RunId) {
+        let team = Arc::clone(&self.team);
+        let result = self.rt.block_on(async move { team.retry_run(run_id) });
+        match result {
+            Ok(new_run) => self.say(format!("已重试，新运行 {new_run}")),
+            Err(e) => self.say(format!("重试失败：{e}")),
+        }
+        self.reload();
+    }
+
     fn decide_permission(&mut self, entry_id: i64, option_id: &str) {
         if self.team.perms().decide(entry_id, option_id) {
             self.say("已回复权限请求");

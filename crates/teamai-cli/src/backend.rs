@@ -1364,6 +1364,16 @@ impl Ctx {
         }
     }
 
+    pub fn retry_run(&self, run: RunId, rt: &tokio::runtime::Runtime) -> CliResult<RunId> {
+        match self {
+            Self::Local(t) => {
+                let team = Arc::clone(t);
+                Ok(rt.block_on(async move { team.retry_run(run) })?)
+            }
+            Self::Remote(r) => r.retry_run(run),
+        }
+    }
+
     // ------------------------------------------------------------ 收件箱
 
     pub fn inbox_filtered(

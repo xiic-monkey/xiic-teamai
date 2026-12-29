@@ -192,6 +192,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_inbox_read_all",
         "teamai_issue_pr_remove",
         "teamai_run_cancel",
+        "teamai_run_retry",
         "teamai_comment_delete",
         "teamai_comment_update",
         "teamai_runtime_list",
@@ -1786,6 +1787,50 @@ fn pr解绑与取消运行工具() {
 
     let cancel = call(&server, "teamai_run_cancel", json!({"key": "MAIN-1"}));
     assert_eq!(cancel["isError"], true);
+}
+
+#[test]
+fn 失败运行可经工具重试() {
+    use teamai_core::agent::Agent;
+    use teamai_core::exec::{Run, RunStatus};
+
+    let (team, server) = fixture("run-retry");
+    let created = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "可重试任务"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let key = created["created"].as_str().unwrap().to_string();
+    let issue = team.issue_by_key(&key).unwrap().unwrap();
+    let agent = team
+        .create_agent(Agent::new(
+            team.workspace().id,
+            "重试码",
+            "no-such-provider-mcp-retry",
+        ))
+        .unwrap();
+
+    let mut failed = Run::new(team.workspace().id, issue.id, agent.id);
+    failed.status = RunStatus::Failed;
+    failed.error = Some("上次失败".into());
+    failed.ended_at = Some(teamai_core::time::now_ms());
+    team.store().insert_run(&failed).unwrap();
+
+    let out = call(&server, "teamai_run_retry", json!({"key": key}));
+    assert_eq!(out["isError"], false, "{}", text_of(&out));
+    let data: Value = serde_json::from_str(&text_of(&out)).unwrap();
+    assert_eq!(data["retried"], json!(failed.id.to_string()));
+    let new_run = data["run"].as_str().unwrap().to_string();
+    assert_ne!(new_run, failed.id.to_string());
+    assert!(
+        team.runs(issue.id, 10)
+            .unwrap()
+            .iter()
+            .any(|r| r.id.to_string() == new_run),
+        "新运行应当已经落库"
+    );
 }
 
 #[test]

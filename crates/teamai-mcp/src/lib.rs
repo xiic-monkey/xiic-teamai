@@ -209,6 +209,7 @@ impl McpServer {
             "teamai_issue_pr_status" => self.issue_pr_status(args),
             "teamai_issue_pr_remove" => self.issue_pr_remove(args),
             "teamai_run_cancel" => self.run_cancel(args),
+            "teamai_run_retry" => self.run_retry(args),
             "teamai_issue_relation_list" => self.issue_relation_list(args),
             "teamai_issue_relation_add" => self.issue_relation_add(args),
             "teamai_issue_relation_remove" => self.issue_relation_remove(args),
@@ -2978,6 +2979,52 @@ impl McpServer {
         }))
     }
 
+    fn run_retry(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let key = self.key_of(issue.project_id, issue.number);
+        let run = match args
+            .get("run")
+            .or_else(|| args.get("run_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => {
+                let run_id = raw
+                    .parse::<teamai_core::ids::RunId>()
+                    .map_err(|_| format!("无法解析的运行编号：{raw}"))?;
+                self.team
+                    .runs(issue.id, 500)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|r| r.id == run_id)
+                    .ok_or_else(|| format!("这个任务没有这次运行：{raw}"))?
+            }
+            None => self
+                .team
+                .runs(issue.id, 50)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|r| {
+                    matches!(
+                        r.status,
+                        teamai_core::exec::RunStatus::Failed
+                            | teamai_core::exec::RunStatus::Cancelled
+                    )
+                })
+                .ok_or("这个任务没有失败或已取消的运行可以重试")?,
+        };
+        let new_run = self
+            .rt
+            .block_on(async { self.team.retry_run(run.id) })
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": key,
+            "retried": run.id.to_string(),
+            "run": new_run.to_string(),
+        }))
+    }
+
     fn issue_relation_list(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let mut rows = Vec::new();
@@ -4540,6 +4587,18 @@ fn tool_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_run_retry",
+            "description": "手动重试任务最近一次失败或已取消的运行（超时的运行不会自动重试，可用这个显式重来）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "run": {"type": "string", "description": "可选运行编号；不传时重试最近一次失败或已取消的运行"}
+                },
                 "required": ["key"]
             }
         },

@@ -169,6 +169,19 @@ pub async fn cancel(
     Ok(Json(json!({ "cancelled": cancelled })))
 }
 
+/// 手动重试一次失败或已取消的运行，按同任务同智能体新开一条运行。
+pub async fn retry(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let run_id: RunId = parse_id(&id, "运行")?;
+    let new_run = st.team.retry_run(run_id)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "run_id": new_run })),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

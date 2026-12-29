@@ -94,6 +94,13 @@ pub struct RunRequest {
     pub provider: String,
     /// 等人工确认的上限（秒）
     pub permission_timeout_secs: u64,
+    /// 单次运行的最长时长（秒）。0 表示不限制。
+    #[serde(default = "default_run_timeout_secs")]
+    pub run_timeout_secs: u64,
+}
+
+fn default_run_timeout_secs() -> u64 {
+    3600
 }
 
 /// 运行结束的回传。日志按本机顺序给全量，服务端重新编号后落库。
