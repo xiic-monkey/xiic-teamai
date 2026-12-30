@@ -582,6 +582,49 @@ async fn 派活后经接口回复权限_运行跑完并进待评审() {
 }
 
 #[tokio::test]
+async fn 运行中评论_at_智能体_接口返回已排队() {
+    let s = start("comment-followup").await;
+    let agent = s
+        .team
+        .create_agent(Agent::new(s.team.workspace().id, "小码", "httpfake"))
+        .unwrap();
+    let created: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "运行中追加消息"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let issue_id = created["id"].as_str().unwrap().to_string();
+    let issue_pk: IssueId = issue_id.parse().unwrap();
+
+    let mut run = Run::new(s.team.workspace().id, issue_pk, agent.id);
+    run.status = RunStatus::Running;
+    s.team.store().insert_run(&run).unwrap();
+
+    let res = s
+        .post(&format!("/api/issues/{issue_id}/comments"))
+        .json(&json!({"body": "@小码 运行中追加：补个测试"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["relayed_to"], json!([]), "不应在运行中再并发派一条");
+    assert_eq!(body["queued_to"], json!(["小码"]), "应当返回已排队的智能体");
+    assert_eq!(
+        s.team
+            .store()
+            .pending_followups(issue_pk, agent.id)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn 失败运行可经接口重试() {
     let s = start("run-retry").await;
     let agent = s

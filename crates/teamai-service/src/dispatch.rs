@@ -9,7 +9,7 @@ use std::time::Duration;
 use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::collab::{InboxItem, InboxKind};
 use teamai_core::event::{DomainEvent, EventKind, PermissionPrompt};
-use teamai_core::exec::{Run, RunStatus};
+use teamai_core::exec::{FollowUp, FollowUpStatus, Run, RunStatus};
 use teamai_core::issue::Comment;
 use teamai_core::ids::{AgentId, IssueId, RunId};
 use teamai_core::workflow::StateCategory;
@@ -21,6 +21,13 @@ use tokio::sync::watch;
 /// 内部自用三条上限够了：偶发失败（进程被抢占、网络抖动）重试两次基本能过，
 /// 真坏了也早点停下来等人看，而不是无限重试烧 token。
 const MAX_ATTEMPTS: u32 = 3;
+
+/// 评论里的 `@` 处理结果：哪些立刻派了出去，哪些因为 Agent 还在忙先排了队。
+#[derive(Debug, Default, Clone)]
+pub struct RelayReport {
+    pub dispatched: Vec<String>,
+    pub queued: Vec<String>,
+}
 
 /// 第 n 次失败后等多久再试。
 ///
@@ -150,9 +157,18 @@ impl Team {
         issue_id: IssueId,
         comment: &Comment,
     ) -> ServiceResult<Vec<String>> {
+        Ok(self.relay_mentions_report(issue_id, comment)?.dispatched)
+    }
+
+    /// 评论 `@` 接力的详细结果：运行中追加的消息不静默丢弃，而是排队等下一轮。
+    pub fn relay_mentions_report(
+        self: &Arc<Self>,
+        issue_id: IssueId,
+        comment: &Comment,
+    ) -> ServiceResult<RelayReport> {
         let issue = self.issue(issue_id)?;
         let members = self.members()?;
-        let mut dispatched = Vec::new();
+        let mut report = RelayReport::default();
 
         for member_id in self.agent_mentions(comment)? {
             let Some(member) = members.iter().find(|m| m.id == member_id) else {
@@ -162,13 +178,33 @@ impl Team {
                 continue;
             };
 
-            // 同一任务上这个 agent 已经在跑：不重复派，免得一条评论被多个入口重复处理时烧两遍钱
+            // 同一条评论可能被 GUI、HTTP、MCP 多个入口重复处理；
+            // 只要已经给它派过或排过队，就跳过。
+            if self
+                .store()
+                .followup_by_comment(comment.id, agent_id)?
+                .is_some()
+            {
+                continue;
+            }
+
+            // 同一任务上这个 agent 还在跑：把它排进运行中追加队列，
+            // 当前运行成功后由收尾逻辑自动排下一轮。
             let already = self
                 .store()
                 .list_runs(issue_id, 50)?
                 .iter()
                 .any(|r| r.agent_id == agent_id && r.status.is_active());
             if already {
+                let followup = FollowUp::new(
+                    self.workspace().id,
+                    issue_id,
+                    agent_id,
+                    Some(comment.id),
+                    comment.body.clone(),
+                );
+                self.store().insert_followup(&followup)?;
+                report.queued.push(member.name.clone());
                 continue;
             }
 
@@ -182,11 +218,37 @@ impl Team {
             }
 
             match self.dispatch(issue_id, agent_id) {
-                Ok(_) => dispatched.push(member.name.clone()),
+                Ok(run_id) => {
+                    // 记一条已兑现标记；重复处理同一条评论时用它去重。
+                    let mut marker = FollowUp::new(
+                        self.workspace().id,
+                        issue_id,
+                        agent_id,
+                        Some(comment.id),
+                        comment.body.clone(),
+                    );
+                    marker.status = FollowUpStatus::Consumed;
+                    marker.run_id = Some(run_id);
+                    marker.consumed_at = Some(teamai_core::time::now_ms());
+                    self.store().insert_followup(&marker)?;
+                    report.dispatched.push(member.name.clone());
+                }
+                Err(ServiceError::Busy) => {
+                    // 智能体正忙在别的任务上：先排队，等它腾出手再自动接力。
+                    let followup = FollowUp::new(
+                        self.workspace().id,
+                        issue_id,
+                        agent_id,
+                        Some(comment.id),
+                        comment.body.clone(),
+                    );
+                    self.store().insert_followup(&followup)?;
+                    report.queued.push(member.name.clone());
+                }
                 Err(e) => tracing::warn!(agent = %member.name, error = %e, "评论接力派活失败"),
             }
         }
-        Ok(dispatched)
+        Ok(report)
     }
 
     /// 请求取消一次运行。返回是否真的找到了活着的运行。
@@ -268,8 +330,15 @@ impl Team {
             if !can_retry {
                 let _ = self.store().set_agent_status(agent.id, AgentStatus::Idle);
                 match outcome {
-                    Ok(o) => self.finalize(o).await,
-                    Err(e) => self.finalize_error(run, &e).await,
+                    Ok(o) => {
+                        let ok = o.run.status == RunStatus::Succeeded;
+                        self.finalize(o).await;
+                        self.settle_followups(run.agent_id, run.id, ok);
+                    }
+                    Err(e) => {
+                        self.finalize_error(run.clone(), &e).await;
+                        self.settle_followups(run.agent_id, run.id, false);
+                    }
                 }
                 return;
             }
@@ -290,6 +359,7 @@ impl Team {
                 None => {
                     // 退避期间被取消，或者建不出下一次运行：就此收手，不再打扰人
                     let _ = self.store().set_agent_status(agent.id, AgentStatus::Idle);
+                    let _ = self.store().release_followups(run.id);
                     return;
                 }
             }
@@ -415,6 +485,8 @@ impl Team {
         // 交接评论与技能片段：远程派发用的是同一份素材，见 `remote.rs`
         let (handoff, skills, docs) = self.prompt_context(&issue)?;
         let resume_session = self.resume_session_for(run.issue_id, run.agent_id, run.id)?;
+        let handoff =
+            self.attach_followups(run.issue_id, run.agent_id, run.id, handoff)?;
 
         Ok(RunSpec {
             run_id: run.id,
@@ -436,6 +508,105 @@ impl Team {
             resume_session,
             cancel: Some(cancel),
         })
+    }
+
+    /// 把还没兑现的运行中追加消息拼到交接上下文里，并标记为本轮已携带。
+    /// 已出现在交接评论里的正文不重复拼，避免同一句话在提示词里出现两次。
+    pub(crate) fn attach_followups(
+        &self,
+        issue_id: IssueId,
+        agent_id: AgentId,
+        run_id: RunId,
+        handoff: Option<String>,
+    ) -> ServiceResult<Option<String>> {
+        let pending = self.store().pending_followups(issue_id, agent_id)?;
+        if pending.is_empty() {
+            return Ok(handoff);
+        }
+        let existing = handoff.clone().unwrap_or_default();
+        let mut extra: Vec<String> = Vec::new();
+        for followup in &pending {
+            let body = followup.body.trim();
+            if body.is_empty()
+                || existing.contains(body)
+                || extra.iter().any(|x| x.contains(body))
+            {
+                continue;
+            }
+            extra.push(format!("【运行中追加的指令】\n{body}"));
+        }
+        let mut combined = existing;
+        if !extra.is_empty() {
+            if !combined.trim().is_empty() {
+                combined.push_str("\n\n");
+            }
+            combined.push_str(&extra.join("\n\n"));
+        }
+        self.store()
+            .mark_followups_included(issue_id, agent_id, run_id)?;
+        Ok(if combined.trim().is_empty() {
+            None
+        } else {
+            Some(combined)
+        })
+    }
+
+    /// 运行收尾后结算追加消息：成功则兑现并继续排下一轮；
+    /// 失败/取消则放回队列，等下一次运行（例如手动重试）重新带上。
+    pub(crate) fn settle_followups(
+        self: &Arc<Self>,
+        agent_id: AgentId,
+        run_id: RunId,
+        ok: bool,
+    ) {
+        if ok {
+            if let Err(e) = self
+                .store()
+                .consume_followups(run_id, teamai_core::time::now_ms())
+            {
+                tracing::warn!(run = %run_id, error = %e, "兑现追加消息失败");
+            }
+            self.drain_agent_followups(agent_id);
+        } else if let Err(e) = self.store().release_followups(run_id) {
+            tracing::warn!(run = %run_id, error = %e, "释放追加消息失败");
+        }
+    }
+
+    /// 智能体有空后，把所有还有排队追加消息的任务接起来。
+    pub(crate) fn drain_agent_followups(self: &Arc<Self>, agent_id: AgentId) {
+        let issues = match self.store().issues_with_queued_followups(agent_id) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!(agent = %agent_id, error = %e, "读取追加消息队列失败");
+                return;
+            }
+        };
+        for issue_id in issues {
+            let Ok(issue) = self.issue(issue_id) else {
+                continue;
+            };
+            let closed = self
+                .state(issue.state_id)
+                .map(|s| s.category.is_closed())
+                .unwrap_or(true);
+            if closed {
+                continue;
+            }
+            let active = self
+                .store()
+                .list_runs(issue_id, 50)
+                .map(|runs| {
+                    runs.iter()
+                        .any(|r| r.agent_id == agent_id && r.status.is_active())
+                })
+                .unwrap_or(true);
+            if active {
+                continue;
+            }
+            if let Err(e) = self.dispatch(issue_id, agent_id) {
+                tracing::warn!(issue = %issue_id, agent = %agent_id, error = %e, "追加消息排队接力失败");
+            }
+        }
     }
 
     /// 最近一次同一任务、同一智能体留下的 ACP 会话编号。调用方按需尝试续接。

@@ -17,6 +17,7 @@ use teamai_core::issue::Issue;
 use teamai_core::time::now_ms;
 use teamai_core::wire::{RunReport, RunRequest};
 use teamai_core::workflow::StateCategory;
+use std::sync::Arc;
 
 use crate::{ServiceError, ServiceResult, Team};
 
@@ -161,6 +162,7 @@ impl Team {
 
         let (handoff, skills, docs) = self.prompt_context(&issue)?;
         let resume_session = self.resume_session_for(issue_id, agent_id, run.id)?;
+        let handoff = self.attach_followups(issue_id, agent_id, run.id, handoff)?;
         Ok(RunRequest {
             run_id: run.id,
             workspace_id: self.workspace().id,
@@ -182,7 +184,7 @@ impl Team {
     }
 
     /// 收到 daemon 回传的结果：日志落库、运行收尾、任务进评审、发通知。
-    pub fn apply_run_report(&self, report: RunReport) -> ServiceResult<()> {
+    pub fn apply_run_report(self: &Arc<Self>, report: RunReport) -> ServiceResult<()> {
         let run_id = report.run.id;
         let issue_id = report.run.issue_id;
 
@@ -235,6 +237,7 @@ impl Team {
         self.notify_result(issue_id, run_id, ok, incoming.error.as_deref());
         self.store()
             .set_agent_status(incoming.agent_id, AgentStatus::Idle)?;
+        self.settle_followups(incoming.agent_id, run_id, ok);
         Ok(())
     }
 
@@ -421,6 +424,7 @@ impl Team {
         }
         run.error = Some(why.to_string());
         self.store().update_run(&run)?;
+        let _ = self.store().release_followups(run_id);
         let _ = self.store().publish(
             DomainEvent::new(
                 self.workspace().id,

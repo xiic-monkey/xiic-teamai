@@ -7,14 +7,19 @@ use rusqlite::params;
 use serde_json::Value;
 use std::collections::HashMap;
 use teamai_core::exec::{
-    Review, ReviewVerdict, Run, RunLogEntry, RunLogKind, RunStatus, ToolCallRecord, ToolCallStatus,
+    FollowUp, FollowUpStatus, Review, ReviewVerdict, Run, RunLogEntry, RunLogKind, RunStatus,
+    ToolCallRecord, ToolCallStatus,
 };
-use teamai_core::ids::{AgentId, IssueId, MemberId, ReviewId, RunId, RuntimeId, WorkspaceId};
+use teamai_core::ids::{
+    AgentId, CommentId, FollowUpId, IssueId, MemberId, ReviewId, RunId, RuntimeId, WorkspaceId,
+};
 use teamai_core::usage::Usage;
 
 const RUN_COLS: &str = "id,workspace_id,issue_id,agent_id,runtime_id,status,attempt,\
 workspace_path,branch,started_at,ended_at,heartbeat_at,session_id,usage,error";
 const REVIEW_COLS: &str = "id,issue_id,run_id,reviewer,verdict,body,created_at";
+const FOLLOWUP_COLS: &str =
+    "id,workspace_id,issue_id,agent_id,comment_id,body,status,run_id,created_at,consumed_at";
 
 impl Store {
     // ------------------------------------------------------------ 运行
@@ -366,6 +371,117 @@ impl Store {
             row_to_review,
         )
     }
+
+    // ------------------------------------------------------------ 运行中追加消息
+
+    pub fn insert_followup(&self, f: &FollowUp) -> StoreResult<()> {
+        self.db().execute(
+            "INSERT INTO run_followups
+             (id,workspace_id,issue_id,agent_id,comment_id,body,status,run_id,created_at,consumed_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                f.id.to_string(),
+                f.workspace_id.to_string(),
+                f.issue_id.to_string(),
+                f.agent_id.to_string(),
+                f.comment_id.map(|c| c.to_string()),
+                f.body,
+                f.status.as_str(),
+                f.run_id.map(|r| r.to_string()),
+                f.created_at,
+                f.consumed_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 某条评论是否已经给某个 Agent 处理过（派发或排队都算）。
+    pub fn followup_by_comment(
+        &self,
+        comment_id: CommentId,
+        agent_id: AgentId,
+    ) -> StoreResult<Option<FollowUp>> {
+        let conn = self.db();
+        opt_one(
+            &conn,
+            &format!(
+                "SELECT {FOLLOWUP_COLS} FROM run_followups
+                 WHERE comment_id=?1 AND agent_id=?2
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            ),
+            params![comment_id.to_string(), agent_id.to_string()],
+            row_to_followup,
+        )
+    }
+
+    /// 某任务、某 Agent 还没兑现的追加消息，按时间顺序。
+    pub fn pending_followups(
+        &self,
+        issue_id: IssueId,
+        agent_id: AgentId,
+    ) -> StoreResult<Vec<FollowUp>> {
+        let conn = self.db();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {FOLLOWUP_COLS} FROM run_followups
+             WHERE issue_id=?1 AND agent_id=?2 AND status IN ('queued','included')
+             ORDER BY created_at ASC, rowid ASC"
+        ))?;
+        let rows = stmt.query_map(
+            params![issue_id.to_string(), agent_id.to_string()],
+            row_to_followup,
+        )?;
+        collect(rows)
+    }
+
+    /// 还有排队追加消息的任务（去重），供 Agent 空闲后继续排下一轮。
+    pub fn issues_with_queued_followups(&self, agent_id: AgentId) -> StoreResult<Vec<IssueId>> {
+        let conn = self.db();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT issue_id FROM run_followups
+             WHERE agent_id=?1 AND status='queued'
+             ORDER BY issue_id",
+        )?;
+        let rows = stmt.query_map([agent_id.to_string()], |row| {
+            read_id::<IssueId>(&row.get::<_, String>(0)?, 0)
+        })?;
+        collect(rows)
+    }
+
+    /// 把待处理的追加消息绑定到一次运行上，表示已塞进它的提示词。
+    pub fn mark_followups_included(
+        &self,
+        issue_id: IssueId,
+        agent_id: AgentId,
+        run_id: RunId,
+    ) -> StoreResult<usize> {
+        Ok(self.db().execute(
+            "UPDATE run_followups SET status='included', run_id=?3
+             WHERE issue_id=?1 AND agent_id=?2 AND status IN ('queued','included')",
+            params![
+                issue_id.to_string(),
+                agent_id.to_string(),
+                run_id.to_string(),
+            ],
+        )?)
+    }
+
+    /// 运行成功后兑现追加消息。
+    pub fn consume_followups(&self, run_id: RunId, consumed_at: i64) -> StoreResult<usize> {
+        Ok(self.db().execute(
+            "UPDATE run_followups SET status='consumed', consumed_at=?2
+             WHERE run_id=?1 AND status='included'",
+            params![run_id.to_string(), consumed_at],
+        )?)
+    }
+
+    /// 运行失败/取消后把追加消息放回队列，等下一次运行再带上去。
+    pub fn release_followups(&self, run_id: RunId) -> StoreResult<usize> {
+        Ok(self.db().execute(
+            "UPDATE run_followups SET status='queued', run_id=NULL
+             WHERE run_id=?1 AND status='included'",
+            [run_id.to_string()],
+        )?)
+    }
 }
 
 fn row_to_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
@@ -397,5 +513,21 @@ fn row_to_review(row: &rusqlite::Row<'_>) -> rusqlite::Result<Review> {
         verdict: parse_enum::<ReviewVerdict>(&row.get::<_, String>(4)?, 4)?,
         body: row.get(5)?,
         created_at: row.get(6)?,
+    })
+}
+
+fn row_to_followup(row: &rusqlite::Row<'_>) -> rusqlite::Result<FollowUp> {
+    let status: String = row.get(6)?;
+    Ok(FollowUp {
+        id: read_id::<FollowUpId>(&row.get::<_, String>(0)?, 0)?,
+        workspace_id: read_id(&row.get::<_, String>(1)?, 1)?,
+        issue_id: read_id(&row.get::<_, String>(2)?, 2)?,
+        agent_id: read_id::<AgentId>(&row.get::<_, String>(3)?, 3)?,
+        comment_id: crate::read_opt_id::<CommentId>(row.get(4)?, 4)?,
+        body: row.get(5)?,
+        status: parse_enum::<FollowUpStatus>(&status, 6)?,
+        run_id: crate::read_opt_id::<RunId>(row.get(7)?, 7)?,
+        created_at: row.get(8)?,
+        consumed_at: row.get(9)?,
     })
 }

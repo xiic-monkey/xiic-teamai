@@ -3402,14 +3402,15 @@ impl McpServer {
             .map_err(|e| e.to_string())?;
         let comment_id = comment.id.to_string();
         let team = Arc::clone(&self.team);
-        let relayed = self
+        let report = self
             .rt
-            .block_on(async move { team.relay_mentions(issue.id, &comment) })
+            .block_on(async move { team.relay_mentions_report(issue.id, &comment) })
             .map_err(|e| e.to_string())?;
         Ok(json!({
             "comment_id": comment_id,
             "commented": self.key_of(issue.project_id, issue.number),
-            "relayed_to": relayed,
+            "relayed_to": report.dispatched,
+            "queued_to": report.queued,
         }))
     }
 

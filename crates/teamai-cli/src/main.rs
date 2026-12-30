@@ -840,12 +840,18 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 &args.pos(0).ok_or("用法：teamai issue comment <KEY> <正文>")?,
             )?;
             let body = args.pos(1).ok_or("缺少评论内容")?;
-            let (comment, relayed) = ctx.comment(issue.id, &body, rt)?;
-            if relayed.is_empty() {
-                println!("已评论 · 评论 {}", comment.id);
-            } else {
-                println!("已评论 · 评论 {} · @ 接力给 {}", comment.id, relayed.join("、"));
+            let (comment, relayed, queued) = ctx.comment(issue.id, &body, rt)?;
+            let mut line = format!("已评论 · 评论 {}", comment.id);
+            if !relayed.is_empty() {
+                line.push_str(&format!(" · @ 接力给 {}", relayed.join("、")));
             }
+            if !queued.is_empty() {
+                line.push_str(&format!(
+                    " · 已排队给 {}，等当前运行结束",
+                    queued.join("、")
+                ));
+            }
+            println!("{line}");
             Ok(())
         }
         "comment-rm" => {

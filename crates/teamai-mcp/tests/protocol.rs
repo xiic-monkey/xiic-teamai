@@ -1834,6 +1834,39 @@ fn 失败运行可经工具重试() {
 }
 
 #[test]
+fn 运行中评论_at_工具返回已排队() {
+    use teamai_core::agent::Agent;
+    use teamai_core::exec::{Run, RunStatus};
+
+    let (team, server) = fixture("comment-followup");
+    let created = call(&server, "teamai_issue_create", json!({"title": "运行中追加"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let key = created["created"].as_str().unwrap().to_string();
+    let issue = team.issue_by_key(&key).unwrap().unwrap();
+    let agent = team
+        .create_agent(Agent::new(
+            team.workspace().id,
+            "小码",
+            "no-such-provider-mcp-followup",
+        ))
+        .unwrap();
+    let mut run = Run::new(team.workspace().id, issue.id, agent.id);
+    run.status = RunStatus::Running;
+    team.store().insert_run(&run).unwrap();
+
+    let out = call(
+        &server,
+        "teamai_issue_comment",
+        json!({"key": key, "body": "@小码 运行中追加：再补一版"}),
+    );
+    assert_eq!(out["isError"], false, "{}", text_of(&out));
+    let data: Value = serde_json::from_str(&text_of(&out)).unwrap();
+    assert_eq!(data["relayed_to"], json!([]));
+    assert_eq!(data["queued_to"], json!(["小码"]));
+}
+
+#[test]
 fn 评论删除工具() {
     let (_team, server) = fixture("comment-delete");
     let created = call(&server, "teamai_issue_create", json!({"title": "评论任务"}));

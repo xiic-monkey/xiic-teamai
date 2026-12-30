@@ -1404,15 +1404,21 @@ impl Workbench {
         match self.team.comment(id, body) {
             Ok(comment) => {
                 let team = Arc::clone(&self.team);
-                let relayed = self
+                let report = self
                     .rt
-                    .block_on(async move { team.relay_mentions(id, &comment) })
+                    .block_on(async move { team.relay_mentions_report(id, &comment) })
                     .unwrap_or_default();
-                if relayed.is_empty() {
-                    self.say("评论已发送");
-                } else {
-                    self.say(format!("评论已发送；@ 接力给 {}", relayed.join("、")));
+                let mut message = "评论已发送".to_string();
+                if !report.dispatched.is_empty() {
+                    message.push_str(&format!("；@ 接力给 {}", report.dispatched.join("、")));
                 }
+                if !report.queued.is_empty() {
+                    message.push_str(&format!(
+                        "；已排队给 {}，等当前运行结束",
+                        report.queued.join("、")
+                    ));
+                }
+                self.say(message);
             }
             Err(e) => self.say(format!("发送失败：{e}")),
         }

@@ -613,10 +613,14 @@ pub async fn add_comment(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let id: IssueId = parse_id(&id, "任务")?;
     let comment = st.team.comment(id, req.body)?;
-    let relayed = st.team.relay_mentions(id, &comment)?;
+    let report = st.team.relay_mentions_report(id, &comment)?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "comment": comment, "relayed_to": relayed })),
+        Json(json!({
+            "comment": comment,
+            "relayed_to": report.dispatched,
+            "queued_to": report.queued,
+        })),
     ))
 }
 

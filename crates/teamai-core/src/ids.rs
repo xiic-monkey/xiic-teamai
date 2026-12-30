@@ -108,6 +108,7 @@ newtype_id!(AutopilotId, "aut_", "自动驾驶（定时 / webhook 巡检）");
 newtype_id!(ChatThreadId, "cht_", "会话");
 newtype_id!(ChatMessageId, "msg_", "会话消息");
 newtype_id!(RunId, "run_", "一次执行");
+newtype_id!(FollowUpId, "fup_", "运行中追加消息");
 newtype_id!(ReviewId, "rev_", "评审");
 newtype_id!(InboxItemId, "inb_", "收件箱条目");
 newtype_id!(IntegrationId, "itg_", "代码托管集成");

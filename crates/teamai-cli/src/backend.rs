@@ -1225,12 +1225,12 @@ impl Ctx {
         id: IssueId,
         body: &str,
         rt: &tokio::runtime::Runtime,
-    ) -> CliResult<(Comment, Vec<String>)> {
+    ) -> CliResult<(Comment, Vec<String>, Vec<String>)> {
         match self {
             Self::Local(t) => {
                 let comment = t.comment(id, body)?;
-                let relayed = rt.block_on(async { t.relay_mentions(id, &comment) })?;
-                Ok((comment, relayed))
+                let report = rt.block_on(async { t.relay_mentions_report(id, &comment) })?;
+                Ok((comment, report.dispatched, report.queued))
             }
             Self::Remote(r) => r.comment(id, body),
         }

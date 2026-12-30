@@ -459,3 +459,22 @@ CREATE TABLE inbound_events (
 pub const V10: &str = r#"
 ALTER TABLE runs ADD COLUMN session_id TEXT;
 "#;
+
+/// v11：运行中追加消息队列。当前运行还没结束时来的 `@` 先排队，
+/// 成功收尾后再自动排下一轮，避免消息被静默丢掉或直接打断执行。
+pub const V11: &str = r#"
+CREATE TABLE run_followups (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    issue_id     TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    agent_id     TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    comment_id   TEXT REFERENCES comments(id) ON DELETE SET NULL,
+    body         TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    run_id       TEXT REFERENCES runs(id) ON DELETE SET NULL,
+    created_at   INTEGER NOT NULL,
+    consumed_at  INTEGER
+);
+CREATE INDEX idx_run_followups ON run_followups(issue_id, agent_id, status, created_at);
+CREATE INDEX idx_run_followups_agent ON run_followups(agent_id, status);
+"#;

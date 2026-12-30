@@ -1174,7 +1174,11 @@ impl Remote {
         self.block(self.get(&format!("/api/issues/{parent}/subtasks")))
     }
 
-    pub fn comment(&self, id: IssueId, body: &str) -> CliResult<(Comment, Vec<String>)> {
+    pub fn comment(
+        &self,
+        id: IssueId,
+        body: &str,
+    ) -> CliResult<(Comment, Vec<String>, Vec<String>)> {
         let fut = async {
             let res = self
                 .auth(self.client.post(self.url(&format!("/api/issues/{id}/comments"))))
@@ -1189,7 +1193,13 @@ impl Remote {
                     .cloned()
                     .unwrap_or_else(|| json!([])),
             )?;
-            Ok((comment, relayed))
+            let queued: Vec<String> = serde_json::from_value(
+                payload
+                    .get("queued_to")
+                    .cloned()
+                    .unwrap_or_else(|| json!([])),
+            )?;
+            Ok((comment, relayed, queued))
         };
         self.block(fut)
     }

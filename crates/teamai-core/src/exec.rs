@@ -1,6 +1,8 @@
 //! 执行层：一次运行（Run）、运行日志、工具调用、评审。
 
-use crate::ids::{AgentId, IssueId, MemberId, ReviewId, RunId, RuntimeId, WorkspaceId};
+use crate::ids::{
+    AgentId, CommentId, FollowUpId, IssueId, MemberId, ReviewId, RunId, RuntimeId, WorkspaceId,
+};
 use crate::time::now_ms;
 use crate::usage::Usage;
 use serde::{Deserialize, Serialize};
@@ -93,6 +95,85 @@ pub struct Run {
     pub session_id: Option<String>,
     pub usage: Usage,
     pub error: Option<String>,
+}
+
+// ---------------------------------------------------------------- 运行中追加消息
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowUpStatus {
+    /// 还在排队，等当前运行结束
+    Queued,
+    /// 已经塞进某一次运行的提示词，等它收尾
+    Included,
+    /// 已经被一次成功的运行兑现
+    Consumed,
+    /// 已取消
+    Cancelled,
+}
+
+impl FollowUpStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Included => "included",
+            Self::Consumed => "consumed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "queued" => Some(Self::Queued),
+            "included" => Some(Self::Included),
+            "consumed" => Some(Self::Consumed),
+            "cancelled" | "canceled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+}
+
+/// 运行中追加给某个智能体的一条消息。
+///
+/// 人类在 Agent 干活时又 `@` 它：消息先落在这里，不打断当前运行；
+/// 当前运行成功后自动排下一轮，把追加内容一起交给 Agent。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FollowUp {
+    pub id: FollowUpId,
+    pub workspace_id: WorkspaceId,
+    pub issue_id: IssueId,
+    pub agent_id: AgentId,
+    /// 来源评论；排队消息来自评论时保留，便于去重与回看。
+    pub comment_id: Option<CommentId>,
+    pub body: String,
+    pub status: FollowUpStatus,
+    /// 当前包含这条追加消息的运行。
+    pub run_id: Option<RunId>,
+    pub created_at: i64,
+    pub consumed_at: Option<i64>,
+}
+
+impl FollowUp {
+    pub fn new(
+        workspace_id: WorkspaceId,
+        issue_id: IssueId,
+        agent_id: AgentId,
+        comment_id: Option<CommentId>,
+        body: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: FollowUpId::new(),
+            workspace_id,
+            issue_id,
+            agent_id,
+            comment_id,
+            body: body.into(),
+            status: FollowUpStatus::Queued,
+            run_id: None,
+            created_at: now_ms(),
+            consumed_at: None,
+        }
+    }
 }
 
 impl Run {
