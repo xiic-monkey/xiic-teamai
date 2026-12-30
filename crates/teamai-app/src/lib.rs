@@ -463,6 +463,8 @@ pub struct Workbench {
     pub(crate) chat_messages: Vec<ChatMessage>,
     pub(crate) chat_input: Option<Entity<TextareaState>>,
     pub(crate) new_thread_title: Option<Entity<InputState>>,
+    /// 当前私聊正在回复的运行；用于显示「回复中」与停止按钮。
+    pub(crate) chat_active_run: Option<teamai_core::ids::RunId>,
 }
 
 impl Workbench {
@@ -522,6 +524,7 @@ impl Workbench {
             chat_messages: Vec::new(),
             chat_input: None,
             new_thread_title: None,
+            chat_active_run: None,
             detail_tab: DetailTab::Detail,
             filters: std::collections::HashSet::new(),
             issue_sort: teamai_store::IssueSort::Board,
@@ -655,6 +658,10 @@ impl Workbench {
             Some(id) => self.team.messages(id, CHAT_LIMIT).unwrap_or_default(),
             None => Vec::new(),
         };
+        self.chat_active_run = self
+            .active_thread
+            .and_then(|id| self.team.thread_active_run(id).ok().flatten())
+            .map(|run| run.id);
 
         if self.selected.is_none() {
             // 默认选中最需要看的那个：有权限请求的 > 执行中的 > 最新的
@@ -1353,14 +1360,54 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let direct = self
+            .threads
+            .iter()
+            .find(|t| t.id == thread)
+            .is_some_and(|t| t.is_direct());
         let team = Arc::clone(&self.team);
-        match team.send_message(thread, body) {
-            Ok(_) => self.say("已发送"),
+        match self
+            .rt
+            .block_on(async move { team.send_message(thread, body) })
+        {
+            Ok(_) => self.say(if direct {
+                "已发送，等待智能体回复"
+            } else {
+                "已发送"
+            }),
             Err(e) => self.say(format!("发送失败：{e}")),
         }
         Self::clear_input(&self.chat_input, window, cx, |s, w, cx| s.set_value("", w, cx));
         self.reload();
         cx.notify();
+    }
+
+    /// 新建一个仅自己可见的 1:1 私聊。
+    fn create_direct_chat(&mut self, agent_id: AgentId) {
+        match self.team.create_direct_thread(agent_id, None, None) {
+            Ok(thread) => {
+                self.active_thread = Some(thread.id);
+                self.chat_input = None;
+                self.rename_thread_target = None;
+                self.confirm_delete_thread = None;
+                self.say(format!("已新建私聊：{}", thread.title));
+            }
+            Err(e) => self.say(format!("新建私聊失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 停止当前私聊正在进行的智能体回复。
+    fn stop_chat(&mut self) {
+        let Some(thread) = self.active_thread else {
+            return;
+        };
+        match self.team.stop_thread(thread) {
+            Ok(true) => self.say("已请求停止回复"),
+            Ok(false) => self.say("这条会话当前没有进行中的回复"),
+            Err(e) => self.say(format!("停止失败：{e}")),
+        }
+        self.reload();
     }
 
     /// 把一条聊天消息变成任务派出去。跑完照常进评审，不绕过人。

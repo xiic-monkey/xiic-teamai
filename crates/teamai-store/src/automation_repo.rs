@@ -6,12 +6,14 @@ use teamai_core::automation::{
     Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind,
 };
 use teamai_core::ids::{
-    AutopilotId, ChatMessageId, ChatThreadId, IssueId, MemberId, ProjectId, SquadId, WorkspaceId,
+    AgentId, AutopilotId, ChatMessageId, ChatThreadId, IssueId, MemberId, ProjectId, SquadId,
+    WorkspaceId,
 };
 
 const AUTOPILOT_COLS: &str = "id,workspace_id,project_id,name,prompt,trigger,cron_expr,\
 webhook_secret,agent_id,assignee,squad_id,enabled,last_run_at,next_run_at,created_at,updated_at";
-const THREAD_COLS: &str = "id,workspace_id,title,participants,created_at,updated_at";
+const THREAD_COLS: &str =
+    "id,workspace_id,title,participants,owner,agent_id,issue_id,project_id,created_at,updated_at";
 
 impl Store {
     // ------------------------------------------------------------ Autopilot
@@ -148,13 +150,18 @@ impl Store {
 
     pub fn insert_thread(&self, t: &ChatThread) -> StoreResult<()> {
         self.db().execute(
-            "INSERT INTO chat_threads (id,workspace_id,title,participants,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO chat_threads
+             (id,workspace_id,title,participants,owner,agent_id,issue_id,project_id,created_at,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 t.id.to_string(),
                 t.workspace_id.to_string(),
                 t.title,
                 write_json(&t.participants)?,
+                t.owner.map(|m| m.to_string()),
+                t.agent_id.map(|a| a.to_string()),
+                t.issue_id.map(|i| i.to_string()),
+                t.project_id.map(|p| p.to_string()),
                 t.created_at,
                 t.updated_at,
             ],
@@ -164,11 +171,16 @@ impl Store {
 
     pub fn update_thread(&self, t: &ChatThread) -> StoreResult<()> {
         self.db().execute(
-            "UPDATE chat_threads SET title=?2, participants=?3, updated_at=?4 WHERE id=?1",
+            "UPDATE chat_threads SET title=?2, participants=?3, owner=?4, agent_id=?5,
+                issue_id=?6, project_id=?7, updated_at=?8 WHERE id=?1",
             params![
                 t.id.to_string(),
                 t.title,
                 write_json(&t.participants)?,
+                t.owner.map(|m| m.to_string()),
+                t.agent_id.map(|a| a.to_string()),
+                t.issue_id.map(|i| i.to_string()),
+                t.project_id.map(|p| p.to_string()),
                 t.updated_at,
             ],
         )?;
@@ -189,6 +201,19 @@ impl Store {
             .db()
             .execute("DELETE FROM chat_threads WHERE id=?1", [id.to_string()])?;
         Ok(n > 0)
+    }
+
+    /// 私聊隐藏任务反查所属会话。
+    pub fn thread_by_issue(&self, issue_id: IssueId) -> StoreResult<Option<ChatThread>> {
+        let conn = self.db();
+        opt_one(
+            &conn,
+            &format!(
+                "SELECT {THREAD_COLS} FROM chat_threads WHERE issue_id=?1 ORDER BY created_at LIMIT 1"
+            ),
+            [issue_id.to_string()],
+            row_to_thread,
+        )
     }
 
     pub fn insert_chat_message(&self, m: &ChatMessage) -> StoreResult<()> {
@@ -258,7 +283,11 @@ fn row_to_thread(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThread> {
         workspace_id: read_id(&row.get::<_, String>(1)?, 1)?,
         title: row.get(2)?,
         participants: read_json(&row.get::<_, String>(3)?, 3)?,
-        created_at: row.get(4)?,
-        updated_at: row.get(5)?,
+        owner: crate::read_opt_id::<MemberId>(row.get(4)?, 4)?,
+        agent_id: crate::read_opt_id::<AgentId>(row.get(5)?, 5)?,
+        issue_id: crate::read_opt_id::<IssueId>(row.get(6)?, 6)?,
+        project_id: crate::read_opt_id::<ProjectId>(row.get(7)?, 7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
     })
 }

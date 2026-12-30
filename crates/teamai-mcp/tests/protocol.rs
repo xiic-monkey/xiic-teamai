@@ -2,8 +2,23 @@
 
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use teamai_mcp::McpServer;
 use teamai_service::{Team, TeamConfig};
+
+fn register_chat_provider() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../teamai-acp/tests/fixtures/fake_chat_agent.py"
+        );
+        // SAFETY: 只设置一个测试专用的 provider 名，值为固定脚本路径。
+        unsafe {
+            std::env::set_var("TEAMAI_PROVIDER_MCPCHATFAKE", format!("python3 '{script}'"));
+        }
+    });
+}
 
 fn fixture(name: &str) -> (Arc<Team>, McpServer) {
     let dir = std::env::temp_dir().join(format!(
@@ -150,6 +165,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_chat_message_list",
         "teamai_chat_send",
         "teamai_chat_dispatch",
+        "teamai_chat_stop",
         "teamai_search",
         "teamai_events",
         "teamai_autopilot_list",
@@ -2195,6 +2211,62 @@ fn 聊天会话与消息工具() {
         json!({"thread": thread}),
     );
     assert_eq!(gone["isError"], true);
+}
+
+#[test]
+fn 私聊工具创建后发消息会直接收到回复() {
+    register_chat_provider();
+    let (team, server) = fixture("direct-chat");
+    let agent = team
+        .create_agent(teamai_core::agent::Agent::new(
+            team.workspace().id,
+            "小码",
+            "mcpchatfake",
+        ))
+        .unwrap();
+    let created = call(
+        &server,
+        "teamai_chat_thread_create",
+        json!({"agent": "小码"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["direct"], true);
+    assert_eq!(created["agent_id"], agent.id.to_string());
+    let thread = created["id"].as_str().unwrap().to_string();
+
+    let sent = call(
+        &server,
+        "teamai_chat_send",
+        json!({"thread": thread, "body": "你好"}),
+    );
+    assert_eq!(sent["isError"], false, "{}", text_of(&sent));
+    let sent: Value = serde_json::from_str(&text_of(&sent)).unwrap();
+    assert_eq!(sent["direct"], true);
+
+    let thread_id = thread.parse().unwrap();
+    let mut messages = Vec::new();
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        messages = team.messages(thread_id, 50).unwrap();
+        if messages.len() >= 2 {
+            break;
+        }
+    }
+    assert_eq!(messages.len(), 2, "私聊应当自动收到回复：{messages:?}");
+    assert_eq!(messages[0].body, "你好");
+    assert_eq!(messages[1].body, "这是 1:1 私聊回复");
+    assert!(
+        team.issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .is_empty(),
+        "私聊不应创建用户可见任务"
+    );
+
+    let stopped = call(&server, "teamai_chat_stop", json!({"thread": thread}));
+    assert_eq!(stopped["isError"], false, "{}", text_of(&stopped));
+    let stopped: Value = serde_json::from_str(&text_of(&stopped)).unwrap();
+    assert_eq!(stopped["stopped"], false);
 }
 
 #[test]

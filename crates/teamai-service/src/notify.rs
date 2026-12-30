@@ -43,6 +43,10 @@ impl Team {
 
     /// 处理一条事件：筛选关键类型并推给所有启用的可出站渠道。
     pub async fn dispatch_channel_event(&self, event: DomainEvent) {
+        // 私密事件只属于会话拥有者，绝不外推到群机器人。
+        if event.private_to.is_some() {
+            return;
+        }
         if !should_notify(&event.kind) {
             return;
         }

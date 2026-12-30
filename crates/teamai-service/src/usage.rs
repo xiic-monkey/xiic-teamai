@@ -39,6 +39,10 @@ impl Team {
         let mut out = Vec::new();
         for (issue_id, usage) in recorded {
             if let Some(issue) = self.store().get_issue(issue_id)? {
+                // 私聊隐藏任务只计入总用量与智能体用量，不暴露成任务排行。
+                if issue.hidden {
+                    continue;
+                }
                 out.push(IssueUsage {
                     issue_id,
                     key: self.branch_key(&issue),

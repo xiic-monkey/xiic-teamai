@@ -300,6 +300,10 @@ pub struct DomainEvent {
     pub workspace_id: WorkspaceId,
     pub issue_id: Option<IssueId>,
     pub run_id: Option<RunId>,
+    /// 只允许某个成员看到的事件（例如 1:1 私聊的运行输出）。
+    /// 为 `None` 时是整个工作区可见的公共事件。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_to: Option<MemberId>,
     pub at: i64,
     pub kind: EventKind,
 }
@@ -311,6 +315,7 @@ impl DomainEvent {
             workspace_id,
             issue_id: None,
             run_id: None,
+            private_to: None,
             at: now_ms(),
             kind,
         }
@@ -323,6 +328,11 @@ impl DomainEvent {
 
     pub fn with_run(mut self, run: RunId) -> Self {
         self.run_id = Some(run);
+        self
+    }
+
+    pub fn with_private_to(mut self, member: MemberId) -> Self {
+        self.private_to = Some(member);
         self
     }
 

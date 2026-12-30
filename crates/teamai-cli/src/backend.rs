@@ -1442,6 +1442,17 @@ impl Ctx {
         }
     }
 
+    pub fn create_direct_thread(
+        &self,
+        agent_id: AgentId,
+        title: Option<&str>,
+    ) -> CliResult<ChatThread> {
+        match self {
+            Self::Local(t) => Ok(t.create_direct_thread(agent_id, title, None)?),
+            Self::Remote(r) => r.create_direct_thread(agent_id, title),
+        }
+    }
+
     pub fn rename_thread(&self, id: ChatThreadId, title: &str) -> CliResult<ChatThread> {
         match self {
             Self::Local(t) => Ok(t.rename_thread(id, title)?),
@@ -1456,10 +1467,26 @@ impl Ctx {
         }
     }
 
-    pub fn send_message(&self, thread: ChatThreadId, body: &str) -> CliResult<ChatMessage> {
+    pub fn send_message(
+        &self,
+        thread: ChatThreadId,
+        body: &str,
+        rt: &tokio::runtime::Runtime,
+    ) -> CliResult<ChatMessage> {
         match self {
-            Self::Local(t) => Ok(t.send_message(thread, body)?),
+            Self::Local(t) => {
+                let team = Arc::clone(t);
+                let body = body.to_string();
+                rt.block_on(async move { Ok(team.send_message(thread, body)?) })
+            }
             Self::Remote(r) => r.send_message(thread, body),
+        }
+    }
+
+    pub fn stop_thread(&self, thread: ChatThreadId) -> CliResult<bool> {
+        match self {
+            Self::Local(t) => Ok(t.stop_thread(thread)?),
+            Self::Remote(r) => r.stop_thread(thread),
         }
     }
 

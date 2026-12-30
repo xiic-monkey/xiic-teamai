@@ -6,7 +6,9 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use teamai_core::automation::{ChatMessage, ChatThread};
+use teamai_core::exec::Run;
 use teamai_core::ids::{AgentId, ChatMessageId, ChatThreadId};
+use teamai_core::wire::ServerToRuntime;
 
 use crate::error::{ApiError, parse_id};
 use crate::routes::{clamp_limit, non_empty_str};
@@ -41,6 +43,14 @@ pub async fn messages(
 
 #[derive(Debug, Deserialize)]
 pub struct NewThread {
+    pub title: Option<String>,
+    /// 给了智能体就是 1:1 私聊；此时标题可省略。
+    #[serde(default)]
+    pub agent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameThread {
     pub title: String,
 }
 
@@ -48,19 +58,61 @@ pub async fn create_thread(
     State(st): State<AppState>,
     Json(req): Json<NewThread>,
 ) -> Result<(StatusCode, Json<ChatThread>), ApiError> {
-    let title = non_empty_str(&req.title).ok_or_else(|| ApiError::bad_request("会话标题不能为空"))?;
-    let thread = st.team.create_thread(title)?;
+    let thread = if let Some(raw) = req.agent_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let agent_id: AgentId = parse_id(raw, "智能体")?;
+        st.team
+            .create_direct_thread(agent_id, req.title.as_deref(), None)?
+    } else {
+        let title = req
+            .title
+            .as_deref()
+            .and_then(non_empty_str)
+            .ok_or_else(|| ApiError::bad_request("会话标题不能为空"))?;
+        st.team.create_thread(title)?
+    };
     Ok((StatusCode::CREATED, Json(thread)))
 }
 
 pub async fn rename(
     State(st): State<AppState>,
     Path(id): Path<String>,
-    Json(req): Json<NewThread>,
+    Json(req): Json<RenameThread>,
 ) -> Result<Json<ChatThread>, ApiError> {
     let id: ChatThreadId = parse_id(&id, "会话")?;
     let title = non_empty_str(&req.title).ok_or_else(|| ApiError::bad_request("会话标题不能为空"))?;
     Ok(Json(st.team.rename_thread(id, title)?))
+}
+
+pub async fn active_run(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Option<Run>>, ApiError> {
+    let id: ChatThreadId = parse_id(&id, "会话")?;
+    Ok(Json(st.team.thread_active_run(id)?))
+}
+
+pub async fn stop(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let id: ChatThreadId = parse_id(&id, "会话")?;
+    let stopped = match st.team.thread_active_run(id)? {
+        Some(run) => {
+            // 绑定了远程 runtime 的运行要把取消送到那台机器，和 `/runs/{id}/cancel` 一致。
+            if let Some(runtime_id) = st.team.runtime_of_run(run.id)
+                && st.hub.is_connected(runtime_id)
+                && st
+                    .hub
+                    .send(runtime_id, ServerToRuntime::CancelRun { run_id: run.id })
+            {
+                true
+            } else {
+                st.team.cancel_run(run.id)
+            }
+        }
+        None => false,
+    };
+    Ok(Json(json!({ "stopped": stopped })))
 }
 
 pub async fn delete(

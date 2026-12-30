@@ -2657,6 +2657,19 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
             println!("已建会话 {} · {}", thread.id, thread.title);
             Ok(())
         }
+        Some("direct") => {
+            let name = args
+                .pos(1)
+                .ok_or("用法：chat direct <智能体> [--title 标题]")?;
+            let agent = backend::find_agent(ctx, &name)?;
+            let title = args.opt("--title");
+            let thread = ctx.create_direct_thread(agent.id, title.as_deref())?;
+            println!(
+                "已建 1:1 私聊 {} · {}（仅你可见，直接发消息即可对话）",
+                thread.id, thread.title
+            );
+            Ok(())
+        }
         Some("ls") | None => {
             let threads = ctx.threads()?;
             if threads.is_empty() {
@@ -2666,8 +2679,9 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
             for t in threads {
                 let n = ctx.messages(t.id, 500).map(|m| m.len()).unwrap_or(0);
                 println!(
-                    "{}  {}  {} 条 · {}",
+                    "{}  {}{}  {} 条 · {}",
                     t.id,
+                    if t.is_direct() { "[私聊] " } else { "" },
                     t.title,
                     n,
                     teamai_core::time::humanize(t.updated_at, teamai_core::time::now_ms())
@@ -2679,9 +2693,45 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
             let id = args.pos(1).ok_or("用法：chat send <会话id> <正文>")?;
             let body = args.pos(2).ok_or("用法：chat send <会话id> <正文>")?;
             let thread = backend::find_thread(ctx, &id)?;
-            let message = ctx.send_message(thread.id, &body)?;
-            println!("已发送 {}", message.id);
-            Ok(())
+            let before: Vec<_> = if thread.is_direct() {
+                ctx.messages(thread.id, 1000)?
+                    .into_iter()
+                    .map(|m| m.id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let message = ctx.send_message(thread.id, &body, rt)?;
+            if !thread.is_direct() {
+                println!("已发送 {}", message.id);
+                return Ok(());
+            }
+            // CLI 进程会随命令结束退出；本地模式下后台运行也会被一起带走，
+            // 所以直聊发送后等这条新回复落库再结束。远程模式只是多等一会儿。
+            println!("已发送 {} · 等待智能体回复…", message.id);
+            let deadline = std::time::Instant::now() + Duration::from_secs(600);
+            loop {
+                if let Ok(messages) = ctx.messages(thread.id, 1000)
+                    && let Some(reply) = messages
+                        .into_iter()
+                        .find(|m| m.id != message.id && !before.contains(&m.id))
+                {
+                    if reply.author.is_none() {
+                        println!("{}", reply.body);
+                    } else {
+                        println!("智能体：{}", reply.body);
+                    }
+                    return Ok(());
+                }
+                if std::time::Instant::now() >= deadline {
+                    println!(
+                        "智能体仍在回复；稍后用 `teamai chat show {}` 查看",
+                        thread.id
+                    );
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
         }
         Some("rename") => {
             let id = args.pos(1).ok_or("用法：chat rename <会话id> <新标题>")?;
@@ -2736,7 +2786,20 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
             println!("已派给 {}：任务 #{}，运行 {}", agent.name, issue.number, run);
             Ok(())
         }
-        Some(other) => Err(format!("chat 不认识 {other}（可用 new|ls|send|show|rename|rm|dispatch）").into()),
+        Some("stop") => {
+            let id = args.pos(1).ok_or("用法：chat stop <会话id>")?;
+            let thread = backend::find_thread(ctx, &id)?;
+            if ctx.stop_thread(thread.id)? {
+                println!("已请求停止私聊回复 {}", thread.id);
+            } else {
+                println!("这条会话当前没有进行中的回复");
+            }
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "chat 不认识 {other}（可用 new|direct|ls|send|show|rename|rm|dispatch|stop）"
+        )
+        .into()),
     }
 }
 

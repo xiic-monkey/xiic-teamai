@@ -28,11 +28,15 @@ pub async fn handler(
     State(state): State<AppState>,
     Query(q): Query<WsQuery>,
 ) -> Response {
-    match q.token {
-        Some(token) if state.authenticate(&token).is_some() => {
-            ws.on_upgrade(move |socket| session(socket, state.team.clone()))
+    match q
+        .token
+        .as_deref()
+        .and_then(|token| state.authenticate(token))
+    {
+        Some(member) => {
+            ws.on_upgrade(move |socket| session(socket, state.team.clone(), member.id))
         }
-        _ => (
+        None => (
             StatusCode::UNAUTHORIZED,
             axum::Json(json!({ "error": "令牌无效或缺失" })),
         )
@@ -40,7 +44,11 @@ pub async fn handler(
     }
 }
 
-async fn session(socket: WebSocket, team: Arc<Team>) {
+async fn session(
+    socket: WebSocket,
+    team: Arc<Team>,
+    viewer: teamai_core::ids::MemberId,
+) {
     let (mut sink, mut stream) = socket.split();
     let mut rx = team.subscribe();
 
@@ -56,6 +64,9 @@ async fn session(socket: WebSocket, team: Arc<Team>) {
         tokio::select! {
             event = rx.recv() => match event {
                 Ok(ev) => {
+                    if ev.private_to.is_some_and(|p| p != viewer) {
+                        continue;
+                    }
                     let Ok(text) = serde_json::to_string(&ev) else { continue };
                     if sink.send(Message::Text(text.into())).await.is_err() {
                         break;

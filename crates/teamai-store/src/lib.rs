@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use teamai_core::event::DomainEvent;
-use teamai_core::ids::{IssueId, RunId, WorkspaceId};
+use teamai_core::ids::{IssueId, MemberId, RunId, WorkspaceId};
 use thiserror::Error;
 use tokio::sync::broadcast;
 
@@ -155,6 +155,12 @@ impl Store {
             tx.pragma_update(None, "user_version", 11)?;
             tx.commit()?;
         }
+        if version < 12 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V12)?;
+            tx.pragma_update(None, "user_version", 12)?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
@@ -175,25 +181,40 @@ impl Store {
     /// 落库并广播。落库失败时不广播，避免 UI 看到未持久化的状态。
     ///
     /// `seq` 由数据库自增分配，返回带 seq 的事件。
-    pub fn publish(&self, event: DomainEvent) -> StoreResult<DomainEvent> {
+    pub fn publish(&self, mut event: DomainEvent) -> StoreResult<DomainEvent> {
         let kind_json = serde_json::to_string(&event.kind)?;
-        let seq = {
-            let conn = self.db();
-            conn.execute(
-                "INSERT INTO events (workspace_id, issue_id, run_id, at, kind)
-                 VALUES (?1,?2,?3,?4,?5)",
-                rusqlite::params![
-                    event.workspace_id.to_string(),
-                    event.issue_id.map(|i| i.to_string()),
-                    event.run_id.map(|r| r.to_string()),
-                    event.at,
-                    kind_json,
-                ],
-            )?;
-            conn.last_insert_rowid()
-        };
-        let mut event = event;
-        event.seq = seq;
+        let conn = self.db();
+        // 隐藏任务（1:1 私聊）产生的事件自动归属到会话拥有者：
+        // 运行输出、权限请求、状态变化都不会走公共事件流。
+        if event.private_to.is_none()
+            && let Some(issue_id) = event.issue_id
+        {
+            event.private_to = conn
+                .query_row(
+                    "SELECT owner FROM chat_threads
+                     WHERE issue_id=?1 AND owner IS NOT NULL
+                     ORDER BY created_at LIMIT 1",
+                    [issue_id.to_string()],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse().ok());
+        }
+        conn.execute(
+            "INSERT INTO events (workspace_id, issue_id, run_id, private_to, at, kind)
+             VALUES (?1,?2,?3,?4,?5,?6)",
+            rusqlite::params![
+                event.workspace_id.to_string(),
+                event.issue_id.map(|i| i.to_string()),
+                event.run_id.map(|r| r.to_string()),
+                event.private_to.map(|m| m.to_string()),
+                event.at,
+                kind_json,
+            ],
+        )?;
+        event.seq = conn.last_insert_rowid();
+        drop(conn);
         // 订阅者都掉线时 send 返回 Err，这里忽略即可。
         let _ = self.tx.send(event.clone());
         Ok(event)
@@ -207,7 +228,7 @@ impl Store {
     ) -> StoreResult<Vec<DomainEvent>> {
         let conn = self.db();
         let mut stmt = conn.prepare(
-            "SELECT seq, workspace_id, issue_id, run_id, at, kind FROM events
+            "SELECT seq, workspace_id, issue_id, run_id, at, kind, private_to FROM events
              WHERE workspace_id = ?1 ORDER BY seq DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
@@ -223,7 +244,7 @@ impl Store {
     pub fn events_for_issue(&self, issue_id: IssueId, limit: usize) -> StoreResult<Vec<DomainEvent>> {
         let conn = self.db();
         let mut stmt = conn.prepare(
-            "SELECT seq, workspace_id, issue_id, run_id, at, kind FROM events
+            "SELECT seq, workspace_id, issue_id, run_id, at, kind, private_to FROM events
              WHERE issue_id = ?1 ORDER BY seq ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
@@ -237,7 +258,7 @@ impl Store {
     pub fn events_for_run(&self, run_id: RunId) -> StoreResult<Vec<DomainEvent>> {
         let conn = self.db();
         let mut stmt = conn.prepare(
-            "SELECT seq, workspace_id, issue_id, run_id, at, kind FROM events
+            "SELECT seq, workspace_id, issue_id, run_id, at, kind, private_to FROM events
              WHERE run_id = ?1 ORDER BY seq ASC",
         )?;
         let rows = stmt.query_map([run_id.to_string()], row_to_event)?;
@@ -260,6 +281,7 @@ fn row_to_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<DomainEvent> {
         },
         at: row.get(4)?,
         kind: serde_json::from_str(&kind_json).map_err(|e| conv(5, e))?,
+        private_to: crate::read_opt_id::<MemberId>(row.get(6)?, 6)?,
     })
 }
 

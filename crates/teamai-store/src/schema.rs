@@ -478,3 +478,21 @@ CREATE TABLE run_followups (
 CREATE INDEX idx_run_followups ON run_followups(issue_id, agent_id, status, created_at);
 CREATE INDEX idx_run_followups_agent ON run_followups(agent_id, status);
 "#;
+
+/// v12：1:1 私聊。
+///
+/// - `issues.hidden` 标记内部任务：直聊的运行复用它，但任务列表/搜索/看板一律看不到。
+/// - `chat_threads` 增加拥有者、对端智能体、内部任务与项目上下文。
+/// - `events.private_to` 让私聊运行产生的事件只推给拥有者，不进入审计和外部渠道。
+pub const V12: &str = r#"
+ALTER TABLE issues ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE chat_threads ADD COLUMN owner TEXT REFERENCES members(id) ON DELETE SET NULL;
+ALTER TABLE chat_threads ADD COLUMN agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL;
+ALTER TABLE chat_threads ADD COLUMN issue_id TEXT REFERENCES issues(id) ON DELETE SET NULL;
+ALTER TABLE chat_threads ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+CREATE INDEX idx_chat_threads_owner ON chat_threads(workspace_id, owner, updated_at DESC);
+CREATE INDEX idx_chat_threads_issue ON chat_threads(issue_id);
+
+ALTER TABLE events ADD COLUMN private_to TEXT REFERENCES members(id) ON DELETE SET NULL;
+"#;

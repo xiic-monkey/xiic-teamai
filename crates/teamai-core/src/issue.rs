@@ -120,6 +120,9 @@ pub struct Issue {
     pub created_at: i64,
     pub updated_at: i64,
     pub closed_at: Option<i64>,
+    /// 内部隐藏任务：用于承载 1:1 私聊的运行，不进入任何任务列表或搜索。
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 impl Issue {
@@ -151,6 +154,7 @@ impl Issue {
             created_at: now,
             updated_at: now,
             closed_at: None,
+            hidden: false,
         }
     }
 

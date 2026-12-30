@@ -232,6 +232,18 @@ pub struct ChatThread {
     pub workspace_id: WorkspaceId,
     pub title: String,
     pub participants: Vec<MemberId>,
+    /// 1:1 私聊的拥有者。`None` 表示工作区共享会话，所有人都能看。
+    #[serde(default)]
+    pub owner: Option<MemberId>,
+    /// 1:1 私聊的对端智能体。设置后这条会话就是「私聊」，消息会直接触发回复。
+    #[serde(default)]
+    pub agent_id: Option<AgentId>,
+    /// 私聊内部用来复用运行链路的隐藏任务，不进入任务列表。
+    #[serde(default)]
+    pub issue_id: Option<IssueId>,
+    /// 会话默认使用的项目上下文。
+    #[serde(default)]
+    pub project_id: Option<ProjectId>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -244,9 +256,18 @@ impl ChatThread {
             workspace_id,
             title: title.into(),
             participants: Vec::new(),
+            owner: None,
+            agent_id: None,
+            issue_id: None,
+            project_id: None,
             created_at: now,
             updated_at: now,
         }
+    }
+
+    /// 是否是仅创建者可见的 1:1 私聊。
+    pub fn is_direct(&self) -> bool {
+        self.agent_id.is_some()
     }
 }
 

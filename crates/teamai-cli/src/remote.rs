@@ -1413,6 +1413,20 @@ impl Remote {
         self.block(self.post("/api/chat/threads", json!({ "title": title })))
     }
 
+    pub fn create_direct_thread(
+        &self,
+        agent_id: AgentId,
+        title: Option<&str>,
+    ) -> CliResult<ChatThread> {
+        self.block(self.post(
+            "/api/chat/threads",
+            json!({
+                "agent_id": agent_id.to_string(),
+                "title": title,
+            }),
+        ))
+    }
+
     pub fn rename_thread(&self, id: ChatThreadId, title: &str) -> CliResult<ChatThread> {
         let fut = async {
             let res = self
@@ -1445,6 +1459,16 @@ impl Remote {
             &format!("/api/chat/threads/{thread}/messages"),
             json!({ "body": body }),
         ))
+    }
+
+    pub fn stop_thread(&self, thread: ChatThreadId) -> CliResult<bool> {
+        let fut = async {
+            let payload: Value = self
+                .post(&format!("/api/chat/threads/{thread}/stop"), json!({}))
+                .await?;
+            Ok(payload["stopped"].as_bool().unwrap_or(false))
+        };
+        self.block(fut)
     }
 
     pub fn dispatch_from_chat(

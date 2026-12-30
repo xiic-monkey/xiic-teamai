@@ -6,9 +6,14 @@ use teamai_core::ids::IssueId;
 
 impl Team {
     pub fn recent_events(&self, limit: usize) -> ServiceResult<Vec<DomainEvent>> {
-        Ok(self
+        let events = self
             .store()
-            .recent_events(self.workspace().id, limit.clamp(1, 500))?)
+            .recent_events(self.workspace().id, limit.clamp(1, 500))?;
+        // 1:1 私聊的运行事件不进入工作区审计流。
+        Ok(events
+            .into_iter()
+            .filter(|e| e.private_to.is_none())
+            .collect())
     }
 
     pub fn issue_events(&self, issue_id: IssueId, limit: usize) -> ServiceResult<Vec<DomainEvent>> {
@@ -16,9 +21,13 @@ impl Team {
         if issue.workspace_id != self.workspace().id {
             return Err(ServiceError::not_found("任务", issue_id));
         }
-        Ok(self
+        let events = self
             .store()
-            .events_for_issue(issue_id, limit.clamp(1, 1000))?)
+            .events_for_issue(issue_id, limit.clamp(1, 1000))?;
+        Ok(events
+            .into_iter()
+            .filter(|e| e.private_to.is_none())
+            .collect())
     }
 
     /// 工作区最近事件，可按事件类型名过滤（如 `issue_created`，可逗号分隔多个）。

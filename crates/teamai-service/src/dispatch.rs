@@ -638,6 +638,22 @@ impl Team {
     async fn finalize(&self, outcome: teamai_runner::RunOutcome) {
         let issue_id = outcome.issue_id;
         let ok = outcome.run.status == RunStatus::Succeeded;
+        let hidden = self
+            .issue(issue_id)
+            .map(|issue| issue.hidden)
+            .unwrap_or(false);
+
+        if hidden {
+            if let Err(e) = self.finish_chat_run(
+                issue_id,
+                &outcome.run,
+                ok,
+                outcome.error.as_deref(),
+            ) {
+                tracing::warn!(issue = %issue_id, error = %e, "私聊回复落库失败");
+            }
+            return;
+        }
 
         // 成功 → 待评审（评审关卡是 Multica 的核心约束）；
         // 失败/取消 → 留在执行中，人可以改完再派一次。
@@ -680,6 +696,10 @@ impl Team {
         let Ok(issue) = self.issue(issue_id) else {
             return;
         };
+        // 私聊的回复已经直接写回会话，不再给任务收件箱发「等你评审」。
+        if issue.hidden {
+            return;
+        }
         let mut targets: Vec<teamai_core::ids::MemberId> = Vec::new();
         if let Some(a) = issue.assignee {
             targets.push(a);
@@ -727,6 +747,18 @@ impl Team {
         }
         run.error = Some(message.to_string());
         let _ = self.store().update_run(&run);
+        if self
+            .issue(run.issue_id)
+            .map(|issue| issue.hidden)
+            .unwrap_or(false)
+        {
+            if let Err(e) =
+                self.finish_chat_run(run.issue_id, &run, false, Some(message))
+            {
+                tracing::warn!(issue = %run.issue_id, error = %e, "私聊错误回复落库失败");
+            }
+            return;
+        }
         let _ = self.store().publish(
             DomainEvent::new(
                 self.workspace().id,

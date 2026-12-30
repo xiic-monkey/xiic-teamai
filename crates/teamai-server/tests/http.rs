@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -98,6 +98,21 @@ fn register_fake_provider() {
     unsafe {
         std::env::set_var("TEAMAI_PROVIDER_HTTPFAKE", format!("python3 '{script}'"));
     }
+}
+
+/// 1:1 私聊夹具：直接输出文本并结束，不走权限卡片。
+fn register_chat_provider() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../teamai-acp/tests/fixtures/fake_chat_agent.py"
+        );
+        // SAFETY: 只设置一个测试专用的 provider 名，值为固定脚本路径。
+        unsafe {
+            std::env::set_var("TEAMAI_PROVIDER_HTTPCHATFAKE", format!("python3 '{script}'"));
+        }
+    });
 }
 
 async fn start(name: &str) -> Served {
@@ -3408,6 +3423,118 @@ async fn 聊天会话改名与删除接口() {
         .unwrap();
     assert_eq!(res.status(), 204);
     assert!(s.team.thread(thread.id).is_err());
+}
+
+#[tokio::test]
+async fn 私聊接口自动回复且隐藏任务不出现在任务列表() {
+    register_chat_provider();
+    let s = start("direct-chat").await;
+    let agent = s
+        .team
+        .create_agent(Agent::new(s.team.workspace().id, "小码", "httpchatfake"))
+        .unwrap();
+    let agent_member = s
+        .team
+        .store()
+        .member_for_agent(agent.id)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let res = s
+        .post("/api/chat/threads")
+        .json(&json!({"agent_id": agent.id.to_string(), "title": "和小码的私聊"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let created: Value = res.json().await.unwrap();
+    assert_eq!(created["title"], "和小码的私聊");
+    assert_eq!(created["owner"], s.team.me().id.to_string());
+    assert_eq!(created["agent_id"], agent.id.to_string());
+    let thread = created["id"].as_str().unwrap().to_string();
+
+    let sent = s
+        .post(&format!("/api/chat/threads/{thread}/messages"))
+        .json(&json!({"body": "你好"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 201);
+
+    let messages = wait_until!(
+        Duration::from_secs(10),
+        "私聊应当收到智能体回复",
+        async {
+            let list: Vec<Value> = s
+                .json_get::<Vec<Value>>(&format!("/api/chat/threads/{thread}/messages?limit=50"))
+                .await;
+            (list.len() >= 2).then_some(list)
+        }
+    );
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(messages[0]["body"], "你好");
+    assert_eq!(messages[1]["body"], "这是 1:1 私聊回复");
+    assert_eq!(messages[1]["author"], agent_member.to_string());
+    // HTTP 列表里不能出现私聊的隐藏任务。
+    let issues: Vec<Value> = s.json_get("/api/issues").await;
+    assert!(issues.is_empty(), "私聊不应该创建用户可见任务：{issues:?}");
+
+    // 慢速私聊：active_run 能查到运行，stop 接口能取消。
+    let res = s
+        .post("/api/chat/threads")
+        .json(&json!({"agent_id": agent.id.to_string()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let slow: Value = res.json().await.unwrap();
+    let slow_thread = slow["id"].as_str().unwrap().to_string();
+    let sent = s
+        .post(&format!("/api/chat/threads/{slow_thread}/messages"))
+        .json(&json!({"body": "SLOW_CHAT_TEST 先别回复"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 201);
+    let active = wait_until!(
+        Duration::from_secs(10),
+        "私聊应有一条进行中的运行",
+        async {
+            let run: Option<Value> = s
+                .json_get::<Option<Value>>(&format!(
+                    "/api/chat/threads/{slow_thread}/active_run"
+                ))
+                .await;
+            run.is_some().then_some(run)
+        }
+    );
+    assert!(active.is_some());
+    let stopped: Value = s
+        .post(&format!("/api/chat/threads/{slow_thread}/stop"))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(stopped["stopped"], true);
+    let messages = wait_until!(
+        Duration::from_secs(10),
+        "停止后应当写回系统消息",
+        async {
+            let list: Vec<Value> = s
+                .json_get::<Vec<Value>>(&format!(
+                    "/api/chat/threads/{slow_thread}/messages?limit=50"
+                ))
+                .await;
+            list.iter()
+                .any(|m| m["body"] == "已停止回复")
+                .then_some(list)
+        }
+    );
+    assert!(messages.iter().any(|m| m["body"] == "已停止回复"));
 }
 
 #[tokio::test]

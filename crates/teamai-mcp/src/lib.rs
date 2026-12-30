@@ -184,6 +184,7 @@ impl McpServer {
             "teamai_chat_message_list" => self.chat_message_list(args),
             "teamai_chat_send" => self.chat_send(args),
             "teamai_chat_dispatch" => self.chat_dispatch(args),
+            "teamai_chat_stop" => self.chat_stop(args),
             "teamai_search" => self.search(args),
             "teamai_events" => self.events(args),
             "teamai_integration_list" => self.integration_list(args),
@@ -1112,6 +1113,9 @@ impl McpServer {
                 json!({
                     "id": t.id.to_string(),
                     "title": t.title,
+                    "direct": t.is_direct(),
+                    "owner": t.owner.map(|m| m.to_string()),
+                    "agent_id": t.agent_id.map(|a| a.to_string()),
                     "participants": t.participants.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
                     "message_count": count,
                     "created_at": t.created_at,
@@ -1123,17 +1127,31 @@ impl McpServer {
     }
 
     fn chat_thread_create(&self, args: &Value) -> Result<Value, String> {
-        let title = args
-            .get("title")
+        let title = args.get("title").and_then(Value::as_str);
+        let thread = match args
+            .get("agent")
             .and_then(Value::as_str)
-            .ok_or("必须给 title（会话标题）")?;
-        let thread = self
-            .team
-            .create_thread(title)
-            .map_err(|e| e.to_string())?;
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(name) => {
+                let agent = self.find_agent(name)?;
+                self.team
+                    .create_direct_thread(agent.id, title, None)
+                    .map_err(|e| e.to_string())?
+            }
+            None => {
+                let title = title.ok_or("必须给 title（会话标题）或 agent（私聊智能体）")?;
+                self.team
+                    .create_thread(title)
+                    .map_err(|e| e.to_string())?
+            }
+        };
         Ok(json!({
             "id": thread.id.to_string(),
             "title": thread.title,
+            "direct": thread.is_direct(),
+            "agent_id": thread.agent_id.map(|a| a.to_string()),
             "created_at": thread.created_at,
         }))
     }
@@ -1205,15 +1223,30 @@ impl McpServer {
             .get("body")
             .and_then(Value::as_str)
             .ok_or("必须给 body（消息正文）")?;
+        let team = Arc::clone(&self.team);
+        let body = body.to_string();
         let message = self
-            .team
-            .send_message(thread.id, body)
+            .rt
+            .block_on(async move { team.send_message(thread.id, body) })
             .map_err(|e| e.to_string())?;
         Ok(json!({
             "id": message.id.to_string(),
             "thread": message.thread_id.to_string(),
             "body": message.body,
+            "direct": thread.is_direct(),
             "created_at": message.created_at,
+        }))
+    }
+
+    fn chat_stop(&self, args: &Value) -> Result<Value, String> {
+        let thread = self.chat_thread_from_args(args)?;
+        let stopped = self
+            .team
+            .stop_thread(thread.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "thread": thread.id.to_string(),
+            "stopped": stopped,
         }))
     }
 
@@ -4911,11 +4944,13 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_chat_thread_create",
-            "description": "新建一个聊天会话，不建任务。",
+            "description": "新建聊天会话：给 agent 时创建仅自己可见的 1:1 私聊（标题可省略，消息会直接触发智能体回复）；否则创建共享聊天会话。",
             "inputSchema": {
                 "type": "object",
-                "properties": {"title": {"type": "string", "description": "会话标题"}},
-                "required": ["title"]
+                "properties": {
+                    "title": {"type": "string", "description": "会话标题（私聊可省略）"},
+                    "agent": {"type": "string", "description": "可选：私聊智能体编号或名字"}
+                }
             }
         },
         {
@@ -4953,7 +4988,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_chat_send",
-            "description": "向聊天会话发消息；@成员 会进对方收件箱。",
+            "description": "向聊天会话发消息；共享会话里 @成员 会进对方收件箱；1:1 私聊会自动触发智能体回复。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4974,6 +5009,15 @@ fn tool_list() -> Value {
                     "agent": {"type": "string", "description": "智能体编号或名字，可选"}
                 },
                 "required": ["thread", "message"]
+            }
+        },
+        {
+            "name": "teamai_chat_stop",
+            "description": "停止 1:1 私聊当前正在进行的智能体回复。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"thread": {"type": "string", "description": "私聊会话编号"}},
+                "required": ["thread"]
             }
         },
         {

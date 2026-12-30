@@ -1085,7 +1085,11 @@ impl Workbench {
                                     .min_w_0()
                                     .text_sm()
                                     .text_color(p.text)
-                                    .child(t.title.clone()),
+                                    .child(format!(
+                                        "{}{}",
+                                        if t.is_direct() { "私聊 · " } else { "" },
+                                        t.title
+                                    )),
                             )
                             .child(
                                 div()
@@ -3386,6 +3390,11 @@ impl Workbench {
     fn render_chat(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let members = self.team.members().unwrap_or_default();
         let me = self.team.me().id;
+        let active_direct = self
+            .active_thread
+            .and_then(|id| self.threads.iter().find(|t| t.id == id))
+            .is_some_and(|t| t.is_direct());
+        let replying = self.chat_active_run.is_some();
         let mut msgs: Vec<gpui_kit::AnyElement> = Vec::new();
 
         for message in &self.chat_messages {
@@ -3445,7 +3454,9 @@ impl Workbench {
                                     .text_color(p.text_2)
                                     .child(message.body.clone()),
                             )
-                            .child(
+                            .child(if active_direct {
+                                div().into_any_element()
+                            } else {
                                 div()
                                     .flex()
                                     .gap(px(ui::SP_2))
@@ -3457,8 +3468,9 @@ impl Workbench {
                                                 this.dispatch_message(payload.clone());
                                                 cx.notify();
                                             })),
-                                    ),
-                            ),
+                                    )
+                                    .into_any_element()
+                            }),
                     )
                     .into_any_element());
         }
@@ -3468,14 +3480,24 @@ impl Workbench {
                     .py(px(ui::SP_5))
                     .text_sm()
                     .text_color(p.text_3)
-                    .child("（还没有消息。说点什么，或者点某条消息的「派活」把它变成任务）")
+                    .child(if active_direct {
+                        "（还没有消息。发一条消息，对端智能体会直接回复）"
+                    } else {
+                        "（还没有消息。说点什么，或者点某条消息的「派活」把它变成任务）"
+                    })
                     .into_any_element());
         }
 
         let title = self
             .active_thread
             .and_then(|id| self.threads.iter().find(|t| t.id == id))
-            .map(|t| t.title.clone())
+            .map(|t| {
+                if t.is_direct() {
+                    format!("私聊 · {}", t.title)
+                } else {
+                    t.title.clone()
+                }
+            })
             .unwrap_or_else(|| "选一个会话".into());
         let active_thread = self.active_thread;
         let renaming = active_thread.is_some() && self.rename_thread_target == active_thread;
@@ -3537,6 +3559,25 @@ impl Workbench {
         if let Some(state) = self.chat_input.clone() {
             composer = composer.child(Textarea::new(&state));
         }
+        let mut send_actions = div().flex().items_center().gap(px(ui::SP_2));
+        if replying {
+            send_actions = send_actions.child(
+                Button::new("chat-stop")
+                    .compact()
+                    .danger()
+                    .label("停止回复")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.stop_chat();
+                        cx.notify();
+                    })),
+            );
+        }
+        send_actions = send_actions.child(
+            Button::new("chat-send")
+                .primary()
+                .label("发送")
+                .on_click(cx.listener(|this, _e, w, cx| this.send_chat(w, cx))),
+        );
         composer = composer.child(
             div()
                 .flex()
@@ -3546,19 +3587,58 @@ impl Workbench {
                     div()
                         .text_xs()
                         .text_color(p.text_3)
-                        .child(if self.active_thread.is_some() {
+                        .child(if replying {
+                            "智能体正在回复… 新消息会排队到下一轮"
+                        } else if self.active_thread.is_some() {
                             "Enter 发送 · Shift+Enter 换行"
                         } else {
                             "先开一个会话"
                         }),
                 )
-                .child(
-                    Button::new("chat-send")
-                        .primary()
-                        .label("发送")
-                        .on_click(cx.listener(|this, _e, w, cx| this.send_chat(w, cx))),
-                ),
+                .child(send_actions),
         );
+
+        let mut direct_buttons: Vec<gpui_kit::AnyElement> = Vec::new();
+        for agent in &self.agents {
+            let agent_id = agent.id;
+            let text = format!("私聊 {}", agent.name);
+            direct_buttons.push(
+                Button::new(ElementId::from(format!("chat-direct-{}", agent_id)))
+                    .compact()
+                    .label(text)
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.create_direct_chat(agent_id);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let mut direct_row = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_5))
+            .py(px(ui::SP_2))
+            .border_b_1()
+            .border_color(p.line)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("1:1 私聊（仅自己可见）"),
+            );
+        if direct_buttons.is_empty() {
+            direct_row = direct_row.child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("还没有智能体"),
+            );
+        } else {
+            direct_row = direct_row.children(direct_buttons);
+        }
 
         div()
             .flex_1()
@@ -3599,6 +3679,7 @@ impl Workbench {
                             .on_click(cx.listener(|this, _e, w, cx| this.create_thread(w, cx))),
                     ),
             )
+            .child(direct_row)
             .child(
                 div()
                     .id("chat-scroll")

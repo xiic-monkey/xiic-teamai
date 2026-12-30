@@ -244,6 +244,8 @@ pub fn app(state: AppState) -> Router {
             get(chat::messages).post(chat::send),
         )
         .route("/chat/threads/{id}/dispatch", post(chat::dispatch))
+        .route("/chat/threads/{id}/active_run", get(chat::active_run))
+        .route("/chat/threads/{id}/stop", post(chat::stop))
         .route("/permissions", get(perm::list))
         .route("/permissions/{entry}/decide", post(perm::decide))
         .route("/permissions/{entry}/cancel", post(perm::cancel))

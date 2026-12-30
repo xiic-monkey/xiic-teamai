@@ -218,8 +218,12 @@ impl Team {
         }
 
         let ok = incoming.status == RunStatus::Succeeded;
+        let hidden = self
+            .issue(issue_id)
+            .map(|issue| issue.hidden)
+            .unwrap_or(false);
         // 与 `finalize` 同一条规则：成功进「待评审」，失败/取消留在执行中等人处理
-        if ok {
+        if ok && !hidden {
             let _ = self.move_issue_to(issue_id, StateCategory::InReview);
         }
         let _ = self.store().publish(
@@ -234,7 +238,18 @@ impl Team {
             .with_issue(issue_id)
             .with_run(run_id),
         );
-        self.notify_result(issue_id, run_id, ok, incoming.error.as_deref());
+        if hidden {
+            if let Err(e) = self.finish_chat_run(
+                issue_id,
+                &incoming,
+                ok,
+                incoming.error.as_deref(),
+            ) {
+                tracing::warn!(issue = %issue_id, error = %e, "远程私聊回复落库失败");
+            }
+        } else {
+            self.notify_result(issue_id, run_id, ok, incoming.error.as_deref());
+        }
         self.store()
             .set_agent_status(incoming.agent_id, AgentStatus::Idle)?;
         self.settle_followups(incoming.agent_id, run_id, ok);
@@ -402,6 +417,13 @@ impl Team {
 
     /// 交付分支名：有项目短码就用 `短码-编号`，否则 `T-编号`。
     pub(crate) fn branch_key(&self, issue: &Issue) -> String {
+        if issue.hidden {
+            // 隐藏任务是私聊的运行载体，没有用户可见编号；
+            // 用任务 id 尾段做稳定标识，避免不同私聊共用同一个 worktree。
+            let raw = issue.id.to_string();
+            let tail: String = raw.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+            return format!("chat-{tail}");
+        }
         match issue
             .project_id
             .and_then(|p| self.project(p).ok())
@@ -437,7 +459,19 @@ impl Team {
             .with_issue(run.issue_id)
             .with_run(run_id),
         );
-        self.notify_result(run.issue_id, run_id, false, Some(why));
+        let hidden = self
+            .issue(run.issue_id)
+            .map(|issue| issue.hidden)
+            .unwrap_or(false);
+        if hidden {
+            if let Err(e) =
+                self.finish_chat_run(run.issue_id, &run, false, Some(why))
+            {
+                tracing::warn!(issue = %run.issue_id, error = %e, "私聊失败回复落库失败");
+            }
+        } else {
+            self.notify_result(run.issue_id, run_id, false, Some(why));
+        }
         self.store()
             .set_agent_status(run.agent_id, AgentStatus::Idle)?;
         Ok(())
