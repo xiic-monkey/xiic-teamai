@@ -4399,3 +4399,65 @@ fn 列表和表格可勾选批量编辑并撤销(cx: &mut TestAppContext) {
     }
     assert!(vcx.update(|_, cx| wb.read(cx).last_batch.is_none()));
 }
+
+#[gpui_kit::test]
+fn 详情可订阅任务并清理已读收件箱(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let issue_id = vcx
+        .update(|_, cx| wb.read(cx).selected)
+        .expect("默认选中任务");
+    let owner = team.me();
+    assert!(
+        vcx.update(|_, cx| wb.read(cx).selected_subscribed),
+        "创建者默认订阅任务"
+    );
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).selected_subscribers.len()), 1);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.toggle_issue_subscription_ui(issue_id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(!team.is_issue_subscribed(&owner, issue_id).unwrap());
+    assert!(!vcx.update(|_, cx| wb.read(cx).selected_subscribed));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.toggle_issue_subscription_ui(issue_id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.is_issue_subscribed(&owner, issue_id).unwrap());
+    assert!(vcx.update(|_, cx| wb.read(cx).selected_subscribed));
+
+    let read = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        owner.id,
+        teamai_core::collab::InboxKind::Subscribed,
+        "已读通知",
+    );
+    let unread = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        owner.id,
+        teamai_core::collab::InboxKind::Mentioned,
+        "未读通知",
+    );
+    team.store().insert_inbox(&read).unwrap();
+    team.store().insert_inbox(&unread).unwrap();
+    team.mark_inbox_read(read.id).unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| this.reload());
+    });
+    重画(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).inbox.len()), 2);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.clear_read_inbox_ui(cx));
+    });
+    重画(&mut vcx);
+    let remaining = vcx.update(|_, cx| wb.read(cx).inbox.clone());
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, unread.id);
+}

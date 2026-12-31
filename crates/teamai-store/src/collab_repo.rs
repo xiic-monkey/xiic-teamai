@@ -74,6 +74,46 @@ impl Store {
         Ok(())
     }
 
+    /// 只允许收件人本人改自己的通知；返回 false 表示通知不存在或不属于该成员。
+    pub fn mark_inbox_read_for(&self, id: InboxItemId, recipient: MemberId) -> StoreResult<bool> {
+        let n = self.db().execute(
+            "UPDATE inbox SET read_at=?3 WHERE id=?1 AND recipient=?2 AND read_at IS NULL",
+            params![
+                id.to_string(),
+                recipient.to_string(),
+                teamai_core::time::now_ms()
+            ],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 把已读通知重新标为未读。
+    pub fn mark_inbox_unread_for(&self, id: InboxItemId, recipient: MemberId) -> StoreResult<bool> {
+        let n = self.db().execute(
+            "UPDATE inbox SET read_at=NULL WHERE id=?1 AND recipient=?2 AND read_at IS NOT NULL",
+            params![id.to_string(), recipient.to_string()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 删除（归档）一条自己的通知。
+    pub fn delete_inbox_for(&self, id: InboxItemId, recipient: MemberId) -> StoreResult<bool> {
+        let n = self.db().execute(
+            "DELETE FROM inbox WHERE id=?1 AND recipient=?2",
+            params![id.to_string(), recipient.to_string()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 清掉某成员所有已读通知。
+    pub fn clear_read_inbox(&self, recipient: MemberId) -> StoreResult<usize> {
+        let n = self.db().execute(
+            "DELETE FROM inbox WHERE recipient=?1 AND read_at IS NOT NULL",
+            [recipient.to_string()],
+        )?;
+        Ok(n)
+    }
+
     pub fn mark_all_inbox_read(&self, recipient: MemberId) -> StoreResult<usize> {
         let n = self.db().execute(
             "UPDATE inbox SET read_at=?2 WHERE recipient=?1 AND read_at IS NULL",

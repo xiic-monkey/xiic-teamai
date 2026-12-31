@@ -587,3 +587,14 @@ CREATE TABLE issue_batches (
 CREATE INDEX idx_issue_batches_ws_actor ON issue_batches(workspace_id, actor_id, created_at DESC);
 CREATE INDEX idx_issue_batches_ws_created ON issue_batches(workspace_id, created_at DESC);
 "#;
+
+/// v19：任务订阅（评论/更新通知）与收件箱增强。
+pub const V19: &str = r#"
+CREATE TABLE issue_subscriptions (
+    issue_id   TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    member_id  TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (issue_id, member_id)
+);
+CREATE INDEX idx_issue_subscriptions_member ON issue_subscriptions(member_id, created_at DESC);
+"#;

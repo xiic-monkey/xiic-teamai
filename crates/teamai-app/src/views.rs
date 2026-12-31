@@ -1150,15 +1150,7 @@ impl Workbench {
                 groups.push(self.side_group(p, "收件箱", rows, cx));
 
                 let mut type_rows: Vec<gpui_kit::AnyElement> = Vec::new();
-                for kind in [
-                    teamai_core::collab::InboxKind::Assigned,
-                    teamai_core::collab::InboxKind::Mentioned,
-                    teamai_core::collab::InboxKind::ReviewRequested,
-                    teamai_core::collab::InboxKind::RunFinished,
-                    teamai_core::collab::InboxKind::PermissionNeeded,
-                    teamai_core::collab::InboxKind::AutopilotFired,
-                    teamai_core::collab::InboxKind::ChildrenDone,
-                ] {
+                for kind in teamai_core::collab::InboxKind::all() {
                     let n = self.inbox.iter().filter(|i| i.kind == kind).count() as i64;
                     type_rows.push(self.inbox_kind_row(p, kind, n, cx));
                 }
@@ -3319,6 +3311,8 @@ impl Workbench {
                     })
                     .unwrap_or_else(|| "-".into());
                 let issue_id = issue.id;
+                let subscribed = self.selected_subscribed;
+                let subscriber_count = self.selected_subscribers.len();
                 let confirming_delete = self.confirm_delete == Some(issue_id);
                 let mut col = div()
                     .flex()
@@ -3329,6 +3323,21 @@ impl Workbench {
                             .items_center()
                             .justify_end()
                             .gap(px(ui::SP_2))
+                            .child(
+                                Button::new(ElementId::from(format!(
+                                    "subscribe-issue-{}",
+                                    issue_id
+                                )))
+                                .compact()
+                                .label(if subscribed {
+                                    format!("取消订阅（{subscriber_count} 人）")
+                                } else {
+                                    format!("订阅任务（{subscriber_count} 人）")
+                                })
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.toggle_issue_subscription_ui(issue_id, cx);
+                                })),
+                            )
                             .child(
                                 Button::new(ElementId::from(format!("clone-issue-{}", issue_id)))
                                     .compact()
@@ -3424,6 +3433,18 @@ impl Workbench {
                     ("优先级", prio_t.to_string()),
                     ("负责人", assignee),
                     ("创建人", creator),
+                    (
+                        "订阅者",
+                        if self.selected_subscribers.is_empty() {
+                            "-".to_string()
+                        } else {
+                            self.selected_subscribers
+                                .iter()
+                                .map(|member| member.name.clone())
+                                .collect::<Vec<_>>()
+                                .join("、")
+                        },
+                    ),
                     (
                         "创建",
                         teamai_core::time::format_datetime(issue.created_at),
@@ -4552,6 +4573,14 @@ impl Workbench {
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.mark_all_read();
                         cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("inbox-clear-read")
+                    .compact()
+                    .label("清理已读")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.clear_read_inbox_ui(cx);
                     })),
             );
         if !selected_kinds.is_empty() {

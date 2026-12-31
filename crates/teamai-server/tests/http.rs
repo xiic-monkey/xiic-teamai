@@ -799,6 +799,221 @@ async fn 小队写接口与任务改挂() {
 }
 
 #[tokio::test]
+async fn 订阅通知按成员归属收件箱并支持未读与删除() {
+    let s = start("subscriptions").await;
+    let alice = s
+        .team
+        .create_member(
+            "alice",
+            Some("sub-alice@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let token: Value = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": alice.id.to_string(), "name": "subscription"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let alice_token = token["token"].as_str().unwrap().to_string();
+    let alice_req = |method: reqwest::Method, path: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {alice_token}"))
+    };
+
+    let created: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "订阅通知测试"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let issue_id = created["id"].as_str().unwrap().to_string();
+
+    let state: Value = alice_req(
+        reqwest::Method::GET,
+        &format!("/api/issues/{issue_id}/subscription"),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(state["subscribed"], false);
+    assert_eq!(state["subscribers"].as_array().unwrap().len(), 1);
+
+    let state: Value = alice_req(
+        reqwest::Method::POST,
+        &format!("/api/issues/{issue_id}/subscribe"),
+    )
+    .json(&json!({}))
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(state["subscribed"], true);
+    assert_eq!(state["subscribers"].as_array().unwrap().len(), 2);
+
+    let res = s
+        .post(&format!("/api/issues/{issue_id}/comments"))
+        .json(&json!({"body": "请关注这条任务的进展"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+
+    let items: Vec<Value> = alice_req(reqwest::Method::GET, "/api/inbox?unread_only=1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let subscribed = items
+        .iter()
+        .find(|item| item["kind"] == "subscribed")
+        .expect("订阅者应收到评论通知");
+    let item_id = subscribed["id"].as_str().unwrap().to_string();
+    assert!(
+        subscribed["title"]
+            .as_str()
+            .unwrap()
+            .contains("评论了")
+    );
+
+    let res = alice_req(
+        reqwest::Method::POST,
+        &format!("/api/inbox/{item_id}/read"),
+    )
+    .json(&json!({}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 204);
+    let res = alice_req(
+        reqwest::Method::POST,
+        &format!("/api/inbox/{item_id}/unread"),
+    )
+    .json(&json!({}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 204);
+    let unread: Vec<Value> = alice_req(reqwest::Method::GET, "/api/inbox?unread_only=1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(unread.iter().any(|item| item["id"] == item_id));
+
+    let res = alice_req(reqwest::Method::DELETE, &format!("/api/inbox/{item_id}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    let items: Vec<Value> = alice_req(reqwest::Method::GET, "/api/inbox")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(items.iter().all(|item| item["id"] != item_id));
+
+    // 退订后不再收到订阅通知；重新订阅后再清理已读。
+    let state: Value = alice_req(
+        reqwest::Method::DELETE,
+        &format!("/api/issues/{issue_id}/subscribe"),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(state["subscribed"], false);
+    let res = s
+        .post(&format!("/api/issues/{issue_id}/comments"))
+        .json(&json!({"body": "退订后的评论"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let items: Vec<Value> = alice_req(reqwest::Method::GET, "/api/inbox")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(items.iter().all(|item| item["kind"] != "subscribed"));
+
+    alice_req(
+        reqwest::Method::POST,
+        &format!("/api/issues/{issue_id}/subscribe"),
+    )
+    .json(&json!({}))
+    .send()
+    .await
+    .unwrap();
+    s.post(&format!("/api/issues/{issue_id}/comments"))
+        .json(&json!({"body": "重新订阅后的评论"}))
+        .send()
+        .await
+        .unwrap();
+    let items: Vec<Value> = alice_req(reqwest::Method::GET, "/api/inbox?unread_only=1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let item_id = items
+        .iter()
+        .find(|item| item["kind"] == "subscribed")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    alice_req(
+        reqwest::Method::POST,
+        &format!("/api/inbox/{item_id}/read"),
+    )
+    .json(&json!({}))
+    .send()
+    .await
+    .unwrap();
+    let cleared: Value = alice_req(reqwest::Method::POST, "/api/inbox/clear_read")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cleared["removed"], 1);
+    let items: Vec<Value> = alice_req(reqwest::Method::GET, "/api/inbox")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(items.is_empty());
+}
+
+#[tokio::test]
 async fn 批量编辑与撤销保护后续修改() {
     let s = start("batches").await;
     let alice = s

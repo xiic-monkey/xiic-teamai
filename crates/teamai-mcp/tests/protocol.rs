@@ -216,10 +216,16 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_batch_update",
         "teamai_issue_batch_undo",
         "teamai_issue_batch_list",
+        "teamai_issue_subscribe",
+        "teamai_issue_unsubscribe",
+        "teamai_issue_subscribers",
         "teamai_channel_notify",
         "teamai_issue_delete",
         "teamai_inbox_read",
         "teamai_inbox_read_all",
+        "teamai_inbox_unread",
+        "teamai_inbox_delete",
+        "teamai_inbox_clear_read",
         "teamai_issue_pr_remove",
         "teamai_run_cancel",
         "teamai_run_retry",
@@ -581,6 +587,106 @@ fn 批量编辑工具支持更新撤销与列表() {
 
     let again = call(&server, "teamai_issue_batch_undo", json!({}));
     assert_eq!(again["isError"], true);
+}
+
+#[test]
+fn 订阅工具与收件箱未读删除清理工具() {
+    let (team, server) = fixture("subscriptions");
+    let alice = team
+        .create_member(
+            "alice",
+            Some("mcp-alice@example.com".into()),
+            teamai_core::org::Role::Member,
+    )
+    .unwrap();
+    let issue = team.create_issue(NewIssue::new("订阅工具测试")).unwrap();
+    team.subscribe_issue(&alice, issue.id).unwrap();
+
+    let state = call(&server, "teamai_issue_subscribers", json!({"key": "#1"}));
+    assert_eq!(state["isError"], false, "{}", text_of(&state));
+    let state: Value = serde_json::from_str(&text_of(&state)).unwrap();
+    assert_eq!(state["subscribed"], true, "创建者应自动订阅");
+    assert_eq!(state["subscriber_count"], 2);
+    assert_eq!(state["subscribers"][0], team.me().name);
+    assert_eq!(state["subscribers"][1], alice.name);
+
+    let state = call(&server, "teamai_issue_unsubscribe", json!({"key": "#1"}));
+    assert_eq!(state["isError"], false, "{}", text_of(&state));
+    let state: Value = serde_json::from_str(&text_of(&state)).unwrap();
+    assert_eq!(state["subscribed"], false);
+    assert_eq!(state["subscriber_count"], 1);
+
+    let state = call(&server, "teamai_issue_subscribe", json!({"key": "#1"}));
+    assert_eq!(state["isError"], false, "{}", text_of(&state));
+    let state: Value = serde_json::from_str(&text_of(&state)).unwrap();
+    assert_eq!(state["subscribed"], true);
+    assert_eq!(state["subscriber_count"], 2);
+    let names: Vec<&str> = state["subscribers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect();
+    assert!(names.contains(&team.me().name.as_str()));
+    assert!(names.contains(&alice.name.as_str()));
+
+    // 直接给当前成员塞两条收件箱，验证未读、删除与清理已读。
+    let owner = team.me();
+    let first = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        owner.id,
+        teamai_core::collab::InboxKind::Subscribed,
+        "订阅任务有更新",
+    );
+    let second = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        owner.id,
+        teamai_core::collab::InboxKind::Mentioned,
+        "有人提到了你",
+    );
+    team.store().insert_inbox(&first).unwrap();
+    team.store().insert_inbox(&second).unwrap();
+
+    let listed = call(&server, "teamai_inbox_list", json!({"kind": "subscribed"}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["items"][0]["id"], first.id.to_string());
+
+    let read = call(&server, "teamai_inbox_read", json!({"id": first.id.to_string()}));
+    assert_eq!(read["isError"], false);
+    let unread = call(
+        &server,
+        "teamai_inbox_unread",
+        json!({"id": first.id.to_string()}),
+    );
+    assert_eq!(unread["isError"], false, "{}", text_of(&unread));
+    let listed = call(&server, "teamai_inbox_list", json!({"kind": "subscribed"}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["unread_count"], 1);
+
+    let read = call(&server, "teamai_inbox_read", json!({"id": first.id.to_string()}));
+    assert_eq!(read["isError"], false);
+    let cleared = call(&server, "teamai_inbox_clear_read", json!({}));
+    assert_eq!(cleared["isError"], false, "{}", text_of(&cleared));
+    let cleared: Value = serde_json::from_str(&text_of(&cleared)).unwrap();
+    assert_eq!(cleared["removed"], 1);
+
+    let deleted = call(
+        &server,
+        "teamai_inbox_delete",
+        json!({"id": second.id.to_string()}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let deleted: Value = serde_json::from_str(&text_of(&deleted)).unwrap();
+    assert_eq!(deleted["deleted"], true);
+    let listed = call(&server, "teamai_inbox_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
+
+    // 只是确认订阅查询未受收件箱操作影响。
+    let again = call(&server, "teamai_issue_subscribers", json!({"key": "#1"}));
+    let again: Value = serde_json::from_str(&text_of(&again)).unwrap();
+    assert_eq!(again["subscribed"], true);
 }
 
 #[test]

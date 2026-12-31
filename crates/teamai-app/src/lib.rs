@@ -479,6 +479,10 @@ pub struct Workbench {
     pub(crate) batch_selected: std::collections::HashSet<IssueId>,
     /// 最近一次可撤销的批量编辑。
     pub(crate) last_batch: Option<IssueBatch>,
+    /// 当前选中任务的订阅者。
+    pub(crate) selected_subscribers: Vec<Member>,
+    /// 当前成员是否订阅了选中任务。
+    pub(crate) selected_subscribed: bool,
 
     // ---- 工作区配置（设置页要展示与修改的对象）
     pub(crate) members: Vec<Member>,
@@ -674,6 +678,8 @@ impl Workbench {
             view_manage_prefill: None,
             batch_selected: std::collections::HashSet::new(),
             last_batch: None,
+            selected_subscribers: Vec::new(),
+            selected_subscribed: false,
             search_box: None,
             global_search_box: None,
             global_search_results: None,
@@ -921,6 +927,8 @@ impl Workbench {
             self.recent_runs.clear();
             self.view_run_id = None;
             self.subtasks.clear();
+            self.selected_subscribers.clear();
+            self.selected_subscribed = false;
             return;
         };
         self.latest_run = self.team.runs(id, 1).unwrap_or_default().into_iter().next();
@@ -937,6 +945,11 @@ impl Workbench {
             self.view_run_id = None;
         }
         self.subtasks = self.team.issue_children(id).unwrap_or_default();
+        self.selected_subscribers = self.team.issue_subscribers(id).unwrap_or_default();
+        self.selected_subscribed = self
+            .team
+            .is_issue_subscribed(&self.team.me(), id)
+            .unwrap_or(false);
         let viewed_run = self
             .view_run_id
             .and_then(|rid| self.recent_runs.iter().find(|r| r.id == rid).cloned())
@@ -2280,6 +2293,43 @@ impl Workbench {
             Ok(()) => self.reload(),
             Err(e) => self.say(format!("标记已读失败：{e}")),
         }
+    }
+
+    /// 清理全部已读通知；未读条目保留。
+    pub(crate) fn clear_read_inbox_ui(&mut self, cx: &mut Context<Self>) {
+        match self.team.clear_read_inbox() {
+            Ok(removed) => {
+                self.say(format!("已清理 {removed} 条已读通知"));
+                self.reload();
+            }
+            Err(e) => self.say(format!("清理已读通知失败：{e}")),
+        }
+        cx.notify();
+    }
+
+    /// 订阅/退订当前成员对一条任务的更新通知。
+    pub(crate) fn toggle_issue_subscription_ui(
+        &mut self,
+        id: IssueId,
+        cx: &mut Context<Self>,
+    ) {
+        let result = if self.selected_subscribed {
+            self.team.unsubscribe_issue(&self.team.me(), id)
+        } else {
+            self.team.subscribe_issue(&self.team.me(), id)
+        };
+        match result {
+            Ok(subscribed) => {
+                self.say(if subscribed {
+                    "已订阅任务更新"
+                } else {
+                    "已取消订阅"
+                });
+                self.reload_detail();
+            }
+            Err(e) => self.say(format!("订阅操作失败：{e}")),
+        }
+        cx.notify();
     }
 
     /// 删除当前选中任务的一条评论并刷新详情。

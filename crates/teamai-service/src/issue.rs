@@ -120,6 +120,12 @@ impl Team {
 
         self.store().insert_issue(&mut issue)?;
         self.record(issue.id, ActivityKind::Created)?;
+        self.auto_subscribe_issue(issue.id, self.me().id)?;
+        if let Some(assignee) = issue.assignee
+            && assignee != self.me().id
+        {
+            self.auto_subscribe_issue(issue.id, assignee)?;
+        }
         self.store().publish(
             DomainEvent::new(
                 self.workspace().id,
@@ -317,6 +323,26 @@ impl Team {
             )
             .with_issue(id),
         )?;
+        if let Some(to) = assignee {
+            self.auto_subscribe_issue(id, to)?;
+        }
+        if previous != assignee {
+            let mut exclude = Vec::new();
+            if let Some(to) = assignee
+                && to != self.me().id
+            {
+                exclude.push(to);
+            }
+            let title = match assignee {
+                Some(to) => format!(
+                    "「{}」指派给 {}",
+                    issue.title,
+                    self.member(to).map(|m| m.name).unwrap_or_else(|_| "成员".into())
+                ),
+                None => format!("「{}」取消了负责人", issue.title),
+            };
+            self.notify_issue_subscribers(&issue, self.me().id, &exclude, title)?;
+        }
         if let Some(to) = assignee
             && Some(to) != previous
             && to != self.me().id
@@ -436,6 +462,12 @@ impl Team {
                 },
             )
             .with_issue(id),
+        )?;
+        self.notify_issue_subscribers(
+            &issue,
+            self.me().id,
+            &[],
+            format!("「{}」状态：{} → {}", issue.title, from.name, to.name),
         )?;
         if !from.is_closed() && to.is_closed() {
             if let Err(error) = self.notify_child_barrier(id) {
@@ -557,6 +589,13 @@ impl Team {
         let comment = Comment::new(id, Some(self.me().id), body.clone());
         self.store().insert_comment(&comment)?;
         self.record(id, ActivityKind::Commented { comment: comment.id })?;
+        let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let preview: String = flat.chars().take(60).collect();
+        let preview = if flat.chars().count() > 60 {
+            format!("{preview}…")
+        } else {
+            preview
+        };
         self.store().publish(
             DomainEvent::new(
                 self.workspace().id,
@@ -570,9 +609,12 @@ impl Team {
             .with_issue(id),
         )?;
 
+        self.auto_subscribe_issue(id, self.me().id)?;
+        let mentioned = self.mentioned_members(&comment)?;
         // @提及 → 收件箱。被提及的 Agent 要不要立刻接活由调用方决定
         // （见 `agent_mentions`），这里不自动烧钱。
-        for member in self.mentioned_members(&comment)? {
+        for member in &mentioned {
+            let member = *member;
             if member == self.me().id {
                 continue;
             }
@@ -586,6 +628,12 @@ impl Team {
                 .with_issue(id),
             )?;
         }
+        let title = if preview.is_empty() {
+            format!("{} 评论了「{}」", self.me().name, issue.title)
+        } else {
+            format!("{} 评论了「{}」：{}", self.me().name, issue.title, preview)
+        };
+        self.notify_issue_subscribers(&issue, self.me().id, &mentioned, title)?;
         Ok(comment)
     }
 
@@ -715,6 +763,20 @@ impl Team {
             ReviewVerdict::Commented => {}
         }
 
+        self.auto_subscribe_issue(id, self.me().id)?;
+        let mut exclude = Vec::new();
+        if let Some(creator) = issue.creator
+            && creator != self.me().id
+        {
+            exclude.push(creator);
+        }
+        self.notify_issue_subscribers(
+            &issue,
+            self.me().id,
+            &exclude,
+            format!("「{}」的评审结果：{}", issue.title, verdict.label()),
+        )?;
+
         // 有交付物时通知创建者
         if let Some(creator) = issue.creator
             && creator != self.me().id
@@ -740,7 +802,7 @@ impl Team {
         Ok(())
     }
 
-    pub(crate) fn publish_updated(&self, issue: IssueId) -> ServiceResult<()> {
+    pub(crate) fn publish_updated_event(&self, issue: IssueId) -> ServiceResult<()> {
         self.store().publish(
             DomainEvent::new(
                 self.workspace().id,
@@ -749,6 +811,17 @@ impl Team {
             .with_issue(issue),
         )?;
         Ok(())
+    }
+
+    pub(crate) fn publish_updated(&self, issue: IssueId) -> ServiceResult<()> {
+        self.publish_updated_event(issue)?;
+        let issue = self.issue(issue)?;
+        self.notify_issue_subscribers(
+            &issue,
+            self.me().id,
+            &[],
+            format!("「{}」有更新", issue.title),
+        )
     }
 
     // ------------------------------------------------------------ 标签与项目

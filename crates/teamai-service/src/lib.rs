@@ -61,6 +61,7 @@ mod wecom;
 mod token;
 mod usage;
 mod view;
+mod subscription;
 mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
 pub use dingtalk::dingtalk_signature;
@@ -815,7 +816,17 @@ impl Team {
     // ------------------------------------------------------------ 收件箱
 
     pub fn inbox(&self, unread_only: bool, limit: usize) -> ServiceResult<Vec<InboxItem>> {
-        Ok(self.store.list_inbox(self.me().id, unread_only, limit)?)
+        self.inbox_for(&self.me(), unread_only, limit)
+    }
+
+    /// 指定成员的收件箱；HTTP 按当前令牌成员读取，桌面端/CLI 本地模式用 `inbox()`。
+    pub fn inbox_for(
+        &self,
+        actor: &Member,
+        unread_only: bool,
+        limit: usize,
+    ) -> ServiceResult<Vec<InboxItem>> {
+        Ok(self.store.list_inbox(actor.id, unread_only, limit)?)
     }
 
     /// 收件箱列表，可按通知类型过滤（如 overdue / review_requested）。
@@ -835,9 +846,20 @@ impl Team {
         kinds: Option<&str>,
         limit: usize,
     ) -> ServiceResult<Vec<InboxItem>> {
+        self.inbox_filtered_kinds_for(&self.me(), unread_only, kinds, limit)
+    }
+
+    /// 指定成员的收件箱列表，可按通知类型过滤（逗号分隔多个）。
+    pub fn inbox_filtered_kinds_for(
+        &self,
+        actor: &Member,
+        unread_only: bool,
+        kinds: Option<&str>,
+        limit: usize,
+    ) -> ServiceResult<Vec<InboxItem>> {
         let limit = limit.clamp(1, 500);
         let Some(raw) = kinds.map(str::trim).filter(|s| !s.is_empty()) else {
-            return self.inbox(unread_only, limit);
+            return self.inbox_for(actor, unread_only, limit);
         };
         let mut wants = Vec::new();
         for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -847,7 +869,7 @@ impl Team {
                 wants.push(kind);
             }
         }
-        let items = self.store().list_inbox(self.me().id, unread_only, 500)?;
+        let items = self.store().list_inbox(actor.id, unread_only, 500)?;
         Ok(items
             .into_iter()
             .filter(|i| wants.contains(&i.kind))
@@ -856,24 +878,75 @@ impl Team {
     }
 
     pub fn unread_count(&self) -> ServiceResult<i64> {
-        Ok(self.store.unread_count(self.me().id)?)
+        self.unread_count_for(&self.me())
+    }
+
+    pub fn unread_count_for(&self, actor: &Member) -> ServiceResult<i64> {
+        Ok(self.store.unread_count(actor.id)?)
     }
 
     /// 未读数，可按通知类型过滤（逗号分隔多个）。
     pub fn unread_count_filtered(&self, kinds: Option<&str>) -> ServiceResult<i64> {
+        self.unread_count_filtered_for(&self.me(), kinds)
+    }
+
+    pub fn unread_count_filtered_for(
+        &self,
+        actor: &Member,
+        kinds: Option<&str>,
+    ) -> ServiceResult<i64> {
         let Some(raw) = kinds.map(str::trim).filter(|s| !s.is_empty()) else {
-            return self.unread_count();
+            return self.unread_count_for(actor);
         };
-        Ok(self.inbox_filtered_kinds(true, Some(raw), 500)?.len() as i64)
+        Ok(self
+            .inbox_filtered_kinds_for(actor, true, Some(raw), 500)?
+            .len() as i64)
     }
 
     pub fn mark_inbox_read(&self, id: InboxItemId) -> ServiceResult<()> {
-        self.store.mark_inbox_read(id)?;
+        self.mark_inbox_read_for(&self.me(), id)
+    }
+
+    pub fn mark_inbox_read_for(&self, actor: &Member, id: InboxItemId) -> ServiceResult<()> {
+        self.owned_inbox(actor, id)?;
+        self.store.mark_inbox_read_for(id, actor.id)?;
         Ok(())
     }
 
+    pub fn mark_inbox_unread(&self, id: InboxItemId) -> ServiceResult<()> {
+        self.mark_inbox_unread_for(&self.me(), id)
+    }
+
+    pub fn mark_inbox_unread_for(&self, actor: &Member, id: InboxItemId) -> ServiceResult<()> {
+        self.owned_inbox(actor, id)?;
+        self.store.mark_inbox_unread_for(id, actor.id)?;
+        Ok(())
+    }
+
+    pub fn delete_inbox(&self, id: InboxItemId) -> ServiceResult<()> {
+        self.delete_inbox_for(&self.me(), id)
+    }
+
+    pub fn delete_inbox_for(&self, actor: &Member, id: InboxItemId) -> ServiceResult<()> {
+        self.owned_inbox(actor, id)?;
+        self.store.delete_inbox_for(id, actor.id)?;
+        Ok(())
+    }
+
+    pub fn clear_read_inbox(&self) -> ServiceResult<usize> {
+        self.clear_read_inbox_for(&self.me())
+    }
+
+    pub fn clear_read_inbox_for(&self, actor: &Member) -> ServiceResult<usize> {
+        Ok(self.store.clear_read_inbox(actor.id)?)
+    }
+
     pub fn mark_all_inbox_read(&self) -> ServiceResult<usize> {
-        Ok(self.store.mark_all_inbox_read(self.me().id)?)
+        self.mark_all_inbox_read_for(&self.me())
+    }
+
+    pub fn mark_all_inbox_read_for(&self, actor: &Member) -> ServiceResult<usize> {
+        Ok(self.store.mark_all_inbox_read(actor.id)?)
     }
 
     pub fn mark_inbox_kind_read(
@@ -887,14 +960,39 @@ impl Team {
         &self,
         kinds: &[teamai_core::collab::InboxKind],
     ) -> ServiceResult<usize> {
+        self.mark_inbox_kinds_read_for(&self.me(), kinds)
+    }
+
+    pub fn mark_inbox_kinds_read_for(
+        &self,
+        actor: &Member,
+        kinds: &[teamai_core::collab::InboxKind],
+    ) -> ServiceResult<usize> {
         let now = teamai_core::time::now_ms();
         let mut marked = 0usize;
         for kind in kinds {
             marked += self
                 .store
-                .mark_inbox_kind_read(self.me().id, kind.as_str(), now)?;
+                .mark_inbox_kind_read(actor.id, kind.as_str(), now)?;
         }
         Ok(marked)
+    }
+
+    fn owned_inbox(
+        &self,
+        actor: &Member,
+        id: InboxItemId,
+    ) -> ServiceResult<InboxItem> {
+        let item = self
+            .store
+            .get_inbox(id)?
+            .ok_or_else(|| ServiceError::not_found("收件箱条目", id))?;
+        if item.recipient != actor.id {
+            return Err(ServiceError::Forbidden(
+                "不能操作他人的收件箱通知".into(),
+            ));
+        }
+        Ok(item)
     }
 
     /// 投递一条收件箱，同时广播。

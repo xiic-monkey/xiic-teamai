@@ -1331,6 +1331,27 @@ impl Ctx {
         }
     }
 
+    pub fn subscribe_issue(&self, id: IssueId) -> CliResult<bool> {
+        match self {
+            Self::Local(t) => Ok(t.subscribe_issue(&t.me(), id)?),
+            Self::Remote(r) => r.subscribe_issue(id),
+        }
+    }
+
+    pub fn unsubscribe_issue(&self, id: IssueId) -> CliResult<bool> {
+        match self {
+            Self::Local(t) => Ok(t.unsubscribe_issue(&t.me(), id)?),
+            Self::Remote(r) => r.unsubscribe_issue(id),
+        }
+    }
+
+    pub fn issue_subscribers(&self, id: IssueId) -> CliResult<Vec<Member>> {
+        match self {
+            Self::Local(t) => Ok(t.issue_subscribers(id)?),
+            Self::Remote(r) => r.issue_subscribers(id),
+        }
+    }
+
     pub fn issue_by_key(&self, key: &str) -> CliResult<Option<Issue>> {
         match self {
             Self::Local(t) => Ok(t.issue_by_key(key)?),
@@ -1634,6 +1655,27 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.mark_inbox_read(id)?),
             Self::Remote(r) => r.mark_inbox_read(id),
+        }
+    }
+
+    pub fn mark_inbox_unread(&self, id: InboxItemId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.mark_inbox_unread(id)?),
+            Self::Remote(r) => r.mark_inbox_unread(id),
+        }
+    }
+
+    pub fn delete_inbox(&self, id: InboxItemId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_inbox(id)?),
+            Self::Remote(r) => r.delete_inbox(id),
+        }
+    }
+
+    pub fn clear_read_inbox(&self) -> CliResult<usize> {
+        match self {
+            Self::Local(t) => Ok(t.clear_read_inbox()?),
+            Self::Remote(r) => r.clear_read_inbox(),
         }
     }
 

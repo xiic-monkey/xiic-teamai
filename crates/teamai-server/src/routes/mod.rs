@@ -22,6 +22,7 @@ pub mod relations;
 pub mod runs;
 pub mod search;
 pub mod squads;
+pub mod subscriptions;
 pub mod tokens;
 pub mod usage;
 pub mod views;
@@ -187,6 +188,11 @@ pub fn app(state: AppState) -> Router {
         .route("/issues", get(issues::list).post(issues::create))
         .route("/issues/by-key/{key}", get(issues::by_key))
         .route("/issues/batch", post(batches::batch_update))
+        .route("/issues/{id}/subscription", get(subscriptions::get))
+        .route(
+            "/issues/{id}/subscribe",
+            post(subscriptions::subscribe).delete(subscriptions::unsubscribe),
+        )
         .route("/issue-batches", get(batches::list))
         .route("/issue-batches/latest", get(batches::latest))
         .route("/issue-batches/{id}/undo", post(batches::undo))
@@ -251,8 +257,11 @@ pub fn app(state: AppState) -> Router {
         .route("/runs/{id}/retry", post(runs::retry))
         .route("/inbox", get(inbox::list))
         .route("/inbox/unread_count", get(inbox::unread_count))
+        .route("/inbox/clear_read", post(inbox::clear_read))
         .route("/inbox/read_all", post(inbox::read_all))
         .route("/inbox/{id}/read", post(inbox::read))
+        .route("/inbox/{id}/unread", post(inbox::unread))
+        .route("/inbox/{id}", delete(inbox::delete))
         .route("/usage", get(inbox::usage))
         .route("/usage/agents", get(usage::agents))
         .route("/usage/issues", get(usage::issues))

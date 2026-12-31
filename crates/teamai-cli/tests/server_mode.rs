@@ -151,6 +151,36 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     let mut runs = Vec::new();
     let mut ids = Vec::new();
 
+    // 预置的一条订阅通知：验证 CLI 的已读/未读/删除在两种后端下输出一致。
+    take(backend, &["inbox", "--limit", "1"], &mut runs, &mut ids);
+    let seeded_id = ids.last().cloned().unwrap_or_default();
+    take(
+        backend,
+        &["inbox", "read", seeded_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["inbox", "unread", seeded_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["inbox", "--unread", "--limit", "1"],
+        &mut runs,
+        &mut ids,
+    );
+    let seeded_id = ids.last().cloned().unwrap_or_default();
+    take(
+        backend,
+        &["inbox", "rm", seeded_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["inbox", "--limit", "1"], &mut runs, &mut ids);
+
     take(backend, &["issue", "new", "任务甲", "--body", "正文甲"], &mut runs, &mut ids);
     take(backend, &["issue", "ls"], &mut runs, &mut ids);
     take(backend, &["issue", "ls", "--no-due"], &mut runs, &mut ids);
@@ -916,6 +946,12 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "batches"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    // 任务订阅
+    take(backend, &["issue", "subscribe", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "subscribers", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "unsubscribe", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "subscribers", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "subscribe", "1"], &mut runs, &mut ids);
 
     (runs, ids)
 }
@@ -941,6 +977,13 @@ async fn 本地与远程后端给出同样的结果() {
         },
     )
     .unwrap();
+    let local_inbox = teamai_core::collab::InboxItem::new(
+        local_team.workspace().id,
+        local_team.me().id,
+        teamai_core::collab::InboxKind::Subscribed,
+        "订阅通知",
+    );
+    local_team.store().insert_inbox(&local_inbox).unwrap();
 
     let local = Backend::Local {
         db: local_db.clone(),
@@ -959,6 +1002,13 @@ async fn 本地与远程后端给出同样的结果() {
         },
     )
     .unwrap();
+    let remote_inbox = teamai_core::collab::InboxItem::new(
+        team.workspace().id,
+        team.me().id,
+        teamai_core::collab::InboxKind::Subscribed,
+        "订阅通知",
+    );
+    team.store().insert_inbox(&remote_inbox).unwrap();
 
     let router = teamai_server::app(team.clone(), TOKEN);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

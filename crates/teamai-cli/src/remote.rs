@@ -1346,6 +1346,36 @@ impl Remote {
         self.block(self.get(&format!("/api/issues/by-key/{key}")))
     }
 
+    pub fn subscribe_issue(&self, id: IssueId) -> CliResult<bool> {
+        let fut = async {
+            let payload: Value = self
+                .post(&format!("/api/issues/{id}/subscribe"), json!({}))
+                .await?;
+            Ok(payload["subscribed"].as_bool().unwrap_or(false))
+        };
+        self.block(fut)
+    }
+
+    pub fn unsubscribe_issue(&self, id: IssueId) -> CliResult<bool> {
+        let fut = async {
+            let payload: Value = self
+                .delete(&format!("/api/issues/{id}/subscribe"))
+                .await?;
+            Ok(payload["subscribed"].as_bool().unwrap_or(false))
+        };
+        self.block(fut)
+    }
+
+    pub fn issue_subscribers(&self, id: IssueId) -> CliResult<Vec<Member>> {
+        let fut = async {
+            let payload: Value = self
+                .get(&format!("/api/issues/{id}/subscription"))
+                .await?;
+            serde_json::from_value(payload["subscribers"].clone()).map_err(Into::into)
+        };
+        self.block(fut)
+    }
+
     pub fn batch_update_issues(
         &self,
         ids: &[IssueId],
@@ -1728,6 +1758,39 @@ impl Remote {
                 .await?;
             let _ = Self::text_of(res).await?;
             Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn mark_inbox_unread(&self, id: InboxItemId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.post(self.url(&format!("/api/inbox/{id}/unread"))))
+                .json(&json!({}))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn delete_inbox(&self, id: InboxItemId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/inbox/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn clear_read_inbox(&self) -> CliResult<usize> {
+        let fut = async {
+            let payload: Value = self.post("/api/inbox/clear_read", json!({})).await?;
+            Ok(payload["removed"].as_u64().unwrap_or(0) as usize)
         };
         self.block(fut)
     }

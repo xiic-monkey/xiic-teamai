@@ -1136,6 +1136,52 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             Ok(())
         }
+        "subscribe" => {
+            let key = args.pos(0).ok_or("用法：teamai issue subscribe <KEY>")?;
+            let issue = backend::find_issue(ctx, &key)?;
+            let subscribed = ctx.subscribe_issue(issue.id)?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "{}  {}",
+                lookup.issue_key(&issue),
+                if subscribed { "已订阅" } else { "订阅失败" }
+            );
+            Ok(())
+        }
+        "unsubscribe" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai issue unsubscribe <KEY>")?;
+            let issue = backend::find_issue(ctx, &key)?;
+            let subscribed = ctx.unsubscribe_issue(issue.id)?;
+            let lookup = ctx.lookup()?;
+            println!(
+                "{}  {}",
+                lookup.issue_key(&issue),
+                if subscribed { "仍然订阅" } else { "已取消订阅" }
+            );
+            Ok(())
+        }
+        "subscribers" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai issue subscribers <KEY>")?;
+            let issue = backend::find_issue(ctx, &key)?;
+            let members = ctx.issue_subscribers(issue.id)?;
+            let lookup = ctx.lookup()?;
+            let names: Vec<String> = members.into_iter().map(|m| m.name).collect();
+            println!(
+                "{}  订阅者（{}）：{}",
+                lookup.issue_key(&issue),
+                names.len(),
+                if names.is_empty() {
+                    "无".into()
+                } else {
+                    names.join("、")
+                }
+            );
+            Ok(())
+        }
         "ls" | "list" => {
             if let Some(view) = args.opt("--view") {
                 if args
@@ -3779,16 +3825,30 @@ fn cmd_chat(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResul
 }
 
 fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
-    if raw.first().map(String::as_str) == Some("read") {
-        let id = raw
-            .get(1)
-            .ok_or("用法：teamai inbox read <收件箱id>")?;
-        let id: InboxItemId = id
-            .parse()
-            .map_err(|_| format!("无法解析的收件箱编号：{id}"))?;
-        ctx.mark_inbox_read(id)?;
-        println!("已读");
-        return Ok(());
+    if let Some(sub) = raw.first().map(String::as_str) {
+        if matches!(sub, "read" | "unread" | "rm" | "delete") {
+            let id = raw
+                .get(1)
+                .ok_or_else(|| format!("用法：teamai inbox {sub} <收件箱id>"))?;
+            let id: InboxItemId = id
+                .parse()
+                .map_err(|_| format!("无法解析的收件箱编号：{id}"))?;
+            match sub {
+                "read" => {
+                    ctx.mark_inbox_read(id)?;
+                    println!("已读");
+                }
+                "unread" => {
+                    ctx.mark_inbox_unread(id)?;
+                    println!("已标为未读");
+                }
+                _ => {
+                    ctx.delete_inbox(id)?;
+                    println!("已删除通知");
+                }
+            }
+            return Ok(());
+        }
     }
     let args = Args::new(raw);
     let kind_raw = args.opt("--kind");
@@ -3813,6 +3873,11 @@ fn cmd_inbox(ctx: &Ctx, raw: &[String]) -> CliResult {
             None => ctx.mark_all_inbox_read()?,
         };
         println!("已读 {n} 条");
+        return Ok(());
+    }
+    if args.has("--clear-read") {
+        let n = ctx.clear_read_inbox()?;
+        println!("已清理 {n} 条已读通知");
         return Ok(());
     }
     let limit = match args.opt("--limit") {
@@ -4225,6 +4290,9 @@ fn print_help() {
   issue batch <KEY> [<KEY> ...] [--state 列名|类别] [--priority P] [--assignee 名字|我|none] [--project 短码|none] [--squad 小队|none] [--stage N|none] [--add-label 标签] [--remove-label 标签]
   issue undo [批次id|last]   撤销批量编辑（省略或 last 撤销最近一批）
   issue batches [--limit N]  查看最近批量编辑记录
+  issue subscribe <KEY>      订阅任务的评论与字段更新
+  issue unsubscribe <KEY>    取消订阅任务
+  issue subscribers <KEY>    查看任务订阅者
   issue move <KEY> <列名|类别|状态id>
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>
@@ -4311,7 +4379,7 @@ fn print_help() {
   chat rename <会话id> <新标题>
   chat rm <会话id>
   chat dispatch <会话id> <消息id> [--agent 名字]
-  inbox [--unread] [--kind overdue,run_finished] [--limit N] | inbox --count [--kind overdue,run_finished] | inbox read <收件箱id> | inbox --read-all [--kind overdue,run_finished]
+  inbox [--unread] [--kind overdue,run_finished] [--limit N] | inbox --count [--kind overdue,run_finished] | inbox read|unread <收件箱id> | inbox rm <收件箱id> | inbox --read-all [--kind overdue,run_finished] | inbox --clear-read
   run <KEY> [--agent 名字]        前台跑一次并跟日志
   logs <KEY> [--run 运行id] [--kind text,tool,error]   打印最近一次或指定运行的日志（可按类型过滤）
   usage [--by-agent | --by-issue [--limit N]]

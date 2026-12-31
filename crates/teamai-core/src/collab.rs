@@ -23,9 +23,26 @@ pub enum InboxKind {
     Overdue,
     /// 子任务阶段完成或全部子任务完成
     ChildrenDone,
+    /// 你订阅的任务有评论或字段变化
+    Subscribed,
 }
 
 impl InboxKind {
+    /// 全部通知类型，供界面筛选栏与测试遍历。
+    pub fn all() -> [Self; 9] {
+        [
+            Self::Assigned,
+            Self::Mentioned,
+            Self::ReviewRequested,
+            Self::RunFinished,
+            Self::PermissionNeeded,
+            Self::AutopilotFired,
+            Self::Overdue,
+            Self::ChildrenDone,
+            Self::Subscribed,
+        ]
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Assigned => "assigned",
@@ -36,6 +53,7 @@ impl InboxKind {
             Self::AutopilotFired => "autopilot_fired",
             Self::Overdue => "overdue",
             Self::ChildrenDone => "children_done",
+            Self::Subscribed => "subscribed",
         }
     }
 
@@ -55,6 +73,7 @@ impl InboxKind {
             "children_done" | "children" | "子任务已完成" | "子任务阶段完成" => {
                 Some(Self::ChildrenDone)
             }
+            "subscribed" | "subscription" | "订阅" | "订阅任务更新" => Some(Self::Subscribed),
             _ => None,
         }
     }
@@ -69,6 +88,7 @@ impl InboxKind {
             Self::AutopilotFired => "自动驾驶创建了任务",
             Self::Overdue => "任务已逾期",
             Self::ChildrenDone => "子任务已完成",
+            Self::Subscribed => "订阅的任务有更新",
         }
     }
 
@@ -82,6 +102,7 @@ impl InboxKind {
             Self::AutopilotFired => "🤖",
             Self::Overdue => "⏰",
             Self::ChildrenDone => "✅",
+            Self::Subscribed => "🔔",
         }
     }
 }

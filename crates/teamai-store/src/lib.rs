@@ -27,6 +27,7 @@ mod issue_repo;
 mod org_repo;
 mod project_repo;
 mod property_repo;
+mod subscription_repo;
 mod view_repo;
 
 pub use issue_repo::{IssueFilter, IssueSort};
@@ -198,6 +199,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(schema::V18)?;
             tx.pragma_update(None, "user_version", 18)?;
+            tx.commit()?;
+        }
+        if version < 19 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V19)?;
+            tx.pragma_update(None, "user_version", 19)?;
             tx.commit()?;
         }
         Ok(())

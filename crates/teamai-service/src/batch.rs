@@ -557,6 +557,9 @@ impl Team {
             }
         }
         if diff.assignee {
+            if let Some(to) = after.assignee {
+                self.auto_subscribe_issue(issue_id, to)?;
+            }
             self.store().publish(
                 DomainEvent::new(
                     self.workspace().id,
@@ -582,7 +585,22 @@ impl Team {
             }
         }
         if diff.priority || diff.project || diff.squad || diff.stage || diff.labels {
-            self.publish_updated(issue_id)?;
+            self.publish_updated_event(issue_id)?;
+        }
+        let mut exclude = Vec::new();
+        if diff.assignee
+            && let Some(to) = after.assignee
+            && to != actor_id
+        {
+            exclude.push(to);
+        }
+        if let Ok(issue) = self.issue(issue_id) {
+            self.notify_issue_subscribers(
+                &issue,
+                actor_id,
+                &exclude,
+                format!("「{}」有更新", issue.title),
+            )?;
         }
         Ok(())
     }

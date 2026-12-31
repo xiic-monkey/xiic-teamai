@@ -47,6 +47,7 @@
 | 自动认领与小队 | 排队任务被指派后自动认领，小队任务默认由队长接 |
 | Autopilot | Cron / 手动 / Webhook 触发，密钥可轮换，保留触发历史 |
 | 聊天与收件箱 | 团队会话与 1:1 私聊，消息直接触发智能体回复；收件箱按类型筛选已读 |
+| 任务订阅与收件箱增强 | 创建/指派/评论自动订阅，评论与字段更新通知订阅者；收件箱支持已读/未读、删除与清理已读 |
 | 全局搜索 | 任务、评论、项目文档、聊天、项目、智能体、技能统一搜索 |
 | 用量分析 | 按工作区、智能体、任务聚合 token 与成本 |
 | 集成、渠道与 PR 回链 | 代码托管集成；飞书 / 钉钉 / 企微 / Slack / Telegram 出入站；PR 状态回链 |
@@ -63,7 +64,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | Crate | 职责 |
 |---|---|
 | `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
-| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v18） |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v19） |
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
@@ -124,6 +125,9 @@ teamai issue move 1 in_progress
 teamai issue retry 1 --run <运行id>   # 手动重试失败/已取消的运行（超时不会自动重试）
 teamai issue assign 1 小王
 teamai issue edit 1 --title "修登录超时" --body "复现步骤..." --priority high --due 2026-12-31 --estimate 3
+teamai issue subscribe 1
+teamai issue subscribers 1
+teamai issue unsubscribe 1
 
 # 智能体
 teamai agent new 小码 --provider mcode [--model ...] [--thinking low|medium|high] [--concurrency 2] [--runtime <运行时id|local>]
@@ -192,6 +196,9 @@ teamai project rm TEAM
 teamai issue rm 2
 teamai inbox --unread
 teamai inbox read <收件箱id>
+teamai inbox unread <收件箱id>
+teamai inbox rm <收件箱id>
+teamai inbox --clear-read
 
 # 成员与邀请
 teamai member new 小王 --email wang@example.com --role admin

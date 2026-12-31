@@ -129,6 +129,9 @@ impl McpServer {
             "teamai_issue_batch_update" => self.issue_batch_update(args),
             "teamai_issue_batch_undo" => self.issue_batch_undo(args),
             "teamai_issue_batch_list" => self.issue_batch_list(args),
+            "teamai_issue_subscribe" => self.issue_subscribe(args),
+            "teamai_issue_unsubscribe" => self.issue_unsubscribe(args),
+            "teamai_issue_subscribers" => self.issue_subscribers(args),
             "teamai_issue_delete" => self.issue_delete(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
@@ -160,6 +163,9 @@ impl McpServer {
             "teamai_inbox_list" => self.inbox_list(args),
             "teamai_inbox_read" => self.inbox_read(args),
             "teamai_inbox_read_all" => self.inbox_read_all(args),
+            "teamai_inbox_unread" => self.inbox_unread(args),
+            "teamai_inbox_delete" => self.inbox_delete(args),
+            "teamai_inbox_clear_read" => self.inbox_clear_read(args),
             "teamai_run_logs" => self.run_logs(args),
             "teamai_usage" => self.usage(),
             "teamai_usage_by_agent" => self.usage_by_agent(),
@@ -1976,6 +1982,42 @@ impl McpServer {
             None => self.team.mark_all_inbox_read().map_err(|e| e.to_string())?,
         };
         Ok(json!({ "count": count }))
+    }
+
+    fn inbox_unread(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（收件箱编号）")?;
+        let id: teamai_core::ids::InboxItemId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的收件箱编号：{raw}"))?;
+        self.team
+            .mark_inbox_unread(id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": id.to_string(), "unread": true }))
+    }
+
+    fn inbox_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（收件箱编号）")?;
+        let id: teamai_core::ids::InboxItemId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的收件箱编号：{raw}"))?;
+        self.team
+            .delete_inbox(id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "id": id.to_string(), "deleted": true }))
+    }
+
+    fn inbox_clear_read(&self, _args: &Value) -> Result<Value, String> {
+        let removed = self
+            .team
+            .clear_read_inbox()
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "removed": removed }))
     }
 
     fn usage(&self) -> Result<Value, String> {
@@ -4236,6 +4278,47 @@ impl McpServer {
         }))
     }
 
+    fn subscription_value(&self, issue: &Issue) -> Result<Value, String> {
+        let subscribed = self
+            .team
+            .is_issue_subscribed(&self.team.me(), issue.id)
+            .map_err(|e| e.to_string())?;
+        let names: Vec<String> = self
+            .team
+            .issue_subscribers(issue.id)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|member| member.name)
+            .collect();
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "subscribed": subscribed,
+            "subscriber_count": names.len(),
+            "subscribers": names,
+        }))
+    }
+
+    fn issue_subscribe(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        self.team
+            .subscribe_issue(&self.team.me(), issue.id)
+            .map_err(|e| e.to_string())?;
+        self.subscription_value(&issue)
+    }
+
+    fn issue_unsubscribe(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        self.team
+            .unsubscribe_issue(&self.team.me(), issue.id)
+            .map_err(|e| e.to_string())?;
+        self.subscription_value(&issue)
+    }
+
+    fn issue_subscribers(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        self.subscription_value(&issue)
+    }
+
     fn issue_delete(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let key = self.key_of(issue.project_id, issue.number);
@@ -5344,6 +5427,33 @@ fn tool_list() -> Value {
             }
         },
         {
+            "name": "teamai_issue_subscribe",
+            "description": "订阅一条任务：之后该任务的评论、状态和字段变化会给当前成员发收件箱通知。创建者、负责人、评论者和评审者会自动订阅。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string", "description": "任务 KEY/编号，如 MAIN-1"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_unsubscribe",
+            "description": "取消订阅一条任务，之后不再收到该任务的评论与字段更新通知。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string", "description": "任务 KEY/编号，如 MAIN-1"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_subscribers",
+            "description": "查看一条任务的订阅状态与全部订阅者。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string", "description": "任务 KEY/编号，如 MAIN-1"}},
+                "required": ["key"]
+            }
+        },
+        {
             "name": "teamai_issue_delete",
             "description": "删除一个任务（连同评论、标签关系、评审等关联记录）。",
             "inputSchema": {
@@ -5691,7 +5801,7 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {
                     "unread_only": {"type": "boolean"},
-                    "kind": {"type": "string", "description": "通知类型：assigned/mentioned/review_requested/run_finished/permission_needed/autopilot_fired/overdue；可逗号分隔多个"},
+                    "kind": {"type": "string", "description": "通知类型：assigned/mentioned/review_requested/run_finished/permission_needed/autopilot_fired/overdue/children_done/subscribed；可逗号分隔多个"},
                     "limit": {"type": "integer", "description": "默认 50，上限 500"}
                 }
             }
@@ -5714,6 +5824,29 @@ fn tool_list() -> Value {
                     "kind": {"type": "string", "description": "只标记这些通知类型，如 overdue/assigned/mentioned；可逗号分隔多个"}
                 }
             }
+        },
+        {
+            "name": "teamai_inbox_unread",
+            "description": "把一条自己的收件箱通知重新标记为未读。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "收件箱编号"}},
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_inbox_delete",
+            "description": "删除（归档）一条自己的收件箱通知。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "收件箱编号"}},
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_inbox_clear_read",
+            "description": "清理当前成员所有已读的收件箱通知，返回删除数量。",
+            "inputSchema": {"type": "object", "properties": {}}
         },
         {
             "name": "teamai_run_logs",
