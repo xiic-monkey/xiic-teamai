@@ -7,7 +7,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use teamai_core::ids::{IssueId, IssueViewId, ProjectId};
+use teamai_core::ids::{AttachmentId, IssueId, IssueViewId, ProjectId};
 use teamai_core::org::Member;
 use teamai_core::project::AccessLevel;
 
@@ -124,6 +124,22 @@ fn project_gate(
             .ok()
             .flatten()?
             .scope_id?
+    } else if let Some(rest) = path.strip_prefix("/attachments/") {
+        let seg = rest.split('/').next()?;
+        let attachment_id = seg.parse::<AttachmentId>().ok()?;
+        let attachment = state
+            .team
+            .store()
+            .get_attachment(attachment_id)
+            .ok()
+            .flatten()?;
+        state
+            .team
+            .store()
+            .get_issue(attachment.issue_id)
+            .ok()
+            .flatten()?
+            .project_id?
     } else {
         return None;
     };

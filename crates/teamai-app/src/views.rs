@@ -3147,6 +3147,7 @@ impl Workbench {
                     .child(format!("负责人 {assignee}"))
                     .child(format!("类型 {}", if is_agent { "智能体" } else { "成员" }))
                     .child(format!("评论 {}", self.comments.len()))
+                    .child(format!("附件 {}", self.attachments.len()))
                     .child(self.run_summary()),
             )
             .child(
@@ -3177,6 +3178,21 @@ impl Workbench {
             .border_color(p.line);
         if let Some(state) = self.comment_box.clone() {
             composer = composer.child(Textarea::new(&state));
+        }
+        if let Some(state) = self.comment_attachment_path.clone() {
+            composer = composer.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child("评论附件（本地路径，多个用逗号分隔）"),
+                    )
+                    .child(TextInput::new(&state).w_full()),
+            );
         }
         composer = composer.child(
             div()
@@ -3303,8 +3319,9 @@ impl Workbench {
     }
 
     fn render_detail_tabs(&self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let tabs: [(DetailTab, usize); 4] = [
+        let tabs: [(DetailTab, usize); 5] = [
             (DetailTab::Detail, 0),
+            (DetailTab::Files, self.attachments.len()),
             (DetailTab::Log, self.logs.len()),
             (DetailTab::Comment, self.comments.len()),
             (DetailTab::Activity, 0),
@@ -4459,6 +4476,7 @@ impl Workbench {
                 }
                 div().flex().flex_col().children(rows).into_any_element()
             }
+            DetailTab::Files => self.render_files_tab(p, issue, cx),
         };
 
         div()
@@ -4469,6 +4487,226 @@ impl Workbench {
             .py(px(ui::SP_4))
             .child(body)
             .into_any_element()
+    }
+
+    /// 附件与交付物：任务描述上的输入附件、上传入口，以及评论附件归并出的版本。
+    fn render_files_tab(
+        &mut self,
+        p: &Palette,
+        issue: &Issue,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let issue_id = issue.id;
+        let mut col = div().flex().flex_col().gap(px(ui::SP_4));
+
+        let manual: Vec<_> = self
+            .attachments
+            .iter()
+            .filter(|a| a.comment_id.is_none())
+            .cloned()
+            .collect();
+        let mut manual_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for attachment in manual {
+            let id = attachment.id;
+            let uploader = attachment
+                .uploader
+                .and_then(|member| self.member_name(member))
+                .unwrap_or_else(|| "系统".into());
+            manual_rows.push(
+                div()
+                    .id(ElementId::from(format!("attachment-{}", attachment.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .py(px(ui::SP_2))
+                    .border_b_1()
+                    .border_color(p.line_soft)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(attachment.filename.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(format!(
+                                        "{} · {} · {}",
+                                        attachment.size_label(),
+                                        attachment.content_type,
+                                        uploader
+                                    )),
+                            ),
+                    )
+                    .child(
+                        Button::new(ElementId::from(format!("delete-attachment-{}", id)))
+                            .compact()
+                            .danger()
+                            .label("删除")
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.delete_attachment_ui(id, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let mut manual_block = div()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("任务描述附件（输入）"),
+            );
+        if manual_rows.is_empty() {
+            manual_block = manual_block.child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("（还没有任务描述附件）"),
+            );
+        } else {
+            manual_block = manual_block.child(div().flex().flex_col().children(manual_rows));
+        }
+        if let Some(state) = self.attachment_path.clone() {
+            manual_block = manual_block.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .child(div().flex_1().child(TextInput::new(&state).w_full()))
+                    .child(
+                        Button::new(ElementId::from(format!(
+                            "upload-issue-attachment-{}",
+                            issue_id
+                        )))
+                        .compact()
+                        .primary()
+                        .label("上传附件")
+                        .on_click(cx.listener(|this, _e, w, cx| {
+                            this.upload_issue_attachments(w, cx);
+                        })),
+                    ),
+            );
+        }
+        col = col.child(manual_block);
+
+        let mut deliverable_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        let deliverables = self.deliverables.clone();
+        for deliverable in &deliverables {
+            let mut version_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+            for (index, version) in deliverable.versions.iter().enumerate() {
+                let id = version.id;
+                let uploader = version
+                    .uploader
+                    .and_then(|member| self.member_name(member))
+                    .unwrap_or_else(|| "系统".into());
+                version_rows.push(
+                    div()
+                        .id(ElementId::from(format!("attachment-version-{}", id)))
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .py(px(ui::SP_1))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child(format!(
+                                    "v{} · {} · {} · {}",
+                                    index + 1,
+                                    version.size_label(),
+                                    version.content_type,
+                                    uploader
+                                )),
+                        )
+                        .child(
+                            Button::new(ElementId::from(format!("delete-attachment-{}", id)))
+                                .compact()
+                                .danger()
+                                .label("删除")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.delete_attachment_ui(id, cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+            deliverable_rows.push(
+                div()
+                    .id(ElementId::from(format!(
+                        "deliverable-{}",
+                        deliverable.latest.id
+                    )))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .py(px(ui::SP_3))
+                    .border_b_1()
+                    .border_color(p.line_soft)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(deliverable.filename.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(format!(
+                                        "v{} · {} · {}",
+                                        deliverable.latest_version,
+                                        deliverable.category.label(),
+                                        deliverable.latest.size_label()
+                                    )),
+                            ),
+                    )
+                    .child(div().flex().flex_col().children(version_rows))
+                    .into_any_element(),
+            );
+        }
+        let mut deliverable_block = div()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("交付物（评论附件，同名同类型自动归并版本）"),
+            );
+        if deliverable_rows.is_empty() {
+            deliverable_block = deliverable_block.child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("（评论里还没有交付物）"),
+            );
+        } else {
+            deliverable_block =
+                deliverable_block.child(div().flex().flex_col().children(deliverable_rows));
+        }
+        col.child(deliverable_block).into_any_element()
     }
 
     fn render_comment(
@@ -4541,6 +4779,52 @@ impl Workbench {
                         })),
                 );
         }
+        let comment_attachments: Vec<_> = self
+            .attachments
+            .iter()
+            .filter(|attachment| attachment.comment_id == Some(comment_id))
+            .cloned()
+            .collect();
+        let mut attachment_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for attachment in comment_attachments {
+            let version = self.attachment_version(attachment.id).unwrap_or(1);
+            attachment_rows.push(
+                div()
+                    .id(ElementId::from(format!(
+                        "comment-attachment-{}",
+                        attachment.id
+                    )))
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(p.text_2)
+                            .child(format!(
+                                "{} · v{} · {} · {}",
+                                attachment.filename,
+                                version,
+                                attachment.size_label(),
+                                attachment.content_type
+                            )),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let mut body_col = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(header)
+            .child(div().text_sm().line_height(px(19.)).text_color(p.text_2).child(c.body.clone()));
+        if !attachment_rows.is_empty() {
+            body_col = body_col.child(div().flex().flex_col().children(attachment_rows));
+        }
         div()
             .id(ElementId::from(format!("comment-{}", c.id)))
             .flex()
@@ -4549,16 +4833,7 @@ impl Workbench {
             .border_b_1()
             .border_color(p.line_soft)
             .child(avatar(&author, false, p))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(header)
-                    .child(div().text_sm().line_height(px(19.)).text_color(p.text_2).child(c.body.clone())),
-            )
+            .child(body_col)
             .into_any_element()
     }
 

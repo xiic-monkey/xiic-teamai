@@ -5,6 +5,7 @@
 
 pub mod admin;
 pub mod agent_access;
+pub mod attachments;
 pub mod audit;
 pub mod batches;
 pub mod chat;
@@ -30,6 +31,7 @@ pub mod webhook;
 pub mod workflows;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::{delete, get, post};
 use serde::Deserialize;
@@ -227,6 +229,23 @@ pub fn app(state: AppState) -> Router {
             "/issues/{id}/comments/{comment}",
             axum::routing::patch(issues::update_comment).delete(issues::delete_comment),
         )
+        .route(
+            "/issues/{id}/attachments",
+            get(attachments::list)
+                .post(attachments::upload)
+                .layer(DefaultBodyLimit::max(
+                    teamai_core::attachment::MAX_ATTACHMENT_BYTES + 1024,
+                )),
+        )
+        .route(
+            "/issues/{id}/deliverables",
+            get(attachments::deliverables),
+        )
+        .route(
+            "/attachments/{id}",
+            get(attachments::get).delete(attachments::delete),
+        )
+        .route("/attachments/{id}/download", get(attachments::download))
         .route("/issues/{id}/runs", get(issues::runs))
         .route("/issues/{id}/activities", get(issues::activities))
         .route("/issues/{id}/subtasks", get(issues::subtasks))

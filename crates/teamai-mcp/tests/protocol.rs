@@ -112,6 +112,10 @@ fn 工具清单覆盖读写与排障() {
         "teamai_issue_clone",
         "teamai_issue_move",
         "teamai_issue_comment",
+        "teamai_issue_attachments",
+        "teamai_issue_deliverables",
+        "teamai_attachment_upload",
+        "teamai_attachment_delete",
         "teamai_issue_dispatch",
         "teamai_issue_review",
         "teamai_squad_create",
@@ -2296,6 +2300,108 @@ fn 任务创建支持自动标题状态与属性() {
 
     let no_title = call(&server, "teamai_issue_create", json!({}));
     assert_eq!(no_title["isError"], true, "标题和描述都为空应报错");
+}
+
+#[test]
+fn 附件与交付物工具支持上传版本与查询() {
+    let (_team, server) = fixture("attachments");
+    let created = call(&server, "teamai_issue_create", json!({"title": "附件工具任务"}));
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let key = created["created"].as_str().unwrap().to_string();
+
+    let dir = std::env::temp_dir().join(format!(
+        "teamai-mcp-attachments-{}-{}",
+        std::process::id(),
+        teamai_core::time::now_ms()
+    ));
+    std::fs::create_dir_all(dir.join("drafts")).unwrap();
+    std::fs::create_dir_all(dir.join("final")).unwrap();
+    let draft = dir.join("drafts").join("report.txt");
+    let final_report = dir.join("final").join("report.txt");
+    std::fs::write(&draft, "draft report\n").unwrap();
+    std::fs::write(&final_report, "final report\n").unwrap();
+
+    let uploaded = call(
+        &server,
+        "teamai_attachment_upload",
+        json!({"key": key, "path": draft}),
+    );
+    assert_eq!(uploaded["isError"], false, "{}", text_of(&uploaded));
+    let uploaded: Value = serde_json::from_str(&text_of(&uploaded)).unwrap();
+    assert_eq!(uploaded["uploaded"], true);
+    assert!(uploaded["attachment"]["comment_id"].is_null());
+    let attachment_id = uploaded["attachment"]["id"].as_str().unwrap().to_string();
+
+    let first = call(
+        &server,
+        "teamai_issue_comment",
+        json!({
+            "key": key,
+            "body": "交付物第一版",
+            "attachments": [draft],
+        }),
+    );
+    assert_eq!(first["isError"], false, "{}", text_of(&first));
+    let first: Value = serde_json::from_str(&text_of(&first)).unwrap();
+    assert_eq!(first["attachment_count"], 1);
+
+    let second = call(
+        &server,
+        "teamai_issue_comment",
+        json!({
+            "key": key,
+            "body": "交付物第二版",
+            "attachments": final_report,
+        }),
+    );
+    assert_eq!(second["isError"], false, "{}", text_of(&second));
+    let second: Value = serde_json::from_str(&text_of(&second)).unwrap();
+    assert_eq!(second["attachment_count"], 1);
+
+    let listed = call(&server, "teamai_issue_attachments", json!({"key": key}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 3);
+
+    let deliverables = call(&server, "teamai_issue_deliverables", json!({"key": key}));
+    let deliverables: Value = serde_json::from_str(&text_of(&deliverables)).unwrap();
+    assert_eq!(deliverables["count"], 1);
+    assert_eq!(deliverables["deliverables"][0]["filename"], "report.txt");
+    assert_eq!(deliverables["deliverables"][0]["latest_version"], 2);
+    assert_eq!(
+        deliverables["deliverables"][0]["versions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": key}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["attachments"].as_array().unwrap().len(), 3);
+    assert_eq!(fetched["deliverables"].as_array().unwrap().len(), 1);
+
+    let deleted = call(
+        &server,
+        "teamai_attachment_delete",
+        json!({"id": attachment_id}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_issue_attachments", json!({"key": key}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 2, "删除描述附件不影响评论交付物");
+
+    let missing = call(
+        &server,
+        "teamai_issue_comment",
+        json!({"key": key, "body": "坏附件", "attachments": [dir.join("nope.txt")]}),
+    );
+    assert_eq!(missing["isError"], true);
+    let listed = call(&server, "teamai_issue_attachments", json!({"key": key}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 2, "文件缺失时不应留下评论或附件");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

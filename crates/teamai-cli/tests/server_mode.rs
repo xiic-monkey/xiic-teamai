@@ -109,6 +109,30 @@ fn pick_id(text: &str) -> Option<String> {
         .map(|w| w.to_string())
 }
 
+/// 从输出里把所有短编号（att_xxx、cmt_xxx 等）都记下来，供比较前抹平。
+fn remember_ids(text: &str, ids: &mut Vec<String>) {
+    for word in text.split_whitespace() {
+        let candidate = word.trim_matches(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'));
+        if candidate.contains('_')
+            && candidate.split('_').count() == 2
+            && !ids.iter().any(|id| id == candidate)
+        {
+            ids.push(candidate.to_string());
+        }
+    }
+}
+
+fn take_attachments(
+    backend: &Backend,
+    args: &[&str],
+    runs: &mut Vec<Run>,
+    ids: &mut Vec<String>,
+) {
+    let run = backend.run(args);
+    remember_ids(&run.output, ids);
+    runs.push(run);
+}
+
 fn make_repo(dir: &Path) {
     let run_git = |args: &[&str]| {
         let out = Command::new("git")
@@ -1029,6 +1053,96 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut runs,
         &mut ids,
     );
+    // 附件与交付物：描述附件上传/下载/删除，评论文件按同名同类型归为版本
+    let added = backend.run(&[
+        "issue",
+        "attachment",
+        "add",
+        "1",
+        "drafts/report.txt",
+    ]);
+    let attachment_id = added
+        .output
+        .split_whitespace()
+        .find(|word| word.starts_with("att_"))
+        .unwrap_or_default()
+        .to_string();
+    remember_ids(&added.output, &mut ids);
+    runs.push(added);
+    take_attachments(
+        backend,
+        &["issue", "attachment", "ls", "1"],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &["issue", "deliverables", "1"],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &[
+            "issue",
+            "attachment",
+            "download",
+            attachment_id.as_str(),
+            "--output",
+            "downloaded.txt",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &[
+            "issue",
+            "comment",
+            "1",
+            "交付物第一版",
+            "--file",
+            "drafts/report.txt",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &[
+            "issue",
+            "comment",
+            "1",
+            "交付物第二版",
+            "--file",
+            "final/report.txt",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &["issue", "deliverables", "1"],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &[
+            "issue",
+            "attachment",
+            "rm",
+            attachment_id.as_str(),
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take_attachments(
+        backend,
+        &["issue", "attachment", "ls", "1"],
+        &mut runs,
+        &mut ids,
+    );
 
     (runs, ids)
 }
@@ -1042,6 +1156,10 @@ async fn 本地与远程后端给出同样的结果() {
     let docs_dir = repo.join(".teamai").join("docs");
     std::fs::create_dir_all(&docs_dir).unwrap();
     std::fs::write(docs_dir.join("guide.md"), "开发指南\n先跑测试\n").unwrap();
+    std::fs::create_dir_all(repo.join("drafts")).unwrap();
+    std::fs::create_dir_all(repo.join("final")).unwrap();
+    std::fs::write(repo.join("drafts").join("report.txt"), "draft report v1\n").unwrap();
+    std::fs::write(repo.join("final").join("report.txt"), "final report v2\n").unwrap();
 
     // ---- 本机侧：命令行自己开库
     let local_db = dir.join("local.db");
@@ -1190,6 +1308,11 @@ async fn 本地与远程后端给出同样的结果() {
     let remote_runs = team.runs(remote_first.id, 10).unwrap();
     assert!(!local_runs.is_empty(), "本机应当有运行记录");
     assert!(!remote_runs.is_empty(), "服务端应当有运行记录");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("downloaded.txt")).unwrap(),
+        "draft report v1\n",
+        "CLI 下载的附件内容应与上传时一致"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

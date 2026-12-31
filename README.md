@@ -41,6 +41,7 @@
 | 审计事件流 | 工作区与单任务事件流，可按事件类型过滤 |
 | 管理对象 | 智能体、标签、技能、状态列、Autopilot 在 CLI 与桌面端行为一致 |
 | 评论与评审 | 评论里 @智能体 直接派活；评审通过 / 打回；评论可编辑可删除 |
+| 附件与交付物 | 任务描述附件与评论交付物；评论附件同名同类型自动归并版本，支持上传、下载与删除 |
 | 项目与项目文档 | 项目短码、仓库地址、默认分支；文档可从仓库同步，按项目配访问白名单 |
 | Agent 上下文注入 | 派发时注入项目说明、文档、技能目录与父子任务关系 |
 | 智能体与 Provider | 31 个 CLI 预设 + 自定义 ACP provider，可配模型、thinking、Agent 级 MCP |
@@ -66,7 +67,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | Crate | 职责 |
 |---|---|
 | `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
-| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v20） |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v21） |
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
@@ -132,6 +133,12 @@ teamai issue edit 1 --title "修登录超时" --body "复现步骤..." --priorit
 teamai issue subscribe 1
 teamai issue subscribers 1
 teamai issue unsubscribe 1
+teamai issue comment 1 "初稿，见附件" --file drafts/report.txt
+teamai issue attachment add 1 drafts/report.txt
+teamai issue attachment ls 1
+teamai issue attachment download <附件id> --output report.txt
+teamai issue attachment rm <附件id>
+teamai issue deliverables 1
 
 # 智能体
 teamai agent new 小码 --provider mcode [--model ...] [--thinking low|medium|high] [--concurrency 2] [--runtime <运行时id|local>]
@@ -284,6 +291,7 @@ teamai --server http://127.0.0.1:8787 issue ls
 - 任务写入：`POST /api/issues` 与 `PATCH /api/issues/{id}` 的 `project_id`/`state_id`/`assignee`/`squad_id`/`parent`/`labels` 同样接受短码、名字、任务 KEY、`我` 与 `none`；`POST /api/issues/{id}/move` 的 `state_id` 也接受类别或列名；任务阶段可用 `stage`（创建或 PATCH，PATCH 传 `null`/`none` 清除），`GET /api/issues?blocked=1` 与 `GET /api/issues/{id}/blockers` 都包含隐式阶段阻塞，`GET /api/issues/{id}/subtasks` 返回按阶段升序、未分组在后的子任务及 `stage` 字段
 - 自定义属性：`GET/POST /api/properties`（`include_archived` 可读回已归档定义，`include_usage=false` 关闭使用数填充）、`GET/PATCH /api/properties/{id|名字}`（PATCH 支持 name/description/icon/config/archived）、`PUT/DELETE /api/issues/{id}/properties/{属性id|名字}`（PUT body `{"value": ...}`）；定义写操作需要 owner/admin；任务列表可用 `properties={"属性":[值或{"op":...,"value":...}]}` 筛选、`sort=property:<属性id|名字>` 排序
 - 保存视图：`GET /api/views`（`scope_type=workspace|my|project|all`，项目范围传 `scope_id=项目短码/名字/编号`，返回 `views`/`builtins`/`total`）、`POST /api/views`、`GET/PATCH/DELETE /api/views/{id}`（`{id}` 也接受视图名字或内置视图 id）、`GET /api/views/{id}/issues?limit=&offset=`（返回 `view`/`total`/`issues`）；PATCH 必须带 `expected_revision`（冲突返回 409），`scope_type`/`scope_id` 不可修改，`definition_version` 当前只支持 1；私有视图仅所有者可见，共享视图所有者或 owner/admin 可改删；每个成员每工作区最多 100 个保存视图
+- 附件与交付物：`POST /api/issues/{id}/attachments?filename=名字&content_type=类型&comment_id=评论id` 以原始请求体上传（单文件 ≤20MB，单任务最多 100 个附件）；`GET /api/issues/{id}/attachments`、`GET /api/issues/{id}/deliverables`、`GET /api/attachments/{id}`、`GET /api/attachments/{id}/download`、`DELETE /api/attachments/{id}`；任务描述附件是输入，评论附件按同名同内容类型归并为交付物版本，下载返回原始字节与文件名
 - `POST /webhooks/autopilots/{id}` 用每台 Autopilot 自己的 `X-Teamai-Secret`（或 `?secret=`）触发
 - `POST /webhooks/pull-requests/{任务KEY}/{PR编号}` 用 PR 关联集成配置的 `config.webhook_secret`（或 `config.secret`）同步 PR 状态；body 可传 `status`，也兼容 GitHub 的 `pull_request.state` / `pull_request.merged`；带 `X-Hub-Signature-256` 时按集成密钥对原始请求体验签
 - `POST /webhooks/channels/{id}` 通用 Webhook 渠道入站转任务（支持可选 `event_id` 去重）；`POST /webhooks/channels/{id}/slack` 接收 Slack Events API 事件（验签、URL 校验、消息转任务）；`POST /webhooks/channels/{id}/feishu` 接收飞书事件订阅（verification_token 校验、URL 校验、文本消息转任务，支持 Encrypt Key 加密事件与 X-Lark-Signature 外层验签）；`POST /webhooks/channels/{id}/dingtalk` 接收钉钉 Outgoing 机器人事件（timestamp/sign 验签、文本消息转任务）；`POST /webhooks/channels/{id}/telegram` 接收 Telegram Bot Webhook（secret token 校验、chat_id 限制、文本消息转任务）；`GET/POST /webhooks/channels/{id}/wecom` 企业微信回调（token 签名、EncodingAESKey 加解密、URL 校验与文本消息转任务）；各平台入站事件按事件/消息编号持久化去重
@@ -332,6 +340,7 @@ export TEAMAI_MODELS_QWEN="qwen3-coder-plus,qwen3-coder-flash"
 - 自定义属性只归档不删除，任务上的历史值继续可读；属性类型创建后不可修改，仍被任务使用的选项不能移除，成员属性只接受工作区真人成员；任务属性值袋有 16KB 上限；桌面端属性筛选目前为单选/多选/复选框提供侧栏选项级开关，文字、数字、日期、成员等类型及复合条件请用 HTTP/CLI/MCP 的完整 JSON 筛选；排序仅对数字、单选、日期、文本、URL 有意义。
 - 子任务阶段只在同一父任务下有屏障语义：顶层任务上的 `stage` 可以保存但不参与隐式阻塞或阶段通知；未分阶段子任务视作排在所有已分阶段之后的隐式阶段；阶段屏障通知当前投递到父任务负责人的收件箱（`children_done`），不会自动创建父任务运行；阶段值必须是 1..2147483647，`null`/`none` 清除。
 - 保存视图目前 `definition_version` 只支持 1；名称 1..80 字，query/display 必须是 JSON 对象，HTTP 创建时两者合计不超过 128KB；内置视图不落库、不可编辑或删除；my 范围只能私有且必须带 assigned/created/involved/any 之一，workspace/project 的范围变体仅支持 members/agents；私有视图仅所有者可见，共享视图由所有者或 owner/admin 管理；桌面端套用视图后手动改筛选会脱离当前视图，之后保存只保留侧栏可见的筛选，日期/运行/属性等隐式条件不会保留；每成员每工作区最多 100 个保存视图。
+- 附件保存在 SQLite 内（单文件 ≤20MB、单任务 ≤100 个），适合小团队内网自托管；没有对象存储或断点续传，删除评论/任务会级联清理附件；仅上传者或 owner/admin 可删除；评论交付物按同名同内容类型归并，改名或改内容类型即视为新的交付物。
 - ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
 - 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成/状态列等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务，项目列表、任务列表、按短号查询与在项目下新建任务都会按白名单过滤/拒绝；成员可配置可运行智能体白名单，配置后智能体列表与派发都只允许名单内智能体（未配置时按角色兜底）。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
 - 多工作区可在启动时通过 `--workspace <slug|编号>` 选择（CLI、`teamai serve`、`teamai mcp`、桌面端均支持）；桌面端设置页、MCP 与远程 CLI 支持进程内切换，HTTP 服务端提供 `POST /api/workspaces/switch` 切换当前工作区（后续请求生效，一次仍只服务一个选中的工作区）；本地 CLI 每个命令独立进程，仍通过启动参数 `--workspace` 选择。

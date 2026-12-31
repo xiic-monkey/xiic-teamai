@@ -102,6 +102,7 @@ newtype_id!(IssueId, "iss_", "任务");
 newtype_id!(LabelId, "lbl_", "标签");
 newtype_id!(IssuePropertyId, "prp_", "任务自定义属性");
 newtype_id!(CommentId, "cmt_", "评论");
+newtype_id!(AttachmentId, "att_", "附件");
 newtype_id!(ActivityId, "act_", "活动记录");
 newtype_id!(SquadId, "sqd_", "小队");
 newtype_id!(SkillId, "skl_", "技能");

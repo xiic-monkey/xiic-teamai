@@ -4400,6 +4400,117 @@ async fn 任务创建支持自动标题状态与自定义属性() {
 }
 
 #[tokio::test]
+async fn 附件上传列表下载与交付物版本接口() {
+    let s = start("attachments").await;
+    let issue = s
+        .team
+        .create_issue(NewIssue::new("附件接口任务"))
+        .unwrap();
+
+    let res = s
+        .post(&format!("/api/issues/{}/attachments", issue.id))
+        .query(&[("filename", "说明.txt"), ("content_type", "text/plain")])
+        .body("任务说明正文")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let manual: Value = res.json().await.unwrap();
+    assert_eq!(manual["filename"], "说明.txt");
+    assert_eq!(manual["content_type"], "text/plain");
+    assert_eq!(manual["size_bytes"], "任务说明正文".len() as i64);
+    assert!(manual["comment_id"].is_null());
+    let manual_id = manual["id"].as_str().unwrap().to_string();
+    assert!(manual["url"].as_str().unwrap().contains(&manual_id));
+
+    let res = s
+        .get(&format!("/api/attachments/{manual_id}/download"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok()),
+        Some("text/plain")
+    );
+    assert_eq!(res.bytes().await.unwrap().as_ref(), "任务说明正文".as_bytes());
+
+    let res = s
+        .post(&format!("/api/issues/{}/comments", issue.id))
+        .json(&json!({"body": "报告第一版"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let payload: Value = res.json().await.unwrap();
+    let comment1 = payload["comment"]["id"].as_str().unwrap().to_string();
+    let res = s
+        .post(&format!("/api/issues/{}/attachments", issue.id))
+        .query(&[
+            ("filename", "report.md"),
+            ("content_type", "text/markdown"),
+            ("comment_id", comment1.as_str()),
+        ])
+        .body("# v1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+
+    let res = s
+        .post(&format!("/api/issues/{}/comments", issue.id))
+        .json(&json!({"body": "报告第二版"}))
+        .send()
+        .await
+        .unwrap();
+    let payload: Value = res.json().await.unwrap();
+    let comment2 = payload["comment"]["id"].as_str().unwrap().to_string();
+    let res = s
+        .post(&format!("/api/issues/{}/attachments", issue.id))
+        .query(&[
+            ("filename", "report.md"),
+            ("content_type", "text/markdown"),
+            ("comment_id", comment2.as_str()),
+        ])
+        .body("# v2")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+
+    let attachments: Vec<Value> = s
+        .json_get(&format!("/api/issues/{}/attachments", issue.id))
+        .await;
+    assert_eq!(attachments.len(), 3);
+    let files: Vec<Value> = s
+        .json_get(&format!("/api/issues/{}/deliverables", issue.id))
+        .await;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["filename"], "report.md");
+    assert_eq!(files[0]["category"], "document");
+    assert_eq!(files[0]["latest_version"], 2);
+    assert_eq!(files[0]["versions"].as_array().unwrap().len(), 2);
+    assert_eq!(files[0]["latest"]["comment_id"], comment2);
+
+    let res = s
+        .client
+        .delete(format!("{}/api/attachments/{manual_id}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let res = s
+        .get(&format!("/api/attachments/{manual_id}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+}
+
+#[tokio::test]
 async fn 聊天会话改名与删除接口() {
     let s = start("chat-rename-delete").await;
     let thread = s.team.create_thread("闲聊").unwrap();

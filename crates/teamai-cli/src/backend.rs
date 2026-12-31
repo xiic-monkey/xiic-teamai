@@ -12,12 +12,13 @@ use std::sync::Arc;
 
 use teamai_core::agent::Agent;
 use teamai_core::agent::AgentStatus;
+use teamai_core::attachment::{Attachment, Deliverable};
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
+    AgentId, AttachmentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
     MemberId, ProjectId, PullRequestId, RunId, RuntimeId, SquadId, StateId,
 };
 use teamai_core::integration::{
@@ -33,7 +34,7 @@ use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc, Proj
 use teamai_core::property::IssueProperty;
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::{BatchIssuePatch, NewIssue, Team, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewAttachment, NewIssue, Team, ViewPatch};
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
@@ -1526,6 +1527,53 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.comments(id, limit)?),
             Self::Remote(r) => r.comments(id, limit),
+        }
+    }
+
+    pub fn attachments(&self, issue_id: IssueId) -> CliResult<Vec<Attachment>> {
+        match self {
+            Self::Local(t) => Ok(t.attachments(issue_id)?),
+            Self::Remote(r) => r.attachments(issue_id),
+        }
+    }
+
+    pub fn deliverables(&self, issue_id: IssueId) -> CliResult<Vec<Deliverable>> {
+        match self {
+            Self::Local(t) => Ok(t.deliverables(issue_id)?),
+            Self::Remote(r) => r.deliverables(issue_id),
+        }
+    }
+
+    pub fn attachment(&self, id: AttachmentId) -> CliResult<Attachment> {
+        match self {
+            Self::Local(t) => Ok(t.attachment(id)?),
+            Self::Remote(r) => r.attachment(id),
+        }
+    }
+
+    pub fn attachment_data(&self, id: AttachmentId) -> CliResult<Vec<u8>> {
+        match self {
+            Self::Local(t) => Ok(t.attachment_data(id)?),
+            Self::Remote(r) => r.attachment_data(id),
+        }
+    }
+
+    pub fn upload_attachment(
+        &self,
+        issue_id: IssueId,
+        comment_id: Option<CommentId>,
+        file: NewAttachment,
+    ) -> CliResult<Attachment> {
+        match self {
+            Self::Local(t) => Ok(t.upload_attachment(issue_id, comment_id, file)?),
+            Self::Remote(r) => r.upload_attachment(issue_id, comment_id, file),
+        }
+    }
+
+    pub fn delete_attachment(&self, id: AttachmentId) -> CliResult<Attachment> {
+        match self {
+            Self::Local(t) => Ok(t.delete_attachment(id)?),
+            Self::Remote(r) => r.delete_attachment(id),
         }
     }
 

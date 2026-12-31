@@ -24,7 +24,7 @@ use teamai_core::property::{
     DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
 };
 use teamai_core::workflow::StateCategory;
-use teamai_service::{BatchIssuePatch, NewIssue, Team, TeamConfig, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewAttachment, NewIssue, Team, TeamConfig, ViewPatch};
 use teamai_store::IssueFilter;
 
 use backend::Ctx;
@@ -1655,11 +1655,25 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
         "comment" => {
             let issue = backend::find_issue(
                 ctx,
-                &args.pos(0).ok_or("用法：teamai issue comment <KEY> <正文>")?,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue comment <KEY> <正文> [--file 附件]")?,
             )?;
             let body = args.pos(1).ok_or("缺少评论内容")?;
+            let files: Vec<NewAttachment> = args
+                .opts("--file")
+                .into_iter()
+                .map(NewAttachment::from_path)
+                .collect::<Result<Vec<_>, _>>()?;
+            let attachment_count = files.len();
             let (comment, relayed, queued) = ctx.comment(issue.id, &body, rt)?;
+            for file in files {
+                ctx.upload_attachment(issue.id, Some(comment.id), file)?;
+            }
             let mut line = format!("已评论 · 评论 {}", comment.id);
+            if attachment_count > 0 {
+                line.push_str(&format!(" · 附件 {attachment_count} 个"));
+            }
             if !relayed.is_empty() {
                 line.push_str(&format!(" · @ 接力给 {}", relayed.join("、")));
             }
@@ -1670,6 +1684,162 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 ));
             }
             println!("{line}");
+            Ok(())
+        }
+        "attachment" => {
+            let sub = args
+                .pos(0)
+                .ok_or("用法：teamai issue attachment ls|add|download|rm ...")?;
+            match sub.as_str() {
+                "ls" | "list" => {
+                    let issue = backend::find_issue(
+                        ctx,
+                        &args
+                            .pos(1)
+                            .ok_or("用法：teamai issue attachment ls <KEY>")?,
+                    )?;
+                    let attachments = ctx.attachments(issue.id)?;
+                    if attachments.is_empty() {
+                        println!("（这个任务没有附件）");
+                    } else {
+                        println!("附件（{}）", attachments.len());
+                        for attachment in attachments {
+                            let comment = attachment
+                                .comment_id
+                                .map(|id| format!(" · 评论 {id}"))
+                                .unwrap_or_default();
+                            println!(
+                                "  {}  {}  {}  {}{}",
+                                attachment.id,
+                                attachment.filename,
+                                attachment.size_label(),
+                                attachment.content_type,
+                                comment
+                            );
+                        }
+                    }
+                    Ok(())
+                }
+                "add" => {
+                    let issue = backend::find_issue(
+                        ctx,
+                        &args
+                            .pos(1)
+                            .ok_or("用法：teamai issue attachment add <KEY> <文件> [--comment 评论id] [--name 名字] [--type 类型]")?,
+                    )?;
+                    let path = args.pos(2).ok_or("缺少要上传的文件路径")?;
+                    let mut file = NewAttachment::from_path(&path)?;
+                    if let Some(name) = args.opt("--name") {
+                        file.filename = name;
+                    }
+                    if let Some(content_type) = args.opt("--type") {
+                        file.content_type = content_type;
+                    }
+                    let comment_id = match args.opt("--comment") {
+                        Some(raw) => Some(
+                            raw.parse::<teamai_core::ids::CommentId>()
+                                .map_err(|_| format!("无法解析的评论编号：{raw}"))?,
+                        ),
+                        None => None,
+                    };
+                    let attachment = ctx.upload_attachment(issue.id, comment_id, file)?;
+                    println!(
+                        "已上传附件 {}  {}  {}{}",
+                        attachment.id,
+                        attachment.filename,
+                        attachment.size_label(),
+                        attachment
+                            .comment_id
+                            .map(|id| format!(" · 评论 {id}"))
+                            .unwrap_or_default()
+                    );
+                    Ok(())
+                }
+                "download" | "get" => {
+                    let raw = args
+                        .pos(1)
+                        .ok_or("用法：teamai issue attachment download <附件id> [--output 文件|目录|-]")?;
+                    let id: teamai_core::ids::AttachmentId = raw
+                        .parse()
+                        .map_err(|_| format!("无法解析的附件编号：{raw}"))?;
+                    let attachment = ctx.attachment(id)?;
+                    let data = ctx.attachment_data(id)?;
+                    match args.opt("--output").as_deref() {
+                        Some("-") => {
+                            use std::io::Write as _;
+                            std::io::stdout().write_all(&data)?;
+                        }
+                        output => {
+                            let output =
+                                output.unwrap_or(attachment.filename.as_str());
+                            let path = std::path::PathBuf::from(output);
+                            let dest = if path.is_dir() {
+                                path.join(&attachment.filename)
+                            } else {
+                                path
+                            };
+                            if let Some(parent) = dest.parent()
+                                && !parent.as_os_str().is_empty()
+                            {
+                                std::fs::create_dir_all(parent)?;
+                            }
+                            std::fs::write(&dest, &data)?;
+                            println!(
+                                "已下载附件 {} -> {}（{}）",
+                                attachment.id,
+                                dest.display(),
+                                attachment.size_label()
+                            );
+                        }
+                    }
+                    Ok(())
+                }
+                "rm" | "delete" => {
+                    let raw = args
+                        .pos(1)
+                        .ok_or("用法：teamai issue attachment rm <附件id>")?;
+                    let id: teamai_core::ids::AttachmentId = raw
+                        .parse()
+                        .map_err(|_| format!("无法解析的附件编号：{raw}"))?;
+                    let attachment = ctx.delete_attachment(id)?;
+                    println!("已删除附件 {}  {}", attachment.id, attachment.filename);
+                    Ok(())
+                }
+                other => Err(format!("未知的 attachment 子命令：{other}").into()),
+            }
+        }
+        "deliverables" => {
+            let issue = backend::find_issue(
+                ctx,
+                &args
+                    .pos(0)
+                    .ok_or("用法：teamai issue deliverables <KEY>")?,
+            )?;
+            let files = ctx.deliverables(issue.id)?;
+            if files.is_empty() {
+                println!("（这个任务还没有交付物）");
+            } else {
+                println!("交付物（{}）", files.len());
+                for file in files {
+                    println!(
+                        "  {}  v{}  {}  {}  {} 个版本",
+                        file.filename,
+                        file.latest_version,
+                        file.category.label(),
+                        file.latest.size_label(),
+                        file.versions.len()
+                    );
+                    for (index, version) in file.versions.iter().enumerate() {
+                        println!(
+                            "    v{}  {}  {}  {}",
+                            index + 1,
+                            version.id,
+                            version.size_label(),
+                            version.content_type
+                        );
+                    }
+                }
+            }
             Ok(())
         }
         "comment-rm" => {
@@ -4388,7 +4558,12 @@ fn print_help() {
   issue subscribers <KEY>    查看任务订阅者
   issue move <KEY> <列名|类别|状态id>
   issue assign <KEY> <名字|none>
-  issue comment <KEY> <正文>
+  issue comment <KEY> <正文> [--file 附件]...      评论可带附件
+  issue attachment ls <KEY>
+  issue attachment add <KEY> <文件> [--comment 评论id] [--name 名字] [--type 类型]
+  issue attachment download <附件id> [--output 文件|目录|-]
+  issue attachment rm <附件id>
+  issue deliverables <KEY>
   issue comment-rm <KEY> <评论id>
   issue comment-edit <KEY> <评论id> <新正文>
   issue review <KEY> approve|changes|comment [--body 正文]

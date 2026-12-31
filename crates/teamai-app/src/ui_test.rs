@@ -5023,3 +5023,157 @@ fn 详情新建子任务会预填项目与负责人(cx: &mut TestAppContext) {
     assert_eq!(new_assignee, None);
     assert_eq!(new_agent, Some(agent.id), "应预填智能体负责人");
 }
+
+#[gpui_kit::test]
+fn 任务附件能上传删除并渲染交付物标签(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let issue_id = vcx
+        .update(|_, cx| wb.read(cx).selected)
+        .expect("看板应默认选中一个任务");
+    let n = 计数器.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "teamai-ui-attach-{}-{n}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = dir.join("说明.txt");
+    let second = dir.join("清单.md");
+    std::fs::write(&first, "任务说明正文").unwrap();
+    std::fs::write(&second, "# 清单\n").unwrap();
+
+    let input = vcx
+        .update(|_, cx| wb.read(cx).attachment_path.clone())
+        .expect("附件路径输入框应已创建");
+    let raw = format!("{},{}", first.display(), second.display());
+    vcx.update(|window, cx| {
+        input.update(cx, |state, cx| state.set_value(raw, window, cx));
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| this.upload_issue_attachments(window, cx));
+    });
+    重画(&mut vcx);
+
+    let list = team.attachments(issue_id).unwrap();
+    assert_eq!(list.len(), 2, "应上传两个任务描述附件");
+    assert_eq!(list[0].filename, "说明.txt");
+    assert_eq!(
+        team.attachment_data(list[0].id).unwrap(),
+        "任务说明正文".as_bytes()
+    );
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).attachments.len()),
+        2,
+        "工作台应刷新附件列表"
+    );
+    let cleared = vcx.update(|_, cx| {
+        wb.read(cx)
+            .attachment_path
+            .clone()
+            .map(|state| state.read(cx).value().to_string())
+            .unwrap_or_default()
+    });
+    assert_eq!(cleared, "", "上传后应清空路径输入");
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.detail_tab = crate::DetailTab::Files;
+        });
+    });
+    重画(&mut vcx);
+
+    let first_id = list[0].id;
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.delete_attachment_ui(first_id, cx));
+    });
+    重画(&mut vcx);
+    assert_eq!(team.attachments(issue_id).unwrap().len(), 1);
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).attachments.len()),
+        1,
+        "删除后列表应同步刷新"
+    );
+    let notice = vcx.update(|_, cx| wb.read(cx).notice.clone()).unwrap_or_default();
+    assert!(notice.contains("已删除附件"), "实际提示：{notice}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn 评论附件形成交付物版本并能切换标签(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    let issue_id = vcx
+        .update(|_, cx| wb.read(cx).selected)
+        .expect("看板应默认选中一个任务");
+    let n = 计数器.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "teamai-ui-deliverable-{}-{n}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(dir.join("drafts")).unwrap();
+    std::fs::create_dir_all(dir.join("final")).unwrap();
+    let draft = dir.join("drafts").join("report.txt");
+    let final_report = dir.join("final").join("report.txt");
+    std::fs::write(&draft, "draft report v1\n").unwrap();
+    std::fs::write(&final_report, "final report v2\n").unwrap();
+
+    for (body, path) in [("先交初稿", &draft), ("更新终稿", &final_report)] {
+        let comment = vcx
+            .update(|_, cx| wb.read(cx).comment_box.clone())
+            .expect("评论框应已创建");
+        let attach = vcx
+            .update(|_, cx| wb.read(cx).comment_attachment_path.clone())
+            .expect("评论附件输入框应已创建");
+        let raw = path.display().to_string();
+        vcx.update(|window, cx| {
+            comment.update(cx, |state, cx| state.set_value(body, window, cx));
+            attach.update(cx, |state, cx| state.set_value(raw, window, cx));
+        });
+        重画(&mut vcx);
+        vcx.update(|window, cx| {
+            wb.update(cx, |this, cx| this.submit_comment(window, cx));
+        });
+        重画(&mut vcx);
+    }
+
+    let comments = team.comments(issue_id, 10).unwrap();
+    assert_eq!(comments.len(), 2, "两条评论都应保存");
+    let deliverables = team.deliverables(issue_id).unwrap();
+    assert_eq!(deliverables.len(), 1, "同名同类型应归并为一个交付物");
+    assert_eq!(deliverables[0].latest_version, 2);
+    assert_eq!(deliverables[0].versions.len(), 2);
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).deliverables.len()),
+        1,
+        "工作台应刷新交付物列表"
+    );
+    let latest_id = deliverables[0].versions[1].id;
+    let first_version_id = deliverables[0].versions[0].id;
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).attachment_version(latest_id)),
+        Some(2),
+        "最新版本应显示为 v2"
+    );
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.detail_tab = crate::DetailTab::Files;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.detail_tab = crate::DetailTab::Comment;
+        });
+    });
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.delete_attachment_ui(first_version_id, cx));
+    });
+    重画(&mut vcx);
+    let deliverables = team.deliverables(issue_id).unwrap();
+    assert_eq!(deliverables[0].latest_version, 1, "删除旧版本后应只剩一版");
+    let _ = std::fs::remove_dir_all(&dir);
+}

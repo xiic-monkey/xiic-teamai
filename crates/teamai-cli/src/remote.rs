@@ -12,12 +12,13 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use teamai_core::agent::Agent;
+use teamai_core::attachment::{Attachment, Deliverable};
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
+    AgentId, AttachmentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
     MemberId, ProjectId, PullRequestId, RunId, RuntimeId, SquadId,
 };
 use teamai_core::integration::{
@@ -33,7 +34,7 @@ use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc, Proj
 use teamai_core::property::{IssueProperty, property_filters_json};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::{BatchIssuePatch, NewIssue, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewAttachment, NewIssue, ViewPatch};
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
@@ -1624,6 +1625,71 @@ impl Remote {
 
     pub fn comments(&self, id: IssueId, limit: usize) -> CliResult<Vec<Comment>> {
         self.block(self.get(&format!("/api/issues/{id}/comments?limit={limit}")))
+    }
+
+    pub fn attachments(&self, issue_id: IssueId) -> CliResult<Vec<Attachment>> {
+        self.block(self.get(&format!("/api/issues/{issue_id}/attachments")))
+    }
+
+    pub fn deliverables(&self, issue_id: IssueId) -> CliResult<Vec<Deliverable>> {
+        self.block(self.get(&format!("/api/issues/{issue_id}/deliverables")))
+    }
+
+    pub fn attachment(&self, id: AttachmentId) -> CliResult<Attachment> {
+        self.block(self.get(&format!("/api/attachments/{id}")))
+    }
+
+    pub fn attachment_data(&self, id: AttachmentId) -> CliResult<Vec<u8>> {
+        let fut = async {
+            let res = self
+                .auth(self.client.get(self.url(&format!("/api/attachments/{id}/download"))))
+                .send()
+                .await?;
+            let status = res.status();
+            if !status.is_success() {
+                let text = res.text().await?;
+                let message = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|v| v["error"].as_str().map(str::to_string))
+                    .unwrap_or(text);
+                return Err(format!("服务端 {}：{message}", status.as_u16()).into());
+            }
+            Ok(res.bytes().await?.to_vec())
+        };
+        self.block(fut)
+    }
+
+    pub fn upload_attachment(
+        &self,
+        issue_id: IssueId,
+        comment_id: Option<CommentId>,
+        file: NewAttachment,
+    ) -> CliResult<Attachment> {
+        let fut = async {
+            let mut query: Vec<(&str, String)> = vec![
+                ("filename", file.filename),
+                ("content_type", file.content_type),
+            ];
+            if let Some(comment_id) = comment_id {
+                query.push(("comment_id", comment_id.to_string()));
+            }
+            let res = self
+                .auth(
+                    self.client
+                        .post(self.url(&format!("/api/issues/{issue_id}/attachments"))),
+                )
+                .query(&query)
+                .header("content-type", "application/octet-stream")
+                .body(file.data)
+                .send()
+                .await?;
+            Self::decode(res).await
+        };
+        self.block(fut)
+    }
+
+    pub fn delete_attachment(&self, id: AttachmentId) -> CliResult<Attachment> {
+        self.block(self.delete(&format!("/api/attachments/{id}")))
     }
 
     pub fn submit_review(&self, id: IssueId, verdict: ReviewVerdict, body: &str) -> CliResult<()> {

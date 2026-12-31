@@ -610,3 +610,22 @@ CREATE TABLE project_workflow_states (
 CREATE INDEX idx_project_workflow_project_pos
     ON project_workflow_states(project_id, position);
 "#;
+
+/// v21：任务与评论附件（文件内容存 SQLite BLOB；评论附件是交付物版本的来源）。
+pub const V21: &str = r#"
+CREATE TABLE attachments (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    issue_id     TEXT NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+    comment_id   TEXT REFERENCES comments(id) ON DELETE CASCADE,
+    uploader_id  TEXT REFERENCES members(id) ON DELETE SET NULL,
+    filename     TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    size_bytes   INTEGER NOT NULL CHECK (size_bytes >= 0),
+    data         BLOB NOT NULL,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_attachments_issue ON attachments(issue_id, created_at);
+CREATE INDEX idx_attachments_comment ON attachments(comment_id, created_at);
+CREATE INDEX idx_attachments_workspace ON attachments(workspace_id);
+"#;

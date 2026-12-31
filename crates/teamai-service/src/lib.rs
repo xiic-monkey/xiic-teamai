@@ -31,6 +31,7 @@ use tokio::sync::broadcast;
 
 mod admin;
 mod agent_access;
+mod attachment;
 mod audit;
 mod autopilot;
 mod batch;
@@ -73,6 +74,7 @@ pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;
+pub use attachment::NewAttachment;
 pub use batch::BatchIssuePatch;
 pub use teamai_core::issue_batch::MAX_BATCH_ISSUES;
 pub use view::{ViewHandle, ViewPatch};

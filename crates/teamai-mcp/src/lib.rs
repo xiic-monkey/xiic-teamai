@@ -28,7 +28,7 @@ use teamai_core::property::{
 };
 use teamai_core::ids::ChatThreadId;
 use teamai_core::workflow::StateCategory;
-use teamai_service::{BatchIssuePatch, NewIssue, Team, ViewHandle, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewAttachment, NewIssue, Team, ViewHandle, ViewPatch};
 use teamai_store::IssueFilter;
 
 /// 说话用的协议版本。MCP 客户端会拿这个跟自己的版本对一下。
@@ -123,6 +123,10 @@ impl McpServer {
             "teamai_issue_set_project" => self.issue_set_project(args),
             "teamai_issue_move" => self.issue_move(args),
             "teamai_issue_comment" => self.issue_comment(args),
+            "teamai_issue_attachments" => self.issue_attachments(args),
+            "teamai_issue_deliverables" => self.issue_deliverables(args),
+            "teamai_attachment_upload" => self.attachment_upload(args),
+            "teamai_attachment_delete" => self.attachment_delete(args),
             "teamai_comment_delete" => self.comment_delete(args),
             "teamai_comment_update" => self.comment_update(args),
             "teamai_issue_update" => self.issue_update(args),
@@ -617,6 +621,8 @@ impl McpServer {
         let squads = self.team.squads().map_err(|e| e.to_string())?;
         let labels = self.team.labels().map_err(|e| e.to_string())?;
         let properties = self.team.properties(true).map_err(|e| e.to_string())?;
+        let attachments = self.team.attachments(issue.id).map_err(|e| e.to_string())?;
+        let deliverables = self.team.deliverables(issue.id).map_err(|e| e.to_string())?;
         let squad = issue
             .squad_id
             .and_then(|id| squads.iter().find(|s| s.id == id));
@@ -826,6 +832,8 @@ impl McpServer {
                 .map(|l| l.name.clone())
                 .collect::<Vec<_>>(),
             "properties": property_values_map(&issue, &properties, &members),
+            "attachments": attachments,
+            "deliverables": deliverables,
             "parent": issue.parent.and_then(|pid| self.team.issue(pid).ok()).map(|p| json!({
                 "key": self.key_of(p.project_id, p.number),
                 "title": p.title,
@@ -4146,9 +4154,23 @@ impl McpServer {
             .get("body")
             .and_then(Value::as_str)
             .ok_or("必须给 body")?;
-        let comment = self.team
-            .comment(issue.id, body)
-            .map_err(|e| e.to_string())?;
+        let files: Vec<NewAttachment> = match args.get("attachments").or_else(|| args.get("files")) {
+            Some(raw) => string_list_arg(raw, "attachments")?
+                .into_iter()
+                .map(|path| NewAttachment::from_path(path).map_err(|e| e.to_string()))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
+        let attachment_count = files.len();
+        let comment = if files.is_empty() {
+            self.team
+                .comment(issue.id, body)
+                .map_err(|e| e.to_string())?
+        } else {
+            self.team
+                .comment_with_attachments(issue.id, body, files)
+                .map_err(|e| e.to_string())?
+        };
         let comment_id = comment.id.to_string();
         let team = Arc::clone(&self.team);
         let report = self
@@ -4160,6 +4182,94 @@ impl McpServer {
             "commented": self.key_of(issue.project_id, issue.number),
             "relayed_to": report.dispatched,
             "queued_to": report.queued,
+            "attachment_count": attachment_count,
+        }))
+    }
+
+    fn issue_attachments(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let attachments = self
+            .team
+            .attachments(issue.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": attachments.len(),
+            "attachments": attachments,
+        }))
+    }
+
+    fn issue_deliverables(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let deliverables = self
+            .team
+            .deliverables(issue.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": deliverables.len(),
+            "deliverables": deliverables,
+        }))
+    }
+
+    fn attachment_upload(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let path = args
+            .get("path")
+            .or_else(|| args.get("file"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .ok_or("必须给 path（本地文件路径）")?;
+        let mut file = NewAttachment::from_path(path).map_err(|e| e.to_string())?;
+        if let Some(name) = args
+            .get("filename")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            file.filename = name.to_string();
+        }
+        if let Some(content_type) = args
+            .get("content_type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            file.content_type = content_type.to_string();
+        }
+        let comment_id = match args
+            .get("comment_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(raw) => Some(
+                raw.parse::<teamai_core::ids::CommentId>()
+                    .map_err(|_| format!("无法解析的评论编号：{raw}"))?,
+            ),
+            None => None,
+        };
+        let attachment = self
+            .team
+            .upload_attachment(issue.id, comment_id, file)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "uploaded": true,
+            "key": self.key_of(issue.project_id, issue.number),
+            "attachment": attachment,
+        }))
+    }
+
+    fn attachment_delete(&self, args: &Value) -> Result<Value, String> {
+        let id = attachment_target_arg(args)?;
+        let attachment = self
+            .team
+            .delete_attachment(id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "deleted": true,
+            "attachment": attachment,
         }))
     }
 
@@ -5042,6 +5152,22 @@ fn property_target_arg(args: &Value, allow_name: bool) -> Result<String, String>
     Err("必须给 property（属性编号或名字）".into())
 }
 
+fn attachment_target_arg(args: &Value) -> Result<teamai_core::ids::AttachmentId, String> {
+    for key in ["id", "attachment", "attachment_id"] {
+        if let Some(raw) = args
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        {
+            return raw
+                .parse()
+                .map_err(|_| format!("无法解析的附件编号：{raw}"));
+        }
+    }
+    Err("必须给 id（附件编号）".into())
+}
+
 fn json_object_arg(raw: &Value, field: &str) -> Result<serde_json::Map<String, Value>, String> {
     match raw {
         Value::Object(map) => Ok(map.clone()),
@@ -5401,7 +5527,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_issue_get",
-            "description": "看一个任务的完整信息：正文、状态、负责人、评论、最近几次运行。动手之前先看它。",
+            "description": "看一个任务的完整信息：正文、状态、负责人、评论、附件、交付物版本、最近几次运行。动手之前先看它。",
             "inputSchema": {
                 "type": "object",
                 "properties": {"key": {"type": "string", "description": "任务编号，如 MAIN-1"}},
@@ -5481,14 +5607,63 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_issue_comment",
-            "description": "在任务下留一条评论。写 @智能体名字 会让它立刻接手这条任务（评论即协议），并带上这条评论作为交接上下文；@普通人 只进收件箱。",
+            "description": "在任务下留一条评论。写 @智能体名字 会让它立刻接手这条任务（评论即协议），并带上这条评论作为交接上下文；@普通人 只进收件箱。可带本地文件作为评论附件（交付物），同名同类型再次上传自动成为新版本。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "key": {"type": "string"},
-                    "body": {"type": "string"}
+                    "body": {"type": "string"},
+                    "attachments": {
+                        "type": ["array", "string"],
+                        "items": {"type": "string"},
+                        "description": "本地文件路径数组（或逗号分隔字符串）；作为这条评论的交付物上传"
+                    }
                 },
                 "required": ["key", "body"]
+            }
+        },
+        {
+            "name": "teamai_issue_attachments",
+            "description": "列出一个任务的全部附件（任务描述附件 + 评论附件），含文件名、大小、下载路径与所属评论。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_deliverables",
+            "description": "列出一个任务的交付物：只统计评论附件，同名同内容类型的上传归并为版本，最新的排在前面。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_attachment_upload",
+            "description": "把本地文件上传为任务附件。不传 comment_id 时挂在任务描述上（输入文件）；传 comment_id 时作为该评论的交付物。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "path": {"type": "string", "description": "本地文件路径（也接受 file 别名）"},
+                    "comment_id": {"type": "string", "description": "评论编号；传了就是该评论的交付物"},
+                    "filename": {"type": "string", "description": "覆盖文件名，可选"},
+                    "content_type": {"type": "string", "description": "覆盖内容类型，可选；默认按扩展名推断"}
+                },
+                "required": ["key", "path"]
+            }
+        },
+        {
+            "name": "teamai_attachment_delete",
+            "description": "删除一个附件（上传者本人或管理员）。删除评论附件会减少对应交付物的版本。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "附件编号"}
+                },
+                "required": ["id"]
             }
         },
         {

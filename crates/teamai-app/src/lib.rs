@@ -18,9 +18,11 @@ use gpui_kit::{Context, Render, ScrollHandle, Window, WindowOptions, div, px};
 use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::agent::{Agent, AgentStatus, Runtime};
+use teamai_core::attachment::{Attachment, Deliverable};
 use teamai_core::automation::{Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind};
 use teamai_core::ids::{
-    AgentId, ChatThreadId, IssuePropertyId, LabelId, MemberId, ProjectId, SquadId, StateId,
+    AgentId, AttachmentId, ChatThreadId, IssuePropertyId, LabelId, MemberId, ProjectId, SquadId,
+    StateId,
 };
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
@@ -44,7 +46,7 @@ use teamai_core::property::{
 };
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::{NewIssue, PendingPermission, Team};
+use teamai_service::{NewAttachment, NewIssue, PendingPermission, Team};
 
 pub mod ui;
 pub mod views;
@@ -151,6 +153,7 @@ pub(crate) struct ViewPreview {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailTab {
     Detail,
+    Files,
     Log,
     Comment,
     Activity,
@@ -160,6 +163,7 @@ impl DetailTab {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Detail => "详情",
+            Self::Files => "交付物",
             Self::Log => "日志",
             Self::Comment => "评论",
             Self::Activity => "动态",
@@ -485,6 +489,12 @@ pub struct Workbench {
     pub(crate) selected_subscribers: Vec<Member>,
     /// 当前成员是否订阅了选中任务。
     pub(crate) selected_subscribed: bool,
+    /// 当前选中任务的附件与（评论附件归并出的）交付物。
+    pub(crate) attachments: Vec<Attachment>,
+    pub(crate) deliverables: Vec<Deliverable>,
+    /// 详情页「上传附件」与评论附件的本地路径输入。
+    pub(crate) attachment_path: Option<Entity<InputState>>,
+    pub(crate) comment_attachment_path: Option<Entity<InputState>>,
 
     // ---- 工作区配置（设置页要展示与修改的对象）
     pub(crate) members: Vec<Member>,
@@ -688,6 +698,10 @@ impl Workbench {
             last_batch: None,
             selected_subscribers: Vec::new(),
             selected_subscribed: false,
+            attachments: Vec::new(),
+            deliverables: Vec::new(),
+            attachment_path: None,
+            comment_attachment_path: None,
             search_box: None,
             global_search_box: None,
             global_search_results: None,
@@ -937,6 +951,8 @@ impl Workbench {
             self.subtasks.clear();
             self.selected_subscribers.clear();
             self.selected_subscribed = false;
+            self.attachments.clear();
+            self.deliverables.clear();
             return;
         };
         self.latest_run = self.team.runs(id, 1).unwrap_or_default().into_iter().next();
@@ -958,6 +974,8 @@ impl Workbench {
             .team
             .is_issue_subscribed(&self.team.me(), id)
             .unwrap_or(false);
+        self.attachments = self.team.attachments(id).unwrap_or_default();
+        self.deliverables = self.team.deliverables(id).unwrap_or_default();
         let viewed_run = self
             .view_run_id
             .and_then(|rid| self.recent_runs.iter().find(|r| r.id == rid).cloned())
@@ -1032,6 +1050,7 @@ impl Workbench {
     fn reset_detail_drafts(&mut self) {
         self.comment_box = None;
         self.review_note = None;
+        self.comment_attachment_path = None;
     }
 
     // ------------------------------------------------------------ 动作
@@ -1129,6 +1148,17 @@ impl Workbench {
         if self.review_note.is_none() {
             self.review_note = Some(cx.new(|cx| {
                 InputState::new(window, cx).placeholder("评审意见（可选）")
+            }));
+        }
+        if self.attachment_path.is_none() {
+            self.attachment_path = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("附件路径（本地文件，多个用逗号分隔）")
+            }));
+        }
+        if self.comment_attachment_path.is_none() {
+            self.comment_attachment_path = Some(cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("评论附件路径（可选，多个用逗号分隔）")
             }));
         }
     }
@@ -1943,8 +1973,29 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let raw_paths = Self::read_input(&self.comment_attachment_path, cx, |s| {
+            s.value().to_string()
+        });
+        let files = match split_attachment_paths(&raw_paths)
+            .iter()
+            .map(|path| NewAttachment::from_path(path))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(files) => files,
+            Err(e) => {
+                self.say(format!("附件读取失败：{e}"));
+                cx.notify();
+                return;
+            }
+        };
         match self.team.comment(id, body) {
             Ok(comment) => {
+                let mut attachment_errors = Vec::new();
+                for file in files {
+                    if let Err(e) = self.team.upload_attachment(id, Some(comment.id), file) {
+                        attachment_errors.push(e.to_string());
+                    }
+                }
                 let team = Arc::clone(&self.team);
                 let report = self
                     .rt
@@ -1960,13 +2011,87 @@ impl Workbench {
                         report.queued.join("、")
                     ));
                 }
+                if !attachment_errors.is_empty() {
+                    message.push_str(&format!(
+                        "；附件上传失败：{}",
+                        attachment_errors.join("；")
+                    ));
+                }
                 self.say(message);
             }
             Err(e) => self.say(format!("发送失败：{e}")),
         }
         Self::clear_input(&self.comment_box, window, cx, |s, w, cx| s.set_value("", w, cx));
+        Self::clear_input(&self.comment_attachment_path, window, cx, |s, w, cx| {
+            s.set_value("", w, cx)
+        });
         self.reload();
         cx.notify();
+    }
+
+    fn upload_issue_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(issue_id) = self.selected else {
+            self.say("先选一个任务");
+            cx.notify();
+            return;
+        };
+        let raw_paths = Self::read_input(&self.attachment_path, cx, |s| s.value().to_string());
+        let paths = split_attachment_paths(&raw_paths);
+        if paths.is_empty() {
+            self.say("请填写附件路径");
+            cx.notify();
+            return;
+        }
+        let files = match paths
+            .iter()
+            .map(|path| NewAttachment::from_path(path))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(files) => files,
+            Err(e) => {
+                self.say(format!("附件读取失败：{e}"));
+                cx.notify();
+                return;
+            }
+        };
+        let mut uploaded = 0usize;
+        let mut errors = Vec::new();
+        for file in files {
+            match self.team.upload_attachment(issue_id, None, file) {
+                Ok(_) => uploaded += 1,
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        let mut message = format!("已上传 {uploaded} 个附件");
+        if !errors.is_empty() {
+            message.push_str(&format!("；失败：{}", errors.join("；")));
+        }
+        self.say(message);
+        Self::clear_input(&self.attachment_path, window, cx, |s, w, cx| {
+            s.set_value("", w, cx)
+        });
+        self.reload();
+        cx.notify();
+    }
+
+    fn delete_attachment_ui(&mut self, id: AttachmentId, cx: &mut Context<Self>) {
+        match self.team.delete_attachment(id) {
+            Ok(attachment) => self.say(format!("已删除附件 {}", attachment.filename)),
+            Err(e) => self.say(format!("删除附件失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
+    /// 附件在交付物版本列表中的序号（1 起）；描述附件返回 `None`。
+    pub(crate) fn attachment_version(&self, id: AttachmentId) -> Option<usize> {
+        self.deliverables.iter().find_map(|deliverable| {
+            deliverable
+                .versions
+                .iter()
+                .position(|version| version.id == id)
+                .map(|index| index + 1)
+        })
     }
 
     fn dispatch(&mut self, issue_id: IssueId, agent_id: teamai_core::ids::AgentId) {
@@ -5530,6 +5655,15 @@ fn parse_property_options_input(raw: &str) -> Result<Vec<PropertyOption>, String
         });
     }
     Ok(options)
+}
+
+/// 桌面端一次可填多个附件路径，用逗号、分号或换行分隔。
+fn split_attachment_paths(raw: &str) -> Vec<String> {
+    raw.split(|ch: char| matches!(ch, ',' | ';' | '\n' | '\r'))
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn property_actor_name(members: &[Member], raw: &str) -> String {

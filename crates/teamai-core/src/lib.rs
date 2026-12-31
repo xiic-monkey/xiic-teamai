@@ -17,6 +17,7 @@
 //! - [`wire`] 服务端与远程 runtime 之间的线协议
 
 pub mod agent;
+pub mod attachment;
 pub mod automation;
 pub mod collab;
 pub mod error;
@@ -44,6 +45,11 @@ pub use usage::{AgentUsage, IssueUsage, Usage};
 
 // 最常用的几个类型提到顶层，省掉满屏模块路径。
 pub use agent::{Agent, AgentStatus, Runtime, RuntimeApp, RuntimeKind, RuntimeStatus};
+pub use attachment::{
+    Attachment, Deliverable, DeliverableCategory, MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENTS_PER_ISSUE, collect_deliverables, format_size, guess_content_type,
+    normalize_content_type,
+};
 pub use automation::{Autopilot, ChatMessage, ChatThread, TriggerKind};
 pub use collab::{InboxItem, InboxKind};
 pub use exec::{Review, ReviewVerdict, Run, RunLogEntry, RunLogKind, RunStatus, ToolCallRecord};

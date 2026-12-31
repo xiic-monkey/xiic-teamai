@@ -18,6 +18,7 @@ use tokio::sync::broadcast;
 pub mod schema;
 
 mod agent_repo;
+mod attachment_repo;
 mod automation_repo;
 mod batch_repo;
 mod collab_repo;
@@ -212,6 +213,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(schema::V20)?;
             tx.pragma_update(None, "user_version", 20)?;
+            tx.commit()?;
+        }
+        if version < 21 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V21)?;
+            tx.pragma_update(None, "user_version", 21)?;
             tx.commit()?;
         }
         Ok(())
