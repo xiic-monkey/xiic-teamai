@@ -15,6 +15,7 @@ pub mod error;
 pub mod routes;
 pub mod runtime;
 pub mod state;
+pub(crate) mod web;
 pub mod ws;
 
 pub use error::ApiError;

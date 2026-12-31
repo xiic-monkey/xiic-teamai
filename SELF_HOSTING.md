@@ -34,6 +34,8 @@ teamai --server http://127.0.0.1:8787 issue ls
 teamai --server http://127.0.0.1:8787 agent ls
 ```
 
+浏览器打开 `http://127.0.0.1:8787/`，输入同一个 `TEAMAI_TOKEN`（或成员个人令牌）即可使用内嵌的 Web/PWA 工作台；移动端浏览器可“添加到主屏幕”。页面外壳与静态资源免鉴权，所有任务、文档与收件箱数据仍通过 `/api/*` 的令牌鉴权读取。
+
 本地命令行直连容器内数据库（用于多工作区管理等）：
 
 ```bash
@@ -93,6 +95,7 @@ TEAMAI_TOKEN=... ./target/release/teamai --server http://127.0.0.1:8787 issue ls
 
 桌面端与 `--server` 客户端会连接：
 
+- `/` 与 `/app.css`、`/app.js`、`/manifest.webmanifest`、`/sw.js`、`/icon.svg`：Web/PWA 工作台静态资源（免鉴权）
 - `/api/*`：HTTP JSON 接口
 - `/ws?token=<TOKEN>`：领域事件 WebSocket 流
 - `/runtime/ws`：远程 daemon 通道（主令牌）
@@ -129,6 +132,7 @@ cargo run -p teamai-app -- ~/.teamai/teamai.db --workspace team-b /path/to/repo
 ## 已知限制
 
 - 当前 `teamai serve` 一个进程服务一个工作区；多工作区可用 `--workspace` 启动多个实例（使用同一个 SQLite 文件时注意 SQLite 单写者限制，建议每个实例独立数据库或仅一个实例写入）
+- Web/PWA 工作台覆盖任务、收件箱、项目文档协同与工作区概览；成员/项目/状态列/集成等管理动作仍使用桌面端、CLI、MCP 或 HTTP 接口；Service Worker 只缓存页面外壳，不缓存业务数据，离线时不能写入
 - 项目/成员个人访问范围、成员令牌等能力在 HTTP 层生效；本地 CLI 与桌面端直连模式不做令牌鉴权
 - 集成与渠道支持配置、PR 手动回链，以及 Webhook / Slack / 飞书 / 钉钉 / 企业微信 / Telegram 出站消息（关键事件自动通知 + 手动 `/api/channels/{id}/notify`；飞书/钉钉支持 `config.secret` 加签）；通用 Webhook 渠道支持带密钥的入站消息转任务（`POST /webhooks/channels/{id}`，`config.project` / `config.agent` 可选）；不含真实 OAuth 授权、自动拉取 PR、各平台入站验签或微信个人号出站
 - 运行中的 Agent 暂不支持 steering（ACP v1 同一时间只允许一个 prompt turn）

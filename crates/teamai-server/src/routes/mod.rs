@@ -333,6 +333,12 @@ pub fn app(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(meta::health))
+        .route("/", get(crate::web::index))
+        .route("/app.css", get(crate::web::css))
+        .route("/app.js", get(crate::web::js))
+        .route("/manifest.webmanifest", get(crate::web::manifest))
+        .route("/sw.js", get(crate::web::service_worker))
+        .route("/icon.svg", get(crate::web::icon))
         .route("/ws", get(crate::ws::handler))
         .route("/runtime/ws", get(crate::runtime::handler))
         .route("/webhooks/autopilots/{id}", post(webhook::fire_autopilot))

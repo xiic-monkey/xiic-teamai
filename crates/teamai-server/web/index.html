@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2f6fe4">
+  <meta name="description" content="TeamAI 团队协作工作台：任务、收件箱、项目文档与 Agent 运行。">
+  <title>TeamAI 工作台</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div id="gate" class="gate">
+    <section class="gate-card" aria-labelledby="gate-title">
+      <div class="brand brand-large">
+        <span class="brand-mark" aria-hidden="true">T</span>
+        <div class="brand-copy">
+          <strong>TeamAI</strong>
+          <span>人与 Agent 的团队工作台</span>
+        </div>
+      </div>
+      <h1 id="gate-title">连接你的工作区</h1>
+      <p class="gate-desc">输入 <code>teamai serve</code> 的访问令牌或成员个人令牌。令牌只保存在当前浏览器中。</p>
+      <form id="gate-form" class="gate-form" novalidate>
+        <label for="token-input">访问令牌</label>
+        <input id="token-input" name="token" type="password" autocomplete="current-password"
+               placeholder="至少 8 位" required minlength="8" spellcheck="false">
+        <button class="btn primary block" type="submit">进入工作台</button>
+      </form>
+      <p id="gate-error" class="form-error" role="alert"></p>
+      <p class="gate-foot">支持添加到主屏幕，按移动端布局使用。</p>
+      <noscript><p class="form-error">需要启用 JavaScript 才能使用 Web 工作台。</p></noscript>
+    </section>
+  </div>
+
+  <div id="shell" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">T</span>
+        <div class="brand-copy">
+          <strong>TeamAI</strong>
+          <span id="workspace-name">工作区</span>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-item" type="button" data-view="tasks">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>
+          <span>任务</span>
+        </button>
+        <button class="nav-item" type="button" data-view="inbox">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16l2 9v4a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18.5v-4l2-9Z"/><path d="M2 14h6l1.5 2.2h5L16 14h6"/></svg>
+          <span>收件箱</span>
+          <span class="badge js-inbox-badge" hidden>0</span>
+        </button>
+        <button class="nav-item" type="button" data-view="docs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5v4h4M8.5 12h7M8.5 16h5"/></svg>
+          <span>文档</span>
+        </button>
+        <button class="nav-item" type="button" data-view="workspace">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.6-3.6 3.4-5.5 7.5-5.5s6.9 1.9 7.5 5.5"/></svg>
+          <span>工作区</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="me-card">
+          <span id="me-avatar" class="avatar" aria-hidden="true">我</span>
+          <div class="me-copy">
+            <strong id="me-name">—</strong>
+            <span id="me-role">—</span>
+          </div>
+        </div>
+        <div class="foot-actions">
+          <button class="btn ghost small" type="button" data-action="toggle-theme">
+            <span class="js-theme-label">深色模式</span>
+          </button>
+          <button class="btn ghost small" type="button" data-action="logout">切换令牌</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <span class="brand-mark mobile-only" aria-hidden="true">T</span>
+        <div class="topbar-title">
+          <h1 id="page-title">任务</h1>
+          <span id="page-subtitle"></span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn ghost icon" type="button" data-action="refresh-view" aria-label="刷新当前页面" title="刷新当前页面">↻</button>
+          <button class="btn primary" type="button" id="new-issue" data-action="new-issue">
+            <span aria-hidden="true">＋</span><span class="hide-mobile">新建任务</span>
+          </button>
+        </div>
+      </header>
+      <section id="view" class="view" aria-live="polite"></section>
+    </main>
+
+    <nav class="tabbar" aria-label="移动端主导航">
+      <button class="tab-item" type="button" data-view="tasks">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>
+        <span>任务</span>
+      </button>
+      <button class="tab-item" type="button" data-view="inbox">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16l2 9v4a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18.5v-4l2-9Z"/><path d="M2 14h6l1.5 2.2h5L16 14h6"/></svg>
+        <span>收件箱</span>
+        <span class="badge js-inbox-badge" hidden>0</span>
+      </button>
+      <button class="tab-item" type="button" data-view="docs">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M14 3.5v4h4M8.5 12h7M8.5 16h5"/></svg>
+        <span>文档</span>
+      </button>
+      <button class="tab-item" type="button" data-view="workspace">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.6-3.6 3.4-5.5 7.5-5.5s6.9 1.9 7.5 5.5"/></svg>
+        <span>工作区</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="drawer-root"></div>
+  <div id="modal-root"></div>
+</body>
+</html>

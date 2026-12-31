@@ -4962,6 +4962,95 @@ async fn 文档协同接口支持版本历史回滚与讨论() {
 }
 
 #[tokio::test]
+async fn web工作台静态页面可免令牌访问且不暴露数据() {
+    let s = start("web-workbench").await;
+    let no_auth = |path: &str| {
+        s.client
+            .get(format!("{}{path}", s.base))
+            .send()
+    };
+
+    let res = no_auth("/").await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(
+        res.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/html")),
+        "首页应返回 HTML"
+    );
+    assert_eq!(
+        res.headers()
+            .get(reqwest::header::X_FRAME_OPTIONS)
+            .and_then(|v| v.to_str().ok()),
+        Some("DENY")
+    );
+    let csp = res
+        .headers()
+        .get(reqwest::header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(csp.contains("default-src 'self'"), "应带 CSP：{csp}");
+    assert!(csp.contains("connect-src 'self' ws: wss:"), "CSP 应允许 WebSocket");
+    let html = res.text().await.unwrap();
+    assert!(html.contains("TeamAI"), "首页应包含工作台品牌");
+    assert!(html.contains("/app.js"), "首页应引用内嵌脚本");
+    assert!(!html.contains(TOKEN), "页面不应包含服务端令牌");
+
+    let res = no_auth("/app.css").await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(
+        res.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/css"))
+    );
+    assert!(res.text().await.unwrap().contains("--accent"));
+
+    let res = no_auth("/app.js").await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(
+        res.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("text/javascript"))
+    );
+    let js = res.text().await.unwrap();
+    assert!(js.contains("TeamAI Web 工作台"));
+    assert!(js.contains("/inbox/unread_count"));
+    assert!(js.contains("data-form"));
+
+    let res = no_auth("/manifest.webmanifest").await.unwrap();
+    assert_eq!(res.status(), 200);
+    let manifest: Value = res.json().await.unwrap();
+    assert_eq!(manifest["start_url"], "/");
+    assert_eq!(manifest["display"], "standalone");
+    assert!(manifest["icons"][0]["src"].is_string());
+
+    let res = no_auth("/sw.js").await.unwrap();
+    assert_eq!(res.status(), 200);
+    let sw = res.text().await.unwrap();
+    assert!(sw.contains("teamai-web-v1"), "Service Worker 应有缓存版本");
+    assert!(sw.contains("pathname.startsWith(\"/api/\")"), "Service Worker 应跳过 API");
+
+    let res = no_auth("/icon.svg").await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(
+        res.headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("image/svg+xml"))
+    );
+    assert!(res.text().await.unwrap().contains("<svg"));
+
+    for path in ["/api/issues", "/api/workspace", "/api/inbox"] {
+        let res = no_auth(path).await.unwrap();
+        assert_eq!(res.status(), 401, "{path} 仍然需要令牌");
+    }
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

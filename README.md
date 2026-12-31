@@ -1,6 +1,6 @@
 # teamai
 
-用 **Rust + gpui-kit** 复刻 Multica 核心体验的团队协作工作台：把人类同事和 AI Agent 放进同一个工作区，任务像分给同事一样交给 Agent，Agent 自己领活、汇报进展、请求权限，跑完交回待评审，人拍板才算完成。
+用 **Rust + gpui-kit** 复刻 Multica 核心体验的团队协作工作台：把人类同事和 AI Agent 放进同一个工作区，任务像分给同事一样交给 Agent，Agent 自己领活、汇报进展、请求权限，跑完交回待评审，人拍板才算完成；服务端还内嵌一份可安装的响应式 Web/PWA 工作台。
 
 ![teamai 桌面端工作台：看板、任务详情与 Agent 实时运行日志](docs/images/board.png)
 
@@ -10,7 +10,7 @@
 
 - **任务像分给同事一样交给 Agent。** 排队 → 认领 → 干活 → 交回待评审，人拍板才算完成；Agent 也会主动汇报进展、请求权限。
 - **Agent 的每一步都看得见。** 运行日志、工具调用、权限申请、token 与成本逐条可查，出问题能倒着追。
-- **一套能力，四种入口。** 桌面端、CLI、HTTP API、MCP stdio 行为一致，Agent 也能反过来用 MCP 操作任务。
+- **一套能力，多种入口。** 桌面端、CLI、HTTP API、MCP stdio 行为一致，Agent 也能反过来用 MCP 操作任务；浏览器与移动端可直接使用服务端内嵌的 Web/PWA 工作台。
 - **谁都能接进来。** 内置 31 个 Agent CLI 预设（Claude Code / Codex / Cursor / DeepSeek Harness …），任何 ACP 服务都能用 `TEAMAI_PROVIDER_*` 接上。
 - **自己托管。** `Dockerfile` + `docker-compose.yml` 一把起服务端，数据留在本地 SQLite。
 
@@ -44,6 +44,7 @@
 | 附件与交付物 | 任务描述附件与评论交付物；评论附件同名同类型自动归并版本，支持上传、下载与删除 |
 | 项目与项目文档 | 项目短码、仓库地址、默认分支；文档可从仓库同步，按项目配访问白名单 |
 | 文档协同 | 项目文档版本历史与回滚、乐观锁冲突提示、文档讨论（引用 / 回复 / 解决）与 @ 提及收件箱通知 |
+| Web/移动端 | 由 `teamai serve` 内嵌的响应式 Web/PWA 工作台：令牌登录、任务看板/列表/详情/评论、收件箱、项目文档与讨论、工作区概览 |
 | Agent 上下文注入 | 派发时注入项目说明、文档、技能目录与父子任务关系 |
 | 智能体与 Provider | 31 个 CLI 预设 + 自定义 ACP provider，可配模型、thinking、Agent 级 MCP |
 | 运行时 | 本机 runtime 与远程 daemon，可探测本机已装的 Agent CLI |
@@ -72,7 +73,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
-| `teamai-server` | axum HTTP API + `/ws` 事件流 + `/runtime/ws` 远程 daemon 通道；单 Bearer Token 鉴权 |
+| `teamai-server` | axum HTTP API + `/ws` 事件流 + `/runtime/ws` 远程 daemon 通道 + 内嵌 Web/PWA 工作台；业务接口单 Bearer Token 鉴权 |
 | `teamai-daemon` | 远程 runtime：连服务端、拉 ACP 会话、转发权限请求、整批回传结果与日志 |
 | `teamai-cli` | `teamai` 二进制：命令行入口，支持本地与 `--server` 模式 |
 | `teamai-mcp` | MCP stdio 服务端，手写 JSON-RPC |
@@ -293,8 +294,11 @@ export TEAMAI_TOKEN=<TOKEN>
 teamai --server http://127.0.0.1:8787 issue ls
 ```
 
+服务端启动后，浏览器打开 `http://127.0.0.1:8787/`，输入启动时的令牌（或成员个人令牌）即可使用内嵌 Web/PWA 工作台；手机浏览器支持“添加到主屏幕”，离线时只保留页面外壳，不缓存业务数据。
+
 服务端接口：
 - `GET /health` 免鉴权
+- Web 工作台：`GET /`、`GET /app.css`、`GET /app.js`、`GET /manifest.webmanifest`、`GET /sw.js`、`GET /icon.svg` 免鉴权，只提供页面外壳与静态资源；所有业务数据仍通过带令牌的 `/api/*` 读取
 - 其余 `/api/*` 需要 `Authorization: Bearer <TOKEN>`（或 `X-Teamai-Token`）；`<TOKEN>` 可以是主令牌（等同 owner），也可以是人类成员的个人令牌（按成员角色鉴权）
 - `/ws?token=<TOKEN>` 实时领域事件；`/runtime/ws` 给 daemon 用
 - 任务筛选：`GET /api/issues` 支持 `project`（短码/名字/编号）、`state`（类别/列名/编号，逗号分隔）、`assignee`（我/名字/编号/none）、`priority`、`label`（名字/编号）、`squad`（名字/编号）、`search`、`open_only`、`limit`
@@ -353,6 +357,7 @@ export TEAMAI_MODELS_QWEN="qwen3-coder-plus,qwen3-coder-flash"
 - 保存视图目前 `definition_version` 只支持 1；名称 1..80 字，query/display 必须是 JSON 对象，HTTP 创建时两者合计不超过 128KB；内置视图不落库、不可编辑或删除；my 范围只能私有且必须带 assigned/created/involved/any 之一，workspace/project 的范围变体仅支持 members/agents；私有视图仅所有者可见，共享视图由所有者或 owner/admin 管理；桌面端套用视图后手动改筛选会脱离当前视图，之后保存只保留侧栏可见的筛选，日期/运行/属性等隐式条件不会保留；每成员每工作区最多 100 个保存视图。
 - 附件保存在 SQLite 内（单文件 ≤20MB、单任务 ≤100 个），适合小团队内网自托管；没有对象存储或断点续传，删除评论/任务会级联清理附件；仅上传者或 owner/admin 可删除；评论交付物按同名同内容类型归并，改名或改内容类型即视为新的交付物。
 - 文档协同只覆盖项目文档的版本历史、回滚、乐观锁与讨论（引用、回复、解决/重开、@ 提及通知）；不包含工作区级/私有文档、文件夹、实时协同编辑或智能体独立文档任务；版本历史随文档删除级联清理，恢复历史版本会追加新版本而非改写旧版本；讨论根帖已解决时拒绝新回复，回复统一挂在根帖下且不带引用。
+- Web/移动端是服务端内嵌的响应式 Web/PWA 工作台，使用浏览器本地存储保存令牌，业务请求通过 `Authorization` 头发送，WebSocket 沿用服务端既有的查询参数令牌方式并用于实时刷新；页面支持浅/深色主题与移动端底部导航。当前覆盖任务看板/列表/新建/编辑/移动/评论、收件箱、项目文档正文/创建/编辑/历史回滚/讨论及工作区概览；暂不包含 Web 端成员/项目/状态列/集成管理表单、附件上传、自定义属性与保存视图编辑，也没有独立原生移动 App。
 - ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
 - 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成/状态列等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务，项目列表、任务列表、按短号查询与在项目下新建任务都会按白名单过滤/拒绝；成员可配置可运行智能体白名单，配置后智能体列表与派发都只允许名单内智能体（未配置时按角色兜底）。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
 - 多工作区可在启动时通过 `--workspace <slug|编号>` 选择（CLI、`teamai serve`、`teamai mcp`、桌面端均支持）；桌面端设置页、MCP 与远程 CLI 支持进程内切换，HTTP 服务端提供 `POST /api/workspaces/switch` 切换当前工作区（后续请求生效，一次仍只服务一个选中的工作区）；本地 CLI 每个命令独立进程，仍通过启动参数 `--workspace` 选择。

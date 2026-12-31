@@ -70,7 +70,33 @@ fn scrub(text: &str, ids: &[String]) -> String {
             out = out.replace(id.as_str(), "<id>");
         }
     }
-    scrub_times(&out)
+    scrub_runs(&scrub_times(&out))
+}
+
+/// 运行状态、耗时与 token 取决于本机进程何时退出，本机与远程先后执行时
+/// 可能一边已失败、另一边仍在跑；比较时只保留运行条数与编号。
+fn scrub_runs(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let trimmed = body.trim_start();
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.len() == 5
+            && tokens[0] == "<id>"
+            && tokens[2].ends_with('s')
+            && tokens[4] == "tok"
+        {
+            let indent = &body[..body.len() - trimmed.len()];
+            out.push_str(indent);
+            out.push_str("<id>  <run>");
+        } else {
+            out.push_str(body);
+        }
+        if line.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// 把 `YYYY-MM-DD HH:MM` 统一成 `<time>`。
