@@ -74,6 +74,67 @@ body {
   background: var(--bg);
 }
 
+
+/* ------------------------------------------------------------- 浅色主题
+   取值对应 crates/teamai-app/src/ui.rs 的 light 模块。 */
+
+body.light {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --panel-2: #fbfbfd;
+  --raised: #ffffff;
+  --hover: #eef1f6;
+  --line: #e2e6ee;
+  --line-soft: #edeff4;
+  --text: #14181f;
+  --text-2: #5b6472;
+  --text-3: #8a93a3;
+  --accent: #2f6fe4;
+  --accent-soft: rgba(47, 111, 228, 0.09);
+  --accent-line: rgba(47, 111, 228, 0.35);
+  --ok: #1f883d;
+  --ok-soft: rgba(31, 136, 61, 0.1);
+  --warn: #b4760f;
+  --warn-soft: rgba(180, 118, 15, 0.12);
+  --danger: #d13438;
+  --danger-soft: rgba(209, 52, 56, 0.1);
+  --neutral: #8a93a3;
+}
+
+body.light .chip.gray {
+  background: var(--hover);
+}
+
+body.light .btn.ghost {
+  background: var(--panel);
+}
+
+body.light .search {
+  background: var(--panel);
+}
+
+body.light .card.selected {
+  background: var(--accent-soft);
+}
+
+body.light .msg .m-text.mine {
+  background: var(--accent-soft);
+}
+
+body.light .comment .c-text.mine {
+  background: var(--accent-soft);
+}
+
+body.light .term {
+  background: #ffffff;
+  border-color: var(--line);
+  color: #1f2328;
+}
+
+body.light .term .d {
+  color: var(--text-3);
+}
+
 /* ------------------------------------------------------------- 导航栏 */
 
 .rail {
@@ -872,6 +933,10 @@ td.mono {
 
 .term .p {
   color: var(--ok);
+}
+
+.term .k {
+  color: var(--accent);
 }
 
 .term .c {

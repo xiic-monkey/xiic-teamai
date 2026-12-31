@@ -13,11 +13,13 @@ README 用的界面配图。
 
 ## 现在这些图是怎么来的
 
-按 `crates/teamai-app` 的真实布局复刻，用 HTML + 无头 Chromium 渲染：
+按 `crates/teamai-app` 的真实布局复刻，用 HTML + 无头 Chromium 渲染（**浅色主题**，
+配色对应 `crates/teamai-app/src/ui.rs` 的 `light` 模块）：
 
 ```bash
-scripts/render-mockups.sh          # 重新渲染全部画面
+scripts/render-mockups.sh          # 重新渲染全部画面（浅色）
 scripts/render-mockups.sh board    # 只渲染某一张
+THEME=dark scripts/render-mockups.sh   # 深色主题
 ```
 
 源码在 `docs/mockups/`（`theme.css` 的颜色与尺寸逐条对应 `crates/teamai-app/src/ui.rs` 的设计令牌）。

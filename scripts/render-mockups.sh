@@ -7,8 +7,9 @@
 # 依赖：chromium（自带或 playwright 缓存均可）、curl、python3（用于拼中文字体子集链接）
 #
 # 用法：
-#   scripts/render-mockups.sh            # 渲染全部画面
-#   scripts/render-mockups.sh board chat # 只渲染指定画面
+#   scripts/render-mockups.sh                # 渲染全部画面（浅色主题）
+#   scripts/render-mockups.sh board chat     # 只渲染指定画面
+#   THEME=dark scripts/render-mockups.sh     # 渲染深色主题
 
 set -euo pipefail
 
@@ -82,6 +83,9 @@ fetch_font 700 "$FONT_DIR/noto-sans-sc-bold.woff2"
 
 # ---------------------------------------------------------------- 渲染
 
+# 主题：light（默认，配图用）或 dark
+THEME="${THEME:-light}"
+
 SCREENS=("$@")
 if [ ${#SCREENS[@]} -eq 0 ]; then
   SCREENS=(board detail chat agents settings cli)
@@ -113,7 +117,7 @@ for screen in "${SCREENS[@]}"; do
     --window-size=1600,980 \
     --virtual-time-budget=6000 \
     --screenshot="$out" \
-    "file://$SRC/index.html?s=$screen" >/dev/null 2>&1
+    "file://$SRC/index.html?s=$screen&theme=$THEME" >/dev/null 2>&1
   if [ ! -s "$out" ]; then
     echo "渲染失败：$screen" >&2
     exit 1

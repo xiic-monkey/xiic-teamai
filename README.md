@@ -26,7 +26,7 @@
 | ![智能体](docs/images/agents.png) | ![命令行](docs/images/cli.png) | ![设置](docs/images/settings.png) |
 | 模型、Thinking、MCP 配置 | 本地与 `--server` 远程两套后端 | 工作区、集成渠道、用量与审计 |
 
-<sub>配图按 `crates/teamai-app` 的真实布局渲染（源码在 `docs/mockups/`）；发布前可用 `scripts/capture-screenshots.sh` 换成产品实拍图。</sub>
+<sub>配图按 `crates/teamai-app` 的真实布局与浅色主题渲染（源码在 `docs/mockups/`）；发布前可用 `scripts/capture-screenshots.sh` 换成产品实拍图。</sub>
 
 | 能力 | 说明 |
 |---|---|

@@ -150,7 +150,7 @@ const COLUMNS = [
         key: "MAIN-118",
         title: "登录超时重试加上指数退避",
         prio: "高",
-        prioColor: "#d99a2b",
+        prioColor: "var(--warn)",
         who: "小王",
         time: "2 小时前",
         flags: [[chip("截止 12-28", "gray")]],
@@ -159,7 +159,7 @@ const COLUMNS = [
         key: "WEB-42",
         title: "看板列宽支持拖拽调整",
         prio: "中",
-        prioColor: "#4c8dff",
+        prioColor: "var(--accent)",
         who: "未指派",
         time: "昨天",
         flags: [[chip("前端", "accent")]],
@@ -174,7 +174,7 @@ const COLUMNS = [
         key: "MAIN-121",
         title: "MCP 补齐 teamai_issue_clone 工具",
         prio: "高",
-        prioColor: "#d99a2b",
+        prioColor: "var(--warn)",
         who: "小码",
         bot: true,
         time: "12 分钟前",
@@ -184,7 +184,7 @@ const COLUMNS = [
         key: "WEB-45",
         title: "用量页按任务聚合 token 成本",
         prio: "中",
-        prioColor: "#4c8dff",
+        prioColor: "var(--accent)",
         who: "小码",
         bot: true,
         time: "20 分钟前",
@@ -200,7 +200,7 @@ const COLUMNS = [
         key: "MAIN-115",
         title: "Autopilot 触发历史展示",
         prio: "高",
-        prioColor: "#d99a2b",
+        prioColor: "var(--warn)",
         who: "小码",
         bot: true,
         time: "刚刚",
@@ -211,7 +211,7 @@ const COLUMNS = [
         key: "WEB-38",
         title: "1:1 私聊隐藏任务不进看板",
         prio: "中",
-        prioColor: "#4c8dff",
+        prioColor: "var(--accent)",
         who: "小码",
         bot: true,
         time: "3 分钟前",
@@ -227,7 +227,7 @@ const COLUMNS = [
         key: "MAIN-109",
         title: "保存视图乐观锁冲突提示",
         prio: "中",
-        prioColor: "#4c8dff",
+        prioColor: "var(--accent)",
         who: "小码",
         bot: true,
         time: "1 小时前",
@@ -243,7 +243,7 @@ const COLUMNS = [
         key: "CLI-12",
         title: "CLI 支持 --server 远程模式",
         prio: "低",
-        prioColor: "#6c7585",
+        prioColor: "var(--text-3)",
         who: "小王",
         time: "昨天",
         flags: [chip("已完成", "ok")],
@@ -257,7 +257,7 @@ function cardHtml(c) {
   const flags = Array.isArray(c.flags) ? c.flags : [c.flags];
   return `<div class="card ${c.selected ? "selected" : ""}">
     <div class="card-top">
-      ${ICONS.flag.replace('currentColor', c.prioColor)}
+      <span style="color:${c.prioColor}">${ICONS.flag}</span>
       <span class="key">${c.key}</span>
       <span class="spacer"></span><span>${c.prio}</span>
     </div>
@@ -294,7 +294,7 @@ function detailHtml(tab = "日志") {
     .join("");
   const head = `<div class="detail-head">
     <div class="kicker">
-      ${ICONS.flagD.replace("currentColor", "#d99a2b")}
+      <span style="color:var(--warn)">${ICONS.flagD}</span>
       <span class="key">MAIN-115</span>
       ${chip("执行中", "warn")}${chip("高", "warn")}
     </div>
@@ -576,5 +576,12 @@ const SCREENS = {
   },
 };
 
-const name = new URLSearchParams(location.search).get("s") || "board";
+// 主题：默认浅色（对应应用里的浅色主题），?theme=dark 可切深色。
+const params = new URLSearchParams(location.search);
+const theme = params.get("theme") || "light";
+if (theme === "light") {
+  document.body.classList.add("light");
+}
+
+const name = params.get("s") || "board";
 (SCREENS[name] || SCREENS.board)();
