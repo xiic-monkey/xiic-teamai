@@ -252,6 +252,11 @@ impl Workbench {
             .flex()
             .bg(p.bg)
             .text_color(p.text)
+            .id("workbench-shell")
+            .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.handle_shortcut(event, window, cx);
+            }))
             .child(rail)
             .child(sidebar)
             .child(main);
@@ -264,6 +269,12 @@ impl Workbench {
         }
         if self.manage.is_some() {
             shell = shell.child(self.render_manage(&p, cx));
+        }
+        if let Some(notice) = self.notice.clone() {
+            shell = shell.child(self.render_toast(&notice, &p, cx));
+        }
+        if self.shortcuts_open {
+            shell = shell.child(self.render_shortcuts(&p, cx));
         }
         shell.into_any_element()
     }
@@ -1839,12 +1850,22 @@ impl Workbench {
                     })),
             );
         }
-        right = right.child(
-            Button::new("btn-new-issue")
-                .primary()
-                .label("新建任务")
-                .on_click(cx.listener(|this, _e, _w, cx| this.open_compose(cx))),
-        );
+        right = right
+            .child(
+                Button::new("btn-shortcuts")
+                    .compact()
+                    .label("快捷键")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.shortcuts_open = true;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("btn-new-issue")
+                    .primary()
+                    .label("新建任务")
+                    .on_click(cx.listener(|this, _e, _w, cx| this.open_compose(cx))),
+            );
 
         div()
             .flex_shrink_0()
@@ -3228,18 +3249,204 @@ impl Workbench {
             panel = panel.child(banner);
         }
         panel = panel.child(tabs).child(body).child(composer);
-        if let Some(notice) = self.notice.clone() {
-            panel = panel.child(
+        panel.into_any_element()
+    }
+
+    /// 全局操作提示。任何视图、任何弹层之后都能看到，也可以直接点掉。
+    fn render_toast(
+        &self,
+        notice: &str,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        div()
+            .absolute()
+            .bottom(px(ui::SP_5))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
                 div()
-                    .flex_shrink_0()
+                    .max_w(px(640.))
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_3))
+                    .px(px(ui::SP_4))
+                    .py(px(ui::SP_3))
+                    .rounded(px(ui::RADIUS))
+                    .border_1()
+                    .border_color(p.accent_line)
+                    .bg(p.raised)
+                    .shadow_lg()
+                    .child(icon(IconName::Info, p.accent, 15.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(p.text)
+                            .child(notice.to_string()),
+                    )
+                    .child(
+                        div()
+                            .id("notice-dismiss")
+                            .flex_shrink_0()
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_color(p.text_3)
+                            .hover(|s| s.bg(p.hover))
+                            .on_click(cx.listener(|this, _e, _w, cx| {
+                                this.notice = None;
+                                cx.notify();
+                            }))
+                            .child("×"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// 键盘快捷键说明面板。
+    fn render_shortcuts(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let sections: Vec<(&str, Vec<(&str, &str)>)> = vec![
+            (
+                "导航",
+                vec![
+                    ("看板 / 收件箱 / 聊天 / 搜索 / 智能体 / 设置", "Ctrl/⌘ 1 – 6"),
+                    ("全局搜索并聚焦输入框", "Ctrl/⌘ K"),
+                ],
+            ),
+            ("任务", vec![("新建任务", "Ctrl/⌘ N")]),
+            (
+                "通用",
+                vec![
+                    ("打开或关闭本面板", "Ctrl/⌘ /"),
+                    ("关闭弹层、面板或收起任务详情", "Esc"),
+                ],
+            ),
+        ];
+
+        let keycap = |text: &str, p: &Palette| {
+            div()
+                .flex_shrink_0()
+                .px(px(7.))
+                .py(px(2.))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.panel_2)
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(p.text_2)
+                .child(text.to_string())
+                .into_any_element()
+        };
+
+        let mut rows = div()
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_5))
+            .py(px(ui::SP_4))
+            .overflow_y_scrollbar();
+        for (title, entries) in sections {
+            rows = rows.child(
+                div()
+                    .mt(px(ui::SP_2))
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(p.text_3)
+                    .child(title.to_string()),
+            );
+            for (label, keys) in entries {
+                rows = rows.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(ui::SP_4))
+                        .rounded(px(ui::RADIUS))
+                        .bg(p.panel_2)
+                        .px(px(ui::SP_3))
+                        .py(px(ui::SP_3))
+                        .child(div().flex_1().min_w_0().text_sm().child(label.to_string()))
+                        .child(keycap(keys, p)),
+                );
+            }
+        }
+
+        let panel = div()
+            .w(px(540.))
+            .max_h(px(560.))
+            .flex()
+            .flex_col()
+            .rounded(px(ui::RADIUS_LG))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.panel)
+            .shadow_lg()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .px(px(ui::SP_5))
-                    .py(px(ui::SP_2))
+                    .py(px(ui::SP_4))
+                    .border_b_1()
+                    .border_color(p.line_soft)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .child(icon(IconName::Info, p.accent, 16.))
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child("键盘快捷键"),
+                            ),
+                    )
+                    .child(
+                        Button::new("shortcuts-close")
+                            .compact()
+                            .label("关闭")
+                            .on_click(cx.listener(|this, _e, _w, cx| {
+                                this.shortcuts_open = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(rows)
+            .child(
+                div()
+                    .px(px(ui::SP_5))
+                    .py(px(ui::SP_3))
+                    .border_t_1()
+                    .border_color(p.line_soft)
                     .text_xs()
                     .text_color(p.text_3)
-                    .child(notice),
+                    .child("macOS 上用 ⌘，Windows / Linux 上用 Ctrl；按 Esc 随时退出。"),
             );
-        }
-        panel.into_any_element()
+
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(Hsla::from(rgb(0x000000)).alpha(0.55))
+            .child(panel)
+            .into_any_element()
     }
 
     /// 权限确认横幅。

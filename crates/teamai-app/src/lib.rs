@@ -557,6 +557,10 @@ pub struct Workbench {
     pub(crate) settings_tab: SettingsTab,
     /// 管理模态。为空表示没在编辑。
     pub(crate) manage: Option<ManageForm>,
+    /// 快捷键说明面板是否打开。
+    pub(crate) shortcuts_open: bool,
+    /// 壳层根节点的焦点句柄，没有别的焦点时由它接收全局快捷键。
+    pub(crate) root_focus: gpui_kit::FocusHandle,
 
     // ---- 写操作输入
     //
@@ -744,6 +748,8 @@ impl Workbench {
             doc_comments: Vec::new(),
             doc_comment_box: None,
             doc_quote_input: None,
+            shortcuts_open: false,
+            root_focus: cx.focus_handle(),
             doc_reply_to: None,
             doc_edit_base: None,
             skills_source: None,
@@ -1076,6 +1082,96 @@ impl Workbench {
 
     fn say(&mut self, msg: impl Into<String>) {
         self.notice = Some(msg.into());
+    }
+
+    /// 全局键盘快捷键。事件从当前焦点冒泡到壳层根节点；
+    /// 带修饰键的组合不会影响正常输入，Esc 优先关闭最上层的弹层。
+    pub(crate) fn handle_shortcut(
+        &mut self,
+        event: &gpui_kit::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+
+        if key == "escape" && !modifiers.modified() && !event.is_held {
+            if self.shortcuts_open {
+                self.shortcuts_open = false;
+                cx.notify();
+            } else if self.manage.is_some() {
+                self.close_manage(cx);
+            } else if self.composing {
+                self.close_compose(cx);
+            } else if self.doc_panel.is_some() {
+                self.close_doc_panel(cx);
+            } else if self.confirm_delete.is_some()
+                || self.confirm_delete_comment.is_some()
+                || self.confirm_delete_workspace.is_some()
+                || self.confirm_delete_thread.is_some()
+            {
+                self.confirm_delete = None;
+                self.confirm_delete_comment = None;
+                self.confirm_delete_workspace = None;
+                self.confirm_delete_thread = None;
+                cx.notify();
+            } else if self.notice.is_some() {
+                self.notice = None;
+                cx.notify();
+            } else if self.view == View::Board && self.selected.is_some() {
+                self.selected = None;
+                self.confirm_delete = None;
+                self.confirm_delete_comment = None;
+                self.reset_detail_drafts();
+                self.logs.clear();
+                self.view_run_id = None;
+                cx.notify();
+            } else {
+                return;
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        if self.shortcuts_open {
+            if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift && key == "/" {
+                self.shortcuts_open = false;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.manage.is_some() || self.composing {
+            return;
+        }
+        if !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
+            return;
+        }
+
+        match key {
+            "1" => self.view = View::Board,
+            "2" => self.view = View::Inbox,
+            "3" => self.view = View::Chat,
+            "4" => self.view = View::Search,
+            "5" => self.view = View::Agents,
+            "6" => self.view = View::Settings,
+            "k" => {
+                self.view = View::Search;
+                if let Some(input) = self.global_search_box.clone() {
+                    input.update(cx, |state, cx| state.focus(window, cx));
+                }
+            }
+            "n" => {
+                self.open_compose(cx);
+            }
+            "/" => {
+                self.shortcuts_open = true;
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.notify();
+        cx.stop_propagation();
     }
 
     /// 切换侧栏筛选；点「全部 / all」时清空所有筛选。
@@ -5304,6 +5400,9 @@ impl Render for Workbench {
         self.ensure_inputs(window, cx);
         self.ensure_compose_property_inputs(window, cx);
         self.ensure_manage_inputs(window, cx);
+        if window.focused(cx).is_none() {
+            window.focus(&self.root_focus, cx);
+        }
         if let Some(text) = self.pending_search.take()
             && let Some(input) = self.search_box.clone()
         {

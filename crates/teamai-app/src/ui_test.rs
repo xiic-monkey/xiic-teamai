@@ -5358,3 +5358,104 @@ fn 评论附件形成交付物版本并能切换标签(cx: &mut TestAppContext) 
     assert_eq!(deliverables[0].latest_version, 1, "删除旧版本后应只剩一版");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui_kit::test]
+fn 全局快捷键能切换视图新建任务并搜索(cx: &mut TestAppContext) {
+    let (_team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    for (keys, expected) in [
+        ("ctrl-2", View::Inbox),
+        ("ctrl-3", View::Chat),
+        ("ctrl-5", View::Agents),
+        ("ctrl-6", View::Settings),
+        ("ctrl-1", View::Board),
+    ] {
+        vcx.simulate_keystrokes(keys);
+        重画(&mut vcx);
+        assert_eq!(
+            vcx.update(|_, cx| wb.read(cx).view),
+            expected,
+            "{keys} 应切到 {expected:?}"
+        );
+    }
+
+    vcx.simulate_keystrokes("ctrl-n");
+    重画(&mut vcx);
+    assert!(vcx.update(|_, cx| wb.read(cx).composing), "Ctrl+N 应打开新建任务");
+    vcx.simulate_keystrokes("escape");
+    重画(&mut vcx);
+    assert!(!vcx.update(|_, cx| wb.read(cx).composing), "Esc 应关闭新建任务");
+    assert!(vcx.update(|_, cx| wb.read(cx).selected.is_some()), "关闭弹层不应顺手收起详情");
+
+    vcx.simulate_keystrokes("ctrl-k");
+    重画(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).view), View::Search);
+    // Ctrl+K 把焦点放到全局搜索框，后续输入应直接进入搜索框。
+    vcx.simulate_input("关键字");
+    重画(&mut vcx);
+    let query = vcx
+        .update(|_, cx| {
+            wb.read(cx)
+                .global_search_box
+                .as_ref()
+                .map(|input| input.read(cx).value().to_string())
+        })
+        .unwrap_or_default();
+    assert_eq!(query, "关键字");
+}
+
+#[gpui_kit::test]
+fn 快捷键面板与操作提示可开关且逐层关闭(cx: &mut TestAppContext) {
+    let (_team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+
+    vcx.simulate_keystrokes("ctrl-/");
+    重画(&mut vcx);
+    assert!(vcx.update(|_, cx| wb.read(cx).shortcuts_open), "应打开快捷键面板");
+    vcx.simulate_keystrokes("ctrl-2");
+    重画(&mut vcx);
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).view),
+        View::Board,
+        "面板打开时不应在背后切视图"
+    );
+    assert!(vcx.update(|_, cx| wb.read(cx).shortcuts_open));
+    vcx.simulate_keystrokes("ctrl-/");
+    重画(&mut vcx);
+    assert!(!vcx.update(|_, cx| wb.read(cx).shortcuts_open), "再次按下应关闭面板");
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.say("操作提示");
+            cx.notify();
+        });
+    });
+    vcx.simulate_keystrokes("ctrl-6");
+    重画(&mut vcx);
+    assert_eq!(vcx.update(|_, cx| wb.read(cx).view), View::Settings);
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).notice.clone()).as_deref(),
+        Some("操作提示"),
+        "提示应在其他视图也保留"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    重画(&mut vcx);
+    assert!(vcx.update(|_, cx| wb.read(cx).notice.is_none()), "Esc 应先收起提示");
+    assert_eq!(
+        vcx.update(|_, cx| wb.read(cx).view),
+        View::Settings,
+        "收起提示不应切换视图"
+    );
+
+    vcx.simulate_keystrokes("ctrl-1");
+    重画(&mut vcx);
+    assert!(vcx.update(|_, cx| wb.read(cx).selected.is_some()));
+    vcx.simulate_keystrokes("escape");
+    重画(&mut vcx);
+    assert!(
+        vcx.update(|_, cx| wb.read(cx).selected.is_none()),
+        "没有弹层时 Esc 应收起任务详情"
+    );
+}

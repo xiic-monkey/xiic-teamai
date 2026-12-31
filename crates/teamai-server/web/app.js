@@ -9,6 +9,7 @@ const PROJECT_KEY = "teamai.project";
 const DOC_PROJECT_KEY = "teamai.doc-project";
 const TASK_MODE_KEY = "teamai.task-mode";
 const VIEWS = new Set(["tasks", "inbox", "docs", "workspace"]);
+const VIEW_ORDER = ["tasks", "inbox", "docs", "workspace"];
 
 const PRIORITIES = [
   { value: "none", label: "无优先级" },
@@ -75,6 +76,7 @@ const S = {
   ws: null,
   wsRetry: null,
   liveTimer: null,
+  focusSearch: false,
 };
 
 class ApiError extends Error {
@@ -483,6 +485,26 @@ function navigate(view) {
   }
 }
 
+function focusTaskSearch() {
+  S.focusSearch = true;
+  if (S.view !== "tasks") {
+    navigate("tasks");
+    return;
+  }
+  const input = document.querySelector('.search-box input[name="q"]');
+  if (input) {
+    input.focus();
+    input.select();
+    S.focusSearch = false;
+  }
+}
+
+function openIssueComposer() {
+  openNewIssueModal(S.filters.project || "").catch((error) => {
+    if (error?.status !== 401) showToast(error?.message || "打开新建任务失败", "error");
+  });
+}
+
 function activateView(view = normalizeView(location.hash.slice(1))) {
   const target = normalizeView(view);
   S.view = target;
@@ -746,6 +768,15 @@ function renderTasksView(root) {
     }));
   }
   root.appendChild(toolbar);
+  if (S.focusSearch) {
+    S.focusSearch = false;
+    requestAnimationFrame(() => {
+      if (searchInput.isConnected) {
+        searchInput.focus();
+        searchInput.select();
+      }
+    });
+  }
 
   if (S.loading.tasks) {
     root.appendChild(renderLoading("加载任务中…"));
@@ -1868,7 +1899,8 @@ function openModal(title, form, options = {}) {
   form.classList.add("modal-form");
   $("#modal-root").replaceChildren(overlay, modal);
   requestAnimationFrame(() => {
-    const first = modal.querySelector("input, textarea, select, button[type=submit]");
+    const first = modal.querySelector("input, textarea, select, button[type=submit]")
+      || modal.querySelector(".modal-close");
     if (first) first.focus();
   });
 }
@@ -1879,6 +1911,25 @@ function modalFooter(cancelLabel = "取消", submitLabel = "保存", extra = nul
     el("button", { class: "btn ghost", type: "button", "data-close": "modal", text: cancelLabel }),
     el("button", { class: "btn primary", type: "submit", text: submitLabel }),
   );
+}
+
+function openShortcutHelp() {
+  const rows = [
+    ["Ctrl / ⌘ K", "聚焦任务搜索"],
+    ["/", "聚焦任务搜索"],
+    ["N", "新建任务"],
+    ["1 – 4", "切换任务 / 收件箱 / 文档 / 工作区"],
+    ["Ctrl / ⌘ /", "打开或关闭本面板"],
+    ["?", "打开本面板"],
+    ["Esc", "关闭弹窗或任务详情"],
+  ];
+  const list = el("div", { class: "shortcut-list" },
+    rows.map(([keys, label]) => el("div", { class: "shortcut-row" },
+      el("span", { text: label }),
+      el("kbd", { class: "keycap", text: keys }),
+    )),
+  );
+  openModal("键盘快捷键", list);
 }
 
 async function openNewIssueModal(projectId = "", stateId = "") {
@@ -2231,6 +2282,10 @@ async function handleAction(action, target) {
       await refreshView(target.dataset.view || S.view);
       break;
     }
+    case "shortcuts": {
+      openShortcutHelp();
+      break;
+    }
     case "retry-issue": {
       if (S.activeIssueId) await openIssue(S.activeIssueId);
       break;
@@ -2479,6 +2534,55 @@ function installEvents() {
           if (error?.status !== 401) showToast(error?.message || "加载任务失败", "error");
         });
       }
+    }
+    const modalOpen = $("#modal-root").children.length > 0;
+    const drawerOpen = Boolean(S.activeIssueId);
+    const primary = event.metaKey || event.ctrlKey;
+    if (modalOpen && primary && !event.altKey && !event.shiftKey && event.key === "/") {
+      if ($("#modal-root .modal")?.getAttribute("aria-label") === "键盘快捷键") {
+        event.preventDefault();
+        closeModal();
+        return;
+      }
+    }
+    if (!modalOpen && primary && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      if (key === "k") {
+        event.preventDefault();
+        focusTaskSearch();
+        return;
+      }
+      if (key === "n") {
+        event.preventDefault();
+        if (!drawerOpen) openIssueComposer();
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        openShortcutHelp();
+        return;
+      }
+    }
+    if (isEditing() || modalOpen || drawerOpen) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "?") {
+      event.preventDefault();
+      openShortcutHelp();
+      return;
+    }
+    if (event.key === "/") {
+      event.preventDefault();
+      focusTaskSearch();
+      return;
+    }
+    if (["1", "2", "3", "4"].includes(event.key)) {
+      event.preventDefault();
+      navigate(VIEW_ORDER[Number(event.key) - 1]);
+      return;
+    }
+    if (event.key.toLowerCase() === "n" && !event.shiftKey) {
+      event.preventDefault();
+      openIssueComposer();
     }
   });
   $("#gate-form").addEventListener("submit", async (event) => {
