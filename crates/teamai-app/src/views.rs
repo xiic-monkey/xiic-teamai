@@ -5845,6 +5845,38 @@ impl Workbench {
                         .child(TextInput::new(&state).w_full()),
                 );
             }
+            if let Some(state) = form.extra_c.clone() {
+                body = body.child(field_label("工作流状态（逗号分隔；留空使用工作区默认）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+        }
+
+        if kind == ManageKind::State
+            && form.target.is_none()
+            && let Some(state) = form.extra_a.clone()
+        {
+            body = body.child(field_label("类别（backlog/todo/in_progress/in_review/done/cancelled）", p)).child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&state).w_full()),
+            );
         }
 
         // 智能体：模型 + 并发
@@ -6793,6 +6825,14 @@ impl Workbench {
                     .items_center()
                     .gap(px(ui::SP_2))
                     .mb(px(ui::SP_4));
+                state_edit = state_edit.child(
+                    Button::new("new-state")
+                        .compact()
+                        .label("新建状态")
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            this.open_manage(ManageKind::State, None, cx);
+                        })),
+                );
                 for state in self.states.clone() {
                     let sid = state.id;
                     state_edit = state_edit.child(
@@ -6827,6 +6867,16 @@ impl Workbench {
                                     .label("↓")
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                         this.move_state(sid, "down");
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(ElementId::from(format!("delete-state-{}", sid)))
+                                    .compact()
+                                    .danger()
+                                    .label("删除")
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        this.delete_state(sid);
                                         cx.notify();
                                     })),
                             ),

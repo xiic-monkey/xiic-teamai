@@ -257,6 +257,14 @@ impl Store {
         if used > 0 {
             return Ok(false);
         }
+        let in_workflow: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM project_workflow_states WHERE state_id=?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )?;
+        if in_workflow > 0 {
+            return Ok(false);
+        }
         let n = conn.execute(
             "DELETE FROM workflow_states WHERE id=?1",
             [id.to_string()],

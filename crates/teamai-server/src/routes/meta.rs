@@ -11,7 +11,7 @@ use teamai_core::issue::Label;
 use teamai_core::org::{Member, Skill, Workspace};
 use teamai_core::project::Project;
 use teamai_core::provider::ProviderInfo;
-use teamai_core::workflow::WorkflowState;
+use teamai_core::workflow::{StateCategory, WorkflowState};
 
 use crate::error::{ApiError, parse_id};
 use crate::auth::CurrentMember;
@@ -127,6 +127,34 @@ pub async fn update_workspace(
 
 pub async fn states(State(st): State<AppState>) -> Result<Json<Vec<WorkflowState>>, ApiError> {
     Ok(Json(st.team.states()?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewState {
+    pub name: String,
+    pub category: String,
+    pub color: Option<String>,
+}
+
+pub async fn create_state(
+    State(st): State<AppState>,
+    Json(req): Json<NewState>,
+) -> Result<(StatusCode, Json<WorkflowState>), ApiError> {
+    let category = StateCategory::parse(&req.category)
+        .ok_or_else(|| ApiError::bad_request(format!("未知状态类别：{}", req.category)))?;
+    let state = st
+        .team
+        .create_workflow_state(&req.name, category, req.color.as_deref())?;
+    Ok((StatusCode::CREATED, Json(state)))
+}
+
+pub async fn delete_state(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = parse_id(&id, "状态列")?;
+    st.team.delete_workflow_state(id)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

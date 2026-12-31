@@ -247,12 +247,21 @@ impl Team {
 
             let before = snapshot(&issue);
             let mut changed = false;
+            let final_project = patch.project_id.unwrap_or(issue.project_id);
+            let final_states = self.project_states(final_project)?;
+            let old_category = self.state(issue.state_id)?.category;
 
             if let Some(state_id) = patch.state_id
-                && issue.state_id != state_id
             {
-                issue.transition(&states, state_id)?;
-                changed = true;
+                if !final_states.iter().any(|state| state.id == state_id) {
+                    return Err(ServiceError::invalid(format!(
+                        "任务 {id} 的目标状态列不属于最终项目工作流"
+                    )));
+                }
+                if issue.state_id != state_id {
+                    issue.transition(&states, state_id)?;
+                    changed = true;
+                }
             }
             if let Some(priority) = patch.priority
                 && issue.priority != priority
@@ -280,6 +289,25 @@ impl Team {
                 issue.number = number;
                 issue.position = number as f64;
                 changed = true;
+                if patch.state_id.is_none()
+                    && !final_states.iter().any(|state| state.id == issue.state_id)
+                {
+                    let mapped = final_states
+                        .iter()
+                        .find(|state| state.category == old_category)
+                        .cloned()
+                        .ok_or_else(|| {
+                            ServiceError::invalid(format!(
+                                "目标项目工作流缺少类别 {old_category} 的状态列"
+                            ))
+                        })?;
+                    issue.state_id = mapped.id;
+                    issue.closed_at = if mapped.is_closed() {
+                        Some(teamai_core::time::now_ms())
+                    } else {
+                        None
+                    };
+                }
             }
             if let Some(squad) = patch.squad_id
                 && issue.squad_id != squad

@@ -61,7 +61,7 @@ pub use issue_view::{
     builtin_issue_views,
 };
 pub use org::{Invitation, Member, MemberKind, Role, Skill, SkillContext, Squad, Workspace};
-pub use project::{Project, ProjectDoc, VcsProvider};
+pub use project::{Project, ProjectDoc, ProjectWorkflow, VcsProvider};
 pub use property::{
     IssueProperty, PropertyConfig, PropertyFilter, PropertyFilterOp, PropertyFilterValue,
     PropertyOption, PropertyType,

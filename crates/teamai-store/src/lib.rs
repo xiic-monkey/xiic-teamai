@@ -26,6 +26,7 @@ mod integration_repo;
 mod issue_repo;
 mod org_repo;
 mod project_repo;
+mod project_workflow_repo;
 mod property_repo;
 mod subscription_repo;
 mod view_repo;
@@ -205,6 +206,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(schema::V19)?;
             tx.pragma_update(None, "user_version", 19)?;
+            tx.commit()?;
+        }
+        if version < 20 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V20)?;
+            tx.pragma_update(None, "user_version", 20)?;
             tx.commit()?;
         }
         Ok(())

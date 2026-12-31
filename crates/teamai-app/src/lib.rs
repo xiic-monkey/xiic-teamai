@@ -301,7 +301,7 @@ impl ManageKind {
             Self::Channel => "新建渠道",
             Self::Project => "新建项目",
             Self::Doc => "新建文档",
-            Self::State => "编辑状态列",
+            Self::State => "新建状态列",
             Self::Label => "新建标签",
             Self::Property => "新建属性",
             Self::View => "新建视图",
@@ -1222,7 +1222,13 @@ impl Workbench {
                 "",
                 "",
             ),
-            ManageKind::State => ("状态列名", "颜色（#RRGGBB）", "", "", ""),
+            ManageKind::State => (
+                "状态列名",
+                "颜色（#RRGGBB）",
+                "",
+                "类别（backlog/todo/in_progress/in_review/done/cancelled，新建必填）",
+                "",
+            ),
             ManageKind::Label => ("标签名", "#8b8f96", "", "", ""),
             ManageKind::Property => (
                 "属性名",
@@ -1283,6 +1289,13 @@ impl Workbench {
         if form.kind == ManageKind::Agent && form.extra_c.is_none() {
             form.extra_c = Some(cx.new(|cx| {
                 InputState::new(window, cx).placeholder("thinking 级别（如 low/medium/high），留空用默认")
+            }));
+        }
+        if form.kind == ManageKind::Project && form.extra_c.is_none() {
+            form.extra_c = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder(
+                    "工作流状态（逗号分隔；留空使用工作区默认，清空保存即重置）",
+                )
             }));
         }
         if matches!(
@@ -2450,14 +2463,31 @@ impl Workbench {
             (ManageKind::Project, Some(id)) => {
                 let p = self.projects.iter().find(|p| p.id.to_string() == *id).cloned();
                 match p {
-                    Some(p) => ManagePrefill {
-                        name: p.name,
-                        sub: p.key,
-                        text: p.description,
-                        extra_a: p.repo_url.unwrap_or_default(),
-                        extra_b: p.default_branch,
-                        ..Default::default()
-                    },
+                    Some(p) => {
+                        let workflow = self
+                            .team
+                            .project_workflow_info(p.id)
+                            .ok()
+                            .filter(|workflow| workflow.custom)
+                            .map(|workflow| {
+                                workflow
+                                    .states
+                                    .iter()
+                                    .map(|state| state.name.clone())
+                                    .collect::<Vec<_>>()
+                                    .join(",")
+                            })
+                            .unwrap_or_default();
+                        ManagePrefill {
+                            name: p.name,
+                            sub: p.key,
+                            text: p.description,
+                            extra_a: p.repo_url.unwrap_or_default(),
+                            extra_b: p.default_branch,
+                            extra_c: workflow,
+                            ..Default::default()
+                        }
+                    }
                     None => ManagePrefill::default(),
                 }
             }
@@ -2865,10 +2895,10 @@ impl Workbench {
             ManageKind::Integration => self.save_integration(&form, &name, &sub, &text),
             ManageKind::Channel => self.save_channel(&form, &name, &sub, &text),
             ManageKind::Project => {
-                self.save_project(&form, &name, &sub, &text, &extra_a, &extra_b)
+                self.save_project(&form, &name, &sub, &text, &extra_a, &extra_b, &extra_c)
             }
             ManageKind::Doc => self.save_project_doc(&form, &name, &sub, &text),
-            ManageKind::State => self.save_state(&form, &name, &sub),
+            ManageKind::State => self.save_state(&form, &name, &sub, &extra_a),
             ManageKind::Label => self.save_label(&form, &name, &sub),
             ManageKind::Property => {
                 self.save_property(&form, &name, &sub, &text, &extra_a, &extra_b)
@@ -3461,6 +3491,7 @@ impl Workbench {
         description: &str,
         repo_url: &str,
         default_branch: &str,
+        workflow: &str,
     ) -> Result<String, String> {
         let mut project = match &form.target {
             Some(id) => {
@@ -3495,8 +3526,39 @@ impl Workbench {
             self.team.create_project(project).map_err(|e| e.to_string())
         } else {
             self.team.update_project(project).map_err(|e| e.to_string())
-        };
-        saved.map(|p| format!("项目 {} 已保存", p.key))
+        }?;
+        let raw = workflow.trim();
+        if raw.is_empty() {
+            self.team
+                .reset_project_workflow(saved.id)
+                .map_err(|e| format!("保存项目工作流失败：{e}"))?;
+        } else {
+            let states = self.team.states().map_err(|e| e.to_string())?;
+            let mut ids = Vec::new();
+            for token in raw.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                let resolved = token
+                    .parse::<teamai_core::ids::StateId>()
+                    .ok()
+                    .and_then(|id| states.iter().find(|state| state.id == id))
+                    .or_else(|| {
+                        teamai_core::workflow::StateCategory::parse(token).and_then(|category| {
+                            states.iter().find(|state| state.category == category)
+                        })
+                    })
+                    .or_else(|| {
+                        states
+                            .iter()
+                            .find(|state| state.name.eq_ignore_ascii_case(token))
+                    })
+                    .map(|state| state.id)
+                    .ok_or_else(|| format!("找不到工作流状态：{token}"))?;
+                ids.push(resolved);
+            }
+            self.team
+                .set_project_workflow(saved.id, &ids)
+                .map_err(|e| format!("保存项目工作流失败：{e}"))?;
+        }
+        Ok(format!("项目 {} 已保存", saved.key))
     }
 
     fn save_project_doc(
@@ -3547,23 +3609,45 @@ impl Workbench {
         }
     }
 
-    fn save_state(&self, form: &ManageForm, name: &str, color: &str) -> Result<String, String> {
-        let id: teamai_core::ids::StateId = form
-            .target
-            .as_deref()
-            .ok_or("缺少状态列编号")?
-            .parse()
-            .map_err(|_| "状态列编号无效".to_string())?;
+    fn save_state(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        color: &str,
+        category: &str,
+    ) -> Result<String, String> {
         let color = if color.trim().is_empty() {
             None
         } else {
             Some(color.trim())
         };
-        let saved = self
-            .team
-            .update_workflow_state(id, Some(name), color)
-            .map_err(|e| format!("保存失败：{e}"))?;
-        Ok(format!("状态列已更新：{}", saved.name))
+        if let Some(target) = form.target.as_deref() {
+            let id: teamai_core::ids::StateId = target
+                .parse()
+                .map_err(|_| "状态列编号无效".to_string())?;
+            let saved = self
+                .team
+                .update_workflow_state(id, Some(name), color)
+                .map_err(|e| format!("保存失败：{e}"))?;
+            Ok(format!("状态列已更新：{}", saved.name))
+        } else {
+            let category = teamai_core::workflow::StateCategory::parse(category)
+                .ok_or("新建状态列必须填写类别：backlog/todo/in_progress/in_review/done/cancelled")?;
+            let saved = self
+                .team
+                .create_workflow_state(name, category, color)
+                .map_err(|e| format!("保存失败：{e}"))?;
+            Ok(format!("状态列已新建：{}", saved.name))
+        }
+    }
+
+    /// 删除状态列；仍被任务或项目工作流引用时后端会拒绝并给出原因。
+    pub(crate) fn delete_state(&mut self, id: teamai_core::ids::StateId) {
+        match self.team.delete_workflow_state(id) {
+            Ok(state) => self.say(format!("已删除状态列：{}", state.name)),
+            Err(e) => self.say(format!("删除状态列失败：{e}")),
+        }
+        self.reload();
     }
 
     pub(crate) fn move_state(&mut self, id: teamai_core::ids::StateId, direction: &str) {
@@ -4590,7 +4674,14 @@ impl Workbench {
                 },
                 Err(_) => Err("id 无效".into()),
             },
-            ManageKind::State => Err("状态列不能删除".into()),
+            ManageKind::State => match id.parse::<teamai_core::ids::StateId>() {
+                Ok(id) => self
+                    .team
+                    .delete_workflow_state(id)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
             ManageKind::Label => match id.parse::<teamai_core::ids::LabelId>() {
                 Ok(id) => self.team.delete_label(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),

@@ -146,6 +146,17 @@ fn take(backend: &Backend, args: &[&str], runs: &mut Vec<Run>, ids: &mut Vec<Str
     runs.push(run);
 }
 
+/// 状态列表一次会输出多个状态编号；全部记下来用于比较前抹平。
+fn take_states(backend: &Backend, args: &[&str], runs: &mut Vec<Run>, ids: &mut Vec<String>) {
+    let run = backend.run(args);
+    for word in run.output.split_whitespace() {
+        if word.starts_with("sts_") && !ids.iter().any(|id| id == word) {
+            ids.push(word.to_string());
+        }
+    }
+    runs.push(run);
+}
+
 /// 跑一串命令，返回 (输出列表, 抠出来的 id 列表)。
 fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     let mut runs = Vec::new();
@@ -872,6 +883,38 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["issue", "move", "1", "待验收"], &mut runs, &mut ids);
+    // 状态库与项目工作流
+    take_states(backend, &["state", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["state", "new", "阻断", "--category", "backlog", "--color", "#ff0000"],
+        &mut runs,
+        &mut ids,
+    );
+    take_states(backend, &["state", "ls"], &mut runs, &mut ids);
+    take(backend, &["project", "workflow", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "project",
+            "workflow",
+            "PJ",
+            "--states",
+            "待办,排队,执行中,待验收,已完成,已取消,阻断",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "workflow", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "workflow", "PJ", "--reset"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["project", "workflow", "PJ"], &mut runs, &mut ids);
+    take(backend, &["state", "rm", "阻断"], &mut runs, &mut ids);
+    take_states(backend, &["state", "ls"], &mut runs, &mut ids);
     // 保存视图：创建、列表、查看、编辑、套用、内置视图与删除
     take(
         backend,

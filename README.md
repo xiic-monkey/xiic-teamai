@@ -32,6 +32,7 @@
 |---|---|
 | 工作区与成员 | 多工作区隔离；成员、邀请、角色（owner / admin / member / viewer）与个人令牌 |
 | 任务看板与状态机 | 五种布局（看板/列表/表格/甘特/泳道）、状态机流转、筛选排序分页、复制克隆、子任务阶段、逾期提醒 |
+| 状态库与项目工作流 | 状态列可新建/删除并自定义颜色；项目可配置专属状态列顺序，任务创建、流转、批量编辑按项目工作流校验，跨项目自动映射同类别状态 |
 | 任务自定义属性 | 11 种类型的自定义字段，可筛选、排序、按值过滤 |
 | 保存视图与多布局 | 把筛选、排序、布局存成视图，私有或共享，带乐观锁 |
 | 批量编辑与撤销 | 一次改多个任务的状态/优先级/负责人/项目/小队/阶段/标签；快照可撤销，后续字段被改则拒绝覆盖 |
@@ -64,7 +65,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | Crate | 职责 |
 |---|---|
 | `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
-| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v19） |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v20） |
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
@@ -183,6 +184,11 @@ teamai skill rm 写码
 # 项目与文档
 teamai project new "团队工作台" TEAM --desc "核心产品" --repo https://github.com/acme/teamai --branch main
 teamai project edit TEAM --desc "更新说明" --repo "" --branch develop
+teamai state new 评审中 --category in_review --color #123456
+teamai state rm 评审中
+teamai project workflow TEAM
+teamai project workflow TEAM --states "待办,排队,执行中,待评审,已完成,已取消"
+teamai project workflow TEAM --reset
 teamai project doc-new TEAM "架构说明" --body "前端只读 SQLite"
 teamai project docs TEAM
 teamai project doc-edit <文档id> --body "更新内容"

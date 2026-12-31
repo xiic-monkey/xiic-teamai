@@ -598,3 +598,15 @@ CREATE TABLE issue_subscriptions (
 );
 CREATE INDEX idx_issue_subscriptions_member ON issue_subscriptions(member_id, created_at DESC);
 "#;
+
+/// v20：项目级工作流状态顺序（未配置时沿用工作区全部状态）。
+pub const V20: &str = r#"
+CREATE TABLE project_workflow_states (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    state_id   TEXT NOT NULL REFERENCES workflow_states(id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    PRIMARY KEY (project_id, state_id)
+);
+CREATE INDEX idx_project_workflow_project_pos
+    ON project_workflow_states(project_id, position);
+"#;

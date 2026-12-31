@@ -21,7 +21,7 @@ use teamai_core::ids::*;
 use teamai_core::integration::{Channel, Integration};
 use teamai_core::issue::{Comment, Issue, Label};
 use teamai_core::org::{Member, Role, Skill, Squad, Workspace};
-use teamai_core::project::Project;
+use teamai_core::project::{Project, ProjectWorkflow};
 use teamai_core::usage::Usage;
 use teamai_core::workflow::{StateCategory, WorkflowState, default_states};
 use teamai_core::wire::RunRequest;
@@ -341,6 +341,182 @@ impl Team {
         Ok(self.store.list_states(self.workspace().id)?)
     }
 
+    fn validate_state_color(color: &str) -> ServiceResult<String> {
+        let color = color.trim();
+        let hex = color.strip_prefix('#').unwrap_or("");
+        if !(hex.len() == 3 || hex.len() == 6) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(ServiceError::invalid("颜色格式应为 #RGB 或 #RRGGBB"));
+        }
+        Ok(color.to_string())
+    }
+
+    /// 新建状态列；类别决定状态机语义，名称在工作区内不区分大小写唯一。
+    pub fn create_workflow_state(
+        &self,
+        name: &str,
+        category: StateCategory,
+        color: Option<&str>,
+    ) -> ServiceResult<WorkflowState> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ServiceError::invalid("状态列名称不能为空"));
+        }
+        let states = self.states()?;
+        if states
+            .iter()
+            .any(|state| state.name.eq_ignore_ascii_case(name))
+        {
+            return Err(ServiceError::invalid(format!("状态列名称已存在：{name}")));
+        }
+        let color = match color.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(color) => Self::validate_state_color(color)?,
+            None => category.color().to_string(),
+        };
+        let position = states
+            .iter()
+            .map(|state| state.position)
+            .max()
+            .unwrap_or(-1)
+            + 1;
+        let state = WorkflowState {
+            id: StateId::new(),
+            workspace_id: self.workspace().id,
+            name: name.to_string(),
+            category,
+            position,
+            color,
+        };
+        self.store().insert_state(&state)?;
+        Ok(state)
+    }
+
+    /// 删除状态列；同类别至少保留一个，且不能仍被任务或项目工作流引用。
+    pub fn delete_workflow_state(&self, id: StateId) -> ServiceResult<WorkflowState> {
+        let states = self.states()?;
+        let state = states
+            .iter()
+            .find(|state| state.id == id)
+            .cloned()
+            .ok_or_else(|| ServiceError::not_found("状态列", id))?;
+        let same_category = states
+            .iter()
+            .filter(|item| item.category == state.category)
+            .count();
+        if same_category <= 1 {
+            return Err(ServiceError::invalid(format!(
+                "类别 {} 至少需要保留一个状态列",
+                state.category
+            )));
+        }
+        if !self.store().delete_state(id)? {
+            return Err(ServiceError::Conflict(
+                "状态列仍被任务或项目工作流使用，无法删除".into(),
+            ));
+        }
+        Ok(state)
+    }
+
+    /// 项目工作流：未显式配置时返回工作区全部状态，custom=false。
+    pub fn project_workflow_info(&self, project_id: ProjectId) -> ServiceResult<ProjectWorkflow> {
+        let _ = self.project(project_id)?;
+        let ids = self.store().list_project_workflow_ids(project_id)?;
+        let states = self.states()?;
+        if ids.is_empty() {
+            return Ok(ProjectWorkflow {
+                project_id,
+                custom: false,
+                states,
+            });
+        }
+        let mut ordered = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(state) = states.iter().find(|state| state.id == id) {
+                ordered.push(state.clone());
+            }
+        }
+        Ok(ProjectWorkflow {
+            project_id,
+            custom: true,
+            states: ordered,
+        })
+    }
+
+    /// 设置项目工作流顺序；空列表等价于重置为工作区默认。
+    pub fn set_project_workflow(
+        &self,
+        project_id: ProjectId,
+        state_ids: &[StateId],
+    ) -> ServiceResult<ProjectWorkflow> {
+        let _ = self.project(project_id)?;
+        if state_ids.is_empty() {
+            self.store().set_project_workflow(project_id, &[])?;
+            return self.project_workflow_info(project_id);
+        }
+        let states = self.states()?;
+        let mut seen = std::collections::HashSet::new();
+        for id in state_ids {
+            if !seen.insert(*id) {
+                return Err(ServiceError::invalid(format!("状态列重复：{id}")));
+            }
+            if !states.iter().any(|state| state.id == *id) {
+                return Err(ServiceError::not_found("状态列", id));
+            }
+        }
+        for category in StateCategory::ALL {
+            let covered = state_ids.iter().any(|id| {
+                states
+                    .iter()
+                    .any(|state| state.id == *id && state.category == category)
+            });
+            if !covered {
+                return Err(ServiceError::invalid(format!(
+                    "项目工作流缺少类别 {} 的状态列",
+                    category
+                )));
+            }
+        }
+        self.store().set_project_workflow(project_id, state_ids)?;
+        self.project_workflow_info(project_id)
+    }
+
+    pub fn reset_project_workflow(&self, project_id: ProjectId) -> ServiceResult<ProjectWorkflow> {
+        self.set_project_workflow(project_id, &[])
+    }
+
+    /// 项目生效的状态列：自定义项目工作流优先，否则用工作区全部状态。
+    pub(crate) fn project_states(
+        &self,
+        project_id: Option<ProjectId>,
+    ) -> ServiceResult<Vec<WorkflowState>> {
+        match project_id {
+            Some(project_id) => {
+                let workflow = self.project_workflow_info(project_id)?;
+                if workflow.custom {
+                    Ok(workflow.states)
+                } else {
+                    self.states()
+                }
+            }
+            None => self.states(),
+        }
+    }
+
+    pub fn state_of_category_for(
+        &self,
+        project_id: Option<ProjectId>,
+        category: StateCategory,
+    ) -> ServiceResult<StateId> {
+        self.project_states(project_id)?
+            .into_iter()
+            .find(|state| state.category == category)
+            .map(|state| state.id)
+            .ok_or_else(|| {
+                ServiceError::invalid(format!(
+                    "项目或工作区缺少 {category} 状态列"
+                ))
+            })
+    }
+
     /// 修改状态列的名称与颜色；类别与状态机语义不变。
     pub fn update_workflow_state(
         &self,
@@ -371,14 +547,7 @@ impl Team {
             state.name = name.to_string();
         }
         if let Some(color) = color {
-            let color = color.trim();
-            let hex = color.strip_prefix('#').unwrap_or("");
-            if !(hex.len() == 3 || hex.len() == 6)
-                || !hex.chars().all(|c| c.is_ascii_hexdigit())
-            {
-                return Err(ServiceError::invalid("颜色格式应为 #RGB 或 #RRGGBB"));
-            }
-            state.color = color.to_string();
+            state.color = Self::validate_state_color(color)?;
         }
         self.store().update_state(&state)?;
         Ok(state)

@@ -40,6 +40,23 @@ impl StateCategory {
         matches!(self, Self::Done | Self::Cancelled)
     }
 
+    /// 把配置/命令行里的类别写法归一成枚举：英文蛇形、短横线与中文都接受。
+    pub fn parse(raw: &str) -> Option<Self> {
+        Some(match raw.trim().to_ascii_lowercase().as_str() {
+            "backlog" | "待办" => Self::Backlog,
+            "todo" | "queue" | "queued" | "排队" | "待做" => Self::Todo,
+            "in_progress" | "in-progress" | "inprogress" | "doing" | "执行中" | "进行中" => {
+                Self::InProgress
+            }
+            "in_review" | "in-review" | "inreview" | "review" | "待评审" | "审核中" => {
+                Self::InReview
+            }
+            "done" | "已完成" | "完成" => Self::Done,
+            "cancelled" | "canceled" | "已取消" => Self::Cancelled,
+            _ => return None,
+        })
+    }
+
     /// 允许的迁移。所有改状态的地方都必须过这一关。
     pub fn can_transition_to(&self, next: StateCategory) -> bool {
         use StateCategory::*;
@@ -80,6 +97,18 @@ impl StateCategory {
         }
     }
 
+    /// 英文键，用于 HTTP/CLI/MCP 配置输出，不随界面语言变化。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Backlog => "backlog",
+            Self::Todo => "todo",
+            Self::InProgress => "in_progress",
+            Self::InReview => "in_review",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     pub fn color(&self) -> &'static str {
         match self {
             Self::Backlog => "#8b8f96",
@@ -103,7 +132,7 @@ impl std::fmt::Display for StateCategory {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowState {
     pub id: StateId,
     pub workspace_id: WorkspaceId,

@@ -29,7 +29,7 @@ use teamai_core::issue_view::{
     IssueView, IssueViewScopeType, builtin_issue_view,
 };
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
-use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
+use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc, ProjectWorkflow};
 use teamai_core::property::IssueProperty;
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -87,6 +87,28 @@ impl Ctx {
         }
     }
 
+    pub fn create_workflow_state(
+        &self,
+        name: &str,
+        category: StateCategory,
+        color: Option<&str>,
+    ) -> CliResult<WorkflowState> {
+        match self {
+            Self::Local(t) => Ok(t.create_workflow_state(name, category, color)?),
+            Self::Remote(r) => r.create_workflow_state(name, category, color),
+        }
+    }
+
+    pub fn delete_workflow_state(&self, id: teamai_core::ids::StateId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => {
+                let _ = t.delete_workflow_state(id)?;
+                Ok(())
+            }
+            Self::Remote(r) => r.delete_workflow_state(id),
+        }
+    }
+
     pub fn update_workflow_state(
         &self,
         id: teamai_core::ids::StateId,
@@ -107,6 +129,31 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.move_workflow_state(id, direction)?),
             Self::Remote(r) => r.move_workflow_state(id, direction),
+        }
+    }
+
+    pub fn project_workflow(&self, project_id: ProjectId) -> CliResult<ProjectWorkflow> {
+        match self {
+            Self::Local(t) => Ok(t.project_workflow_info(project_id)?),
+            Self::Remote(r) => r.project_workflow(project_id),
+        }
+    }
+
+    pub fn set_project_workflow(
+        &self,
+        project_id: ProjectId,
+        state_ids: &[teamai_core::ids::StateId],
+    ) -> CliResult<ProjectWorkflow> {
+        match self {
+            Self::Local(t) => Ok(t.set_project_workflow(project_id, state_ids)?),
+            Self::Remote(r) => r.set_project_workflow(project_id, state_ids),
+        }
+    }
+
+    pub fn reset_project_workflow(&self, project_id: ProjectId) -> CliResult<ProjectWorkflow> {
+        match self {
+            Self::Local(t) => Ok(t.reset_project_workflow(project_id)?),
+            Self::Remote(r) => r.reset_project_workflow(project_id),
         }
     }
 

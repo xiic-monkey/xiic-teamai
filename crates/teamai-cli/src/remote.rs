@@ -29,7 +29,7 @@ use teamai_core::issue_view::{
     IssueView, builtin_issue_view,
 };
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
-use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
+use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc, ProjectWorkflow};
 use teamai_core::property::{IssueProperty, property_filters_json};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
@@ -142,6 +142,31 @@ impl Remote {
         self.block(self.get("/api/states"))
     }
 
+    pub fn create_workflow_state(
+        &self,
+        name: &str,
+        category: StateCategory,
+        color: Option<&str>,
+    ) -> CliResult<WorkflowState> {
+        let mut body = json!({ "name": name, "category": category.as_str() });
+        if let Some(color) = color {
+            body["color"] = json!(color);
+        }
+        self.block(self.post("/api/states", body))
+    }
+
+    pub fn delete_workflow_state(&self, id: teamai_core::ids::StateId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/states/{id}"))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
     pub fn update_workflow_state(
         &self,
         id: teamai_core::ids::StateId,
@@ -167,6 +192,28 @@ impl Remote {
             &format!("/api/states/{id}/move"),
             json!({ "direction": direction }),
         ))
+    }
+
+    pub fn project_workflow(&self, project_id: ProjectId) -> CliResult<ProjectWorkflow> {
+        self.block(self.get(&format!("/api/projects/{project_id}/workflow")))
+    }
+
+    pub fn set_project_workflow(
+        &self,
+        project_id: ProjectId,
+        state_ids: &[teamai_core::ids::StateId],
+    ) -> CliResult<ProjectWorkflow> {
+        let ids: Vec<String> = state_ids.iter().map(|id| id.to_string()).collect();
+        self.block(
+            self.put(
+                &format!("/api/projects/{project_id}/workflow"),
+                json!({ "state_ids": ids }),
+            ),
+        )
+    }
+
+    pub fn reset_project_workflow(&self, project_id: ProjectId) -> CliResult<ProjectWorkflow> {
+        self.block(self.delete(&format!("/api/projects/{project_id}/workflow")))
     }
 
     pub fn members_filtered(

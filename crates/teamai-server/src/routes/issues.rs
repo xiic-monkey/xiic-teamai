@@ -246,15 +246,7 @@ pub(crate) fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<St
     {
         return Ok(id);
     }
-    let category = match raw.to_ascii_lowercase().as_str() {
-        "backlog" => Some(StateCategory::Backlog),
-        "todo" => Some(StateCategory::Todo),
-        "in_progress" | "in-progress" => Some(StateCategory::InProgress),
-        "in_review" | "in-review" => Some(StateCategory::InReview),
-        "done" => Some(StateCategory::Done),
-        "cancelled" | "canceled" => Some(StateCategory::Cancelled),
-        _ => None,
-    };
+    let category = StateCategory::parse(raw);
     states
         .into_iter()
         .find(|s| {

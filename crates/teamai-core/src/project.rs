@@ -3,6 +3,7 @@
 use crate::error::{CoreError, CoreResult};
 use crate::ids::{DocId, MemberId, ProjectId, WorkspaceId};
 use crate::time::now_ms;
+use crate::workflow::WorkflowState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +57,14 @@ pub struct Project {
     pub default_branch: String,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// 项目工作流：项目未显式配置时沿用工作区状态库里的全部状态列。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectWorkflow {
+    pub project_id: ProjectId,
+    pub custom: bool,
+    pub states: Vec<WorkflowState>,
 }
 
 impl Project {

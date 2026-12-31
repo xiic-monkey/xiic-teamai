@@ -27,6 +27,7 @@ pub mod tokens;
 pub mod usage;
 pub mod views;
 pub mod webhook;
+pub mod workflows;
 
 use axum::Router;
 use axum::middleware;
@@ -54,8 +55,11 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/events", get(audit::list))
         .route("/search", get(search::search))
-        .route("/states", get(meta::states))
-        .route("/states/{id}", axum::routing::patch(meta::update_state))
+        .route("/states", get(meta::states).post(meta::create_state))
+        .route(
+            "/states/{id}",
+            axum::routing::patch(meta::update_state).delete(meta::delete_state),
+        )
         .route("/states/{id}/move", post(meta::move_state))
         .route("/members", get(meta::members).post(members::create))
         .route(
@@ -106,6 +110,12 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/projects/{id}/access/{member}",
             delete(project_access::remove),
+        )
+        .route(
+            "/projects/{id}/workflow",
+            get(workflows::get_project_workflow)
+                .put(workflows::set_project_workflow)
+                .delete(workflows::reset_project_workflow),
         )
         .route("/labels", get(meta::labels).post(admin::create_label))
         .route(

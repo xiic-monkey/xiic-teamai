@@ -19,6 +19,7 @@ use teamai_core::issue_view::{
     IssueView, IssueViewScopeType, IssueViewScopeVariant, IssueViewVisibility,
     builtin_issue_view, builtin_issue_views,
 };
+use teamai_core::project::ProjectWorkflow;
 use teamai_core::property::{
     DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
 };
@@ -2728,6 +2729,38 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("目录 {}", report.dir);
             Ok(())
         }
+        "workflow" => {
+            let which = args.pos(0).ok_or(
+                "用法：teamai project workflow <项目> [--states 状态1,状态2,...] [--reset]",
+            )?;
+            let project = backend::find_project(ctx, &which)?;
+            let states_flag = args.opt("--states");
+            let workflow = if args.has("--reset") {
+                if states_flag.is_some() {
+                    return Err("--states 与 --reset 不能同时使用".into());
+                }
+                ctx.reset_project_workflow(project.id)?
+            } else if let Some(raw) = states_flag {
+                let items: Vec<String> = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if items.is_empty() {
+                    return Err("状态列表不能为空；恢复默认请用 --reset".into());
+                }
+                let mut ids = Vec::with_capacity(items.len());
+                for item in &items {
+                    ids.push(resolve_state_id(ctx, item)?);
+                }
+                ctx.set_project_workflow(project.id, &ids)?
+            } else {
+                ctx.project_workflow(project.id)?
+            };
+            print_project_workflow(&project, &workflow);
+            Ok(())
+        }
         "doc-new" => {
             let which = args.pos(0).ok_or(
                 "用法：teamai project doc-new <项目> <标题> --body <正文>",
@@ -2829,6 +2862,30 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
         }
         other => Err(format!("未知子命令：project {other}").into()),
     }
+}
+
+fn print_project_workflow(
+    project: &teamai_core::project::Project,
+    workflow: &ProjectWorkflow,
+) {
+    println!(
+        "项目 {} 工作流：{}",
+        project.key,
+        if workflow.custom {
+            "自定义"
+        } else {
+            "工作区默认"
+        }
+    );
+    println!(
+        "状态列顺序：{}",
+        workflow
+            .states
+            .iter()
+            .map(|state| state.name.clone())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    );
 }
 
 // ---------------------------------------------------------------- 成员 / 标签 / 技能 / 小队
@@ -4067,6 +4124,29 @@ fn cmd_state(ctx: &Ctx, raw: &[String]) -> CliResult {
             }
             Ok(())
         }
+        Some("new") | Some("create") => {
+            let name = args
+                .pos(1)
+                .ok_or("用法：teamai state new <名字> --category <backlog|todo|in_progress|in_review|done|cancelled> [--color #hex]")?;
+            let category = args
+                .opt("--category")
+                .ok_or("缺少 --category（backlog/todo/in_progress/in_review/done/cancelled）")?;
+            let category = StateCategory::parse(&category)
+                .ok_or_else(|| format!("未知状态类别：{category}"))?;
+            let color = args.opt("--color");
+            let state = ctx.create_workflow_state(&name, category, color.as_deref())?;
+            println!("{}  {}  {}  {}", state.id, state.name, state.category.label(), state.color);
+            Ok(())
+        }
+        Some("rm") | Some("delete") => {
+            let which = args
+                .pos(1)
+                .ok_or("用法：teamai state rm <列名|id>")?;
+            let id = resolve_state_id(ctx, &which)?;
+            ctx.delete_workflow_state(id)?;
+            println!("已删除状态列：{which}");
+            Ok(())
+        }
         Some("edit") => {
             let which = args
                 .pos(1)
@@ -4100,7 +4180,7 @@ fn cmd_state(ctx: &Ctx, raw: &[String]) -> CliResult {
             );
             Ok(())
         }
-        Some(other) => Err(format!("未知子命令：state {other}（ls/edit/move）").into()),
+        Some(other) => Err(format!("未知子命令：state {other}（ls/new/edit/rm/move）").into()),
     }
 }
 
@@ -4235,15 +4315,7 @@ fn parse_stage_flag(raw: &str) -> CliResult<Option<i32>> {
 }
 
 fn parse_category(s: &str) -> Option<StateCategory> {
-    Some(match s.to_lowercase().as_str() {
-        "backlog" | "待办" => StateCategory::Backlog,
-        "todo" | "排队" => StateCategory::Todo,
-        "inprogress" | "in_progress" | "执行中" | "doing" => StateCategory::InProgress,
-        "inreview" | "in_review" | "待评审" | "review" => StateCategory::InReview,
-        "done" | "已完成" => StateCategory::Done,
-        "cancelled" | "canceled" | "已取消" => StateCategory::Cancelled,
-        _ => return None,
-    })
+    StateCategory::parse(s)
 }
 
 fn resolve_state_id(ctx: &Ctx, raw: &str) -> CliResult<teamai_core::ids::StateId> {
@@ -4323,7 +4395,8 @@ fn print_help() {
   agent ls [--enabled|--disabled]
   provider ls [--acp] | provider show <name> | provider models <name>   查看 provider 目录、协议、启动命令与模型/thinking
   runtime ls                      查看本机与远程运行时
-  state ls | state edit <列名|id> [--name 名字] [--color #hex] | state move <列名|id> up|down   查看/编辑/调整状态列顺序
+  state ls | state new <名字> --category <类别> [--color #hex] | state rm <列名|id> | state edit <列名|id> [--name 名字] [--color #hex] | state move <列名|id> up|down
+                                  查看/新建/删除/编辑状态列，或调整状态列顺序
   runtime detect                  重新探测本机 provider CLI
 
   project new <名字> <短码> [--desc 描述] [--repo URL] [--branch 分支]
@@ -4335,6 +4408,7 @@ fn print_help() {
   project doc-edit <文档id> [--title 标题] [--body 正文]
   project doc-rm <文档id>
   project doc-sync <项目>            从仓库 .teamai/docs/*.md 同步项目文档
+  project workflow <项目> [--states 状态1,状态2,...] [--reset]   查看/设置/重置项目工作流状态
   project access <项目> | project grant <项目> <成员> <read|write|admin> | project revoke <项目> <成员>
   member [ls] [--role 角色] [--kind human|agent]   成员列表
   member new <名字> [--email 邮箱] [--role member]

@@ -141,6 +141,11 @@ impl McpServer {
             "teamai_runtime_list" => self.runtime_list(),
             "teamai_state_list" => self.state_list(),
             "teamai_state_update" => self.state_update(args),
+            "teamai_state_create" => self.state_create(args),
+            "teamai_state_delete" => self.state_delete(args),
+            "teamai_project_workflow_get" => self.project_workflow_get(args),
+            "teamai_project_workflow_set" => self.project_workflow_set(args),
+            "teamai_project_workflow_reset" => self.project_workflow_reset(args),
             "teamai_runtime_detect" => self.runtime_detect(),
             "teamai_agent_create" => self.agent_create(args),
             "teamai_agent_update" => self.agent_update(args),
@@ -1058,6 +1063,163 @@ impl McpServer {
             "category": enum_name(updated.category),
             "color": updated.color,
         }))
+    }
+
+    fn state_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("必须给 name（状态列名称）")?;
+        let raw_category = args
+            .get("category")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("必须给 category（backlog/todo/in_progress/in_review/done/cancelled）")?;
+        let category = parse_category(raw_category)
+            .ok_or_else(|| format!("未知状态类别：{raw_category}"))?;
+        let color = args
+            .get("color")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let state = self
+            .team
+            .create_workflow_state(name, category, color)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": state.id.to_string(),
+            "name": state.name,
+            "category": enum_name(state.category),
+            "color": state.color,
+            "position": state.position,
+        }))
+    }
+
+    fn state_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("state")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("必须给 state（列名、类别或编号）")?;
+        let state = self.resolve_state(raw)?;
+        let removed = self
+            .team
+            .delete_workflow_state(state.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": removed.id.to_string(),
+            "name": removed.name,
+            "deleted": true,
+        }))
+    }
+
+    fn state_rows(&self, states: &[teamai_core::workflow::WorkflowState]) -> Vec<Value> {
+        states
+            .iter()
+            .map(|state| {
+                json!({
+                    "id": state.id.to_string(),
+                    "name": state.name,
+                    "category": enum_name(state.category),
+                    "color": state.color,
+                    "position": state.position,
+                })
+            })
+            .collect()
+    }
+
+    fn workflow_value(
+        &self,
+        workflow: teamai_core::project::ProjectWorkflow,
+    ) -> Value {
+        let states = self.state_rows(&workflow.states);
+        json!({
+            "project_id": workflow.project_id.to_string(),
+            "custom": workflow.custom,
+            "count": states.len(),
+            "states": states,
+        })
+    }
+
+    fn project_workflow_get(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("必须给 project（项目短码、名字或编号）")?;
+        let project = self.find_project(raw)?;
+        let workflow = self
+            .team
+            .project_workflow_info(project.id)
+            .map_err(|e| e.to_string())?;
+        Ok(self.workflow_value(workflow))
+    }
+
+    fn project_workflow_set(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("必须给 project（项目短码、名字或编号）")?;
+        let project = self.find_project(raw)?;
+        let states = args
+            .get("states")
+            .ok_or("必须给 states（状态名/编号数组，或逗号分隔字符串）")?;
+        let items: Vec<String> = match states {
+            Value::Array(values) => {
+                let mut items = Vec::with_capacity(values.len());
+                for value in values {
+                    let item = value
+                        .as_str()
+                        .ok_or("states 数组里每项都必须是字符串")?
+                        .trim();
+                    if !item.is_empty() {
+                        items.push(item.to_string());
+                    }
+                }
+                items
+            }
+            Value::String(text) => text
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect(),
+            _ => return Err("states 必须是字符串数组或逗号分隔字符串".into()),
+        };
+        if items.is_empty() {
+            return Err("states 不能为空；重置工作流请用 teamai_project_workflow_reset".into());
+        }
+        let mut ids = Vec::with_capacity(items.len());
+        for item in &items {
+            ids.push(self.resolve_state(item)?.id);
+        }
+        let workflow = self
+            .team
+            .set_project_workflow(project.id, &ids)
+            .map_err(|e| e.to_string())?;
+        Ok(self.workflow_value(workflow))
+    }
+
+    fn project_workflow_reset(&self, args: &Value) -> Result<Value, String> {
+        let raw = args
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("必须给 project（项目短码、名字或编号）")?;
+        let project = self.find_project(raw)?;
+        let workflow = self
+            .team
+            .reset_project_workflow(project.id)
+            .map_err(|e| e.to_string())?;
+        Ok(self.workflow_value(workflow))
     }
 
     fn runtime_detect(&self) -> Result<Value, String> {
@@ -4828,18 +4990,7 @@ fn parse_stage_arg(value: &Value) -> Result<Option<i32>, String> {
 }
 
 fn parse_category(text: &str) -> Option<StateCategory> {
-    let t = text.trim().to_ascii_lowercase();
-    Some(match t.as_str() {
-        "backlog" | "待办" => StateCategory::Backlog,
-        "todo" | "queue" | "排队" | "待做" => StateCategory::Todo,
-        "in_progress" | "inprogress" | "doing" | "执行中" | "进行中" => {
-            StateCategory::InProgress
-        }
-        "in_review" | "review" | "待评审" | "审核中" => StateCategory::InReview,
-        "done" | "已完成" | "完成" => StateCategory::Done,
-        "cancelled" | "canceled" | "已取消" => StateCategory::Cancelled,
-        _ => return None,
-    })
+    StateCategory::parse(text)
 }
 
 fn parse_priority(text: &str) -> Result<IssuePriority, String> {
@@ -5540,6 +5691,70 @@ fn tool_list() -> Value {
                     "direction": {"type": "string", "enum": ["up", "down"], "description": "上下移动状态列（不能与 name/color 同时使用）"}
                 },
                 "required": ["state"]
+            }
+        },
+        {
+            "name": "teamai_state_create",
+            "description": "新建工作流状态列；类别决定状态机语义，名称在工作区内不区分大小写唯一。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "状态列名称"},
+                    "category": {"type": "string", "description": "backlog/todo/in_progress/in_review/done/cancelled，或中文类别名"},
+                    "color": {"type": "string", "description": "颜色 #RGB 或 #RRGGBB（可选，默认用类别颜色）"}
+                },
+                "required": ["name", "category"]
+            }
+        },
+        {
+            "name": "teamai_state_delete",
+            "description": "删除一个状态列；每个类别至少保留一个状态，且不能仍被任务或项目工作流引用。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string", "description": "状态列名字、类别或编号"}
+                },
+                "required": ["state"]
+            }
+        },
+        {
+            "name": "teamai_project_workflow_get",
+            "description": "查看项目工作流：custom=true 表示项目自定义状态列顺序，否则沿用工作区默认。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或编号"}
+                },
+                "required": ["project"]
+            }
+        },
+        {
+            "name": "teamai_project_workflow_set",
+            "description": "设置项目工作流状态列及顺序；必须覆盖六个类别（backlog/todo/in_progress/in_review/done/cancelled）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或编号"},
+                    "states": {
+                        "oneOf": [
+                            {"type": "array", "items": {"type": "string"}},
+                            {"type": "string"}
+                        ],
+                        "description": "状态列名字/编号数组，或逗号分隔字符串"
+                    }
+                },
+                "required": ["project", "states"]
+            }
+        },
+        {
+            "name": "teamai_project_workflow_reset",
+            "description": "重置项目工作流，恢复使用工作区全部状态列。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "项目短码、名字或编号"}
+                },
+                "required": ["project"]
             }
         },
         {

@@ -177,6 +177,11 @@ fn 工具清单覆盖读写与排障() {
         "teamai_project_create",
         "teamai_project_update",
         "teamai_project_delete",
+        "teamai_state_create",
+        "teamai_state_delete",
+        "teamai_project_workflow_get",
+        "teamai_project_workflow_set",
+        "teamai_project_workflow_reset",
         "teamai_agent_create",
         "teamai_agent_update",
         "teamai_agent_delete",
@@ -2987,6 +2992,143 @@ fn 状态列可修改名称颜色工具() {
         json!({"state": "todo", "direction": "sideways"}),
     );
     assert_eq!(bad_direction["isError"], true);
+}
+
+#[test]
+fn 状态库与项目工作流工具() {
+    let (team, server) = fixture("workflow");
+    let project = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "流程项目",
+            "FLOW",
+        ))
+        .unwrap();
+
+    let created = call(
+        &server,
+        "teamai_state_create",
+        json!({"name": "评审中", "category": "in_review", "color": "#123456"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let custom_id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["name"], "评审中");
+    assert_eq!(created["category"], "in_review");
+    assert_eq!(created["color"], "#123456");
+
+    let duplicate = call(
+        &server,
+        "teamai_state_create",
+        json!({"name": "评审中", "category": "done"}),
+    );
+    assert_eq!(duplicate["isError"], true);
+    let bad = call(
+        &server,
+        "teamai_state_create",
+        json!({"name": "坏类别", "category": "nope"}),
+    );
+    assert_eq!(bad["isError"], true);
+
+    let listed = call(&server, "teamai_state_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    let states = listed["states"].as_array().unwrap();
+    let mut names: Vec<String> = Vec::new();
+    for category in [
+        "backlog",
+        "todo",
+        "in_progress",
+        "in_review",
+        "done",
+        "cancelled",
+    ] {
+        let chosen = if category == "in_review" {
+            states
+                .iter()
+                .find(|state| state["id"].as_str() == Some(custom_id.as_str()))
+                .unwrap()
+        } else {
+            states
+                .iter()
+                .find(|state| state["category"] == category)
+                .unwrap()
+        };
+        names.push(chosen["name"].as_str().unwrap().to_string());
+    }
+
+    let default_workflow = call(
+        &server,
+        "teamai_project_workflow_get",
+        json!({"project": "FLOW"}),
+    );
+    assert_eq!(default_workflow["isError"], false, "{}", text_of(&default_workflow));
+    let default_workflow: Value = serde_json::from_str(&text_of(&default_workflow)).unwrap();
+    assert_eq!(default_workflow["project_id"], project.id.to_string());
+    assert_eq!(default_workflow["custom"], false);
+    assert_eq!(default_workflow["count"], 7);
+
+    let set = call(
+        &server,
+        "teamai_project_workflow_set",
+        json!({"project": "FLOW", "states": names}),
+    );
+    assert_eq!(set["isError"], false, "{}", text_of(&set));
+    let set: Value = serde_json::from_str(&text_of(&set)).unwrap();
+    assert_eq!(set["custom"], true);
+    assert_eq!(set["states"].as_array().unwrap().len(), 6);
+    assert_eq!(set["states"][3]["name"], "评审中");
+    assert_eq!(set["states"][3]["id"].as_str(), Some(custom_id.as_str()));
+
+    let referenced = call(
+        &server,
+        "teamai_state_delete",
+        json!({"state": custom_id}),
+    );
+    assert_eq!(referenced["isError"], true);
+
+    let comma = names.join(",");
+    let set = call(
+        &server,
+        "teamai_project_workflow_set",
+        json!({"project": "FLOW", "states": comma}),
+    );
+    assert_eq!(set["isError"], false, "{}", text_of(&set));
+    let set: Value = serde_json::from_str(&text_of(&set)).unwrap();
+    assert_eq!(set["custom"], true);
+    assert_eq!(set["count"], 6);
+
+    let missing = call(
+        &server,
+        "teamai_project_workflow_set",
+        json!({"project": "FLOW", "states": names[..5].to_vec()}),
+    );
+    assert_eq!(missing["isError"], true);
+
+    let reset = call(
+        &server,
+        "teamai_project_workflow_reset",
+        json!({"project": "FLOW"}),
+    );
+    assert_eq!(reset["isError"], false, "{}", text_of(&reset));
+    let reset: Value = serde_json::from_str(&text_of(&reset)).unwrap();
+    assert_eq!(reset["custom"], false);
+    assert_eq!(reset["count"], 7);
+
+    let deleted = call(
+        &server,
+        "teamai_state_delete",
+        json!({"state": custom_id}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let deleted: Value = serde_json::from_str(&text_of(&deleted)).unwrap();
+    assert_eq!(deleted["deleted"], true);
+
+    let gone = call(
+        &server,
+        "teamai_state_delete",
+        json!({"state": custom_id}),
+    );
+    assert_eq!(gone["isError"], true);
 }
 
 #[test]

@@ -76,17 +76,23 @@ impl Team {
     // ------------------------------------------------------------ 创建
 
     pub fn create_issue(&self, new: NewIssue) -> ServiceResult<Issue> {
+        if let Some(p) = new.project_id {
+            let _ = self.project(p)?;
+        }
         let state_id = match new.state_id {
             Some(s) => {
                 // 校验列存在，避免写进一个幽灵状态
                 let _ = self.state(s)?;
+                let allowed = self.project_states(new.project_id)?;
+                if !allowed.iter().any(|state| state.id == s) {
+                    return Err(ServiceError::invalid(
+                        "指定的状态列不属于项目工作流",
+                    ));
+                }
                 s
             }
-            None => self.state_of_category(StateCategory::Todo)?,
+            None => self.state_of_category_for(new.project_id, StateCategory::Todo)?,
         };
-        if let Some(p) = new.project_id {
-            let _ = self.project(p)?;
-        }
         // 挂了小队又没指定负责人：由队长接活。
         // 队长是智能体成员时会被 `claim_ready_issues` 自动派活，是人时留给队长自己处理。
         let mut assignee = new.assignee;
@@ -262,6 +268,30 @@ impl Team {
         if issue.project_id == project_id {
             return Ok(issue);
         }
+        let mut remapped_from = None;
+        if project_id.is_some() {
+            let target_states = self.project_states(project_id)?;
+            if !target_states.iter().any(|state| state.id == issue.state_id) {
+                let old = self.state(issue.state_id)?;
+                let mapped = target_states
+                    .iter()
+                    .find(|state| state.category == old.category)
+                    .cloned()
+                    .ok_or_else(|| {
+                        ServiceError::invalid(format!(
+                            "目标项目工作流缺少类别 {} 的状态列",
+                            old.category
+                        ))
+                    })?;
+                issue.state_id = mapped.id;
+                issue.closed_at = if mapped.is_closed() {
+                    Some(teamai_core::time::now_ms())
+                } else {
+                    None
+                };
+                remapped_from = Some((old.id, mapped.id));
+            }
+        }
         let number = self
             .store()
             .next_issue_number(issue.workspace_id, project_id)?;
@@ -271,6 +301,9 @@ impl Team {
         issue.updated_at = teamai_core::time::now_ms();
         self.store().update_issue(&issue)?;
         self.record(id, ActivityKind::ProjectChanged { project: project_id })?;
+        if let Some((from, to)) = remapped_from {
+            self.record(id, ActivityKind::StateChanged { from, to })?;
+        }
         self.publish_updated(id)?;
         self.issue(id)
     }
@@ -442,6 +475,12 @@ impl Team {
 
     pub fn move_issue(&self, id: IssueId, target: StateId) -> ServiceResult<Issue> {
         let mut issue = self.issue(id)?;
+        let allowed = self.project_states(issue.project_id)?;
+        if !allowed.iter().any(|state| state.id == target) {
+            return Err(ServiceError::invalid(
+                "目标状态列不属于项目工作流",
+            ));
+        }
         let states = self.states()?;
         let (from, to) = issue.transition(&states, target)?;
         self.store().update_issue(&issue)?;
@@ -574,7 +613,8 @@ impl Team {
     }
 
     pub fn move_issue_to(&self, id: IssueId, category: StateCategory) -> ServiceResult<Issue> {
-        let target = self.state_of_category(category)?;
+        let issue = self.issue(id)?;
+        let target = self.state_of_category_for(issue.project_id, category)?;
         self.move_issue(id, target)
     }
 

@@ -4461,3 +4461,196 @@ fn 详情可订阅任务并清理已读收件箱(cx: &mut TestAppContext) {
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, unread.id);
 }
+
+#[gpui_kit::test]
+fn 设置页可新建与删除状态列(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::State, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "评审中".into();
+            form.prefill.sub = "#123456".into();
+            form.prefill.extra_a = "in_review".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let created = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|state| state.name == "评审中")
+        .expect("应保存新状态列");
+    assert_eq!(created.category, teamai_core::workflow::StateCategory::InReview);
+    assert_eq!(created.color, "#123456");
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("状态列已新建"), "{notice}");
+    assert!(
+        vcx.update(|_, cx| wb
+            .read(cx)
+            .states
+            .iter()
+            .any(|state| state.id == created.id))
+    );
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_state(created.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(
+        team.states()
+            .unwrap()
+            .into_iter()
+            .all(|state| state.id != created.id)
+    );
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("已删除状态列"), "{notice}");
+
+    // 最后一个类别状态不能删，错误要留在提示里。
+    let backlog = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|state| state.category == teamai_core::workflow::StateCategory::Backlog)
+        .unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_state(backlog.id);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    assert!(
+        team.states()
+            .unwrap()
+            .into_iter()
+            .any(|state| state.id == backlog.id)
+    );
+    let notice = vcx
+        .update(|_, cx| wb.read(cx).notice.clone())
+        .unwrap_or_default();
+    assert!(notice.contains("删除状态列失败"), "{notice}");
+}
+
+#[gpui_kit::test]
+fn 项目设置可配置重置工作流并预填(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let defaults = team.states().unwrap();
+    let mut base = std::collections::HashMap::new();
+    for state in &defaults {
+        base.entry(state.category).or_insert(state.id);
+    }
+    let custom_todo = team
+        .create_workflow_state(
+            "自定义排队",
+            teamai_core::workflow::StateCategory::Todo,
+            None,
+        )
+        .unwrap();
+    let custom_done = team
+        .create_workflow_state(
+            "自定义完成",
+            teamai_core::workflow::StateCategory::Done,
+            None,
+        )
+        .unwrap();
+    let project = team.projects().unwrap().into_iter().next().unwrap();
+    let ids = vec![
+        base[&teamai_core::workflow::StateCategory::Backlog],
+        custom_todo.id,
+        base[&teamai_core::workflow::StateCategory::InProgress],
+        base[&teamai_core::workflow::StateCategory::InReview],
+        custom_done.id,
+        base[&teamai_core::workflow::StateCategory::Cancelled],
+    ];
+    let names = team
+        .set_project_workflow(project.id, &ids)
+        .unwrap()
+        .states
+        .iter()
+        .map(|state| state.name.clone())
+        .collect::<Vec<_>>()
+        .join(",");
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::Project, Some(project.id.to_string()), cx);
+            let form = this.manage.as_mut().unwrap();
+            assert_eq!(form.prefill.extra_c, names);
+            form.prefill.extra_c.clear();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    assert!(!team.project_workflow_info(project.id).unwrap().custom);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Project, Some(project.id.to_string()), cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.extra_c = names.clone();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let workflow = team.project_workflow_info(project.id).unwrap();
+    assert!(workflow.custom);
+    assert_eq!(
+        workflow
+            .states
+            .iter()
+            .map(|state| state.name.clone())
+            .collect::<Vec<_>>()
+            .join(","),
+        names
+    );
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Project, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "流程项目".into();
+            form.prefill.sub = "FLOW".into();
+            form.prefill.extra_c = names.clone();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.submit_manage(cx)));
+    重画(&mut vcx);
+    let created = team
+        .projects()
+        .unwrap()
+        .into_iter()
+        .find(|item| item.key == "FLOW")
+        .expect("应保存新项目");
+    let workflow = team.project_workflow_info(created.id).unwrap();
+    assert!(workflow.custom);
+    assert_eq!(
+        workflow
+            .states
+            .iter()
+            .map(|state| state.name.clone())
+            .collect::<Vec<_>>()
+            .join(","),
+        names
+    );
+}

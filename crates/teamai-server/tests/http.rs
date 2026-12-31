@@ -1014,6 +1014,186 @@ async fn 订阅通知按成员归属收件箱并支持未读与删除() {
 }
 
 #[tokio::test]
+async fn 状态库与项目工作流接口支持增删并限制管理员() {
+    let s = start("workflow").await;
+
+    // 新建状态列
+    let res = s
+        .post("/api/states")
+        .json(&json!({"name": "评审中", "category": "in_review", "color": "#123456"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let state: Value = res.json().await.unwrap();
+    let custom_state_id = state["id"].as_str().unwrap().to_string();
+    assert_eq!(state["name"], "评审中");
+    assert_eq!(state["category"], "in_review");
+    assert_eq!(state["color"], "#123456");
+
+    let res = s
+        .post("/api/states")
+        .json(&json!({"name": "评审中", "category": "done"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "重名应被拒绝");
+    let res = s
+        .post("/api/states")
+        .json(&json!({"name": "怪类别", "category": "unknown"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "未知类别应被拒绝");
+    let res = s
+        .post("/api/states")
+        .json(&json!({"name": "怪颜色", "category": "todo", "color": "red"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "非法颜色应被拒绝");
+
+    // 普通成员只读：状态与项目工作流的写操作均 403。
+    let alice = s
+        .team
+        .create_member(
+            "alice",
+            Some("workflow-alice@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let token: Value = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": alice.id.to_string(), "name": "workflow"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let alice_token = token["token"].as_str().unwrap().to_string();
+    let alice_req = |method: reqwest::Method, path: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {alice_token}"))
+    };
+    let res = alice_req(reqwest::Method::GET, "/api/states")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let res = alice_req(reqwest::Method::POST, "/api/states")
+        .json(&json!({"name": "成员新建", "category": "todo"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let project = s
+        .team
+        .create_project(teamai_core::project::Project::new(
+            s.team.workspace().id,
+            "工作流项目",
+            "WFLOW",
+        ))
+        .unwrap();
+    let path = format!("/api/projects/{}/workflow", project.id);
+    let workflow: Value = s
+        .get(&path)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(workflow["custom"], false);
+    let states = s.team.states().unwrap();
+
+    let mut ids: Vec<String> = Vec::new();
+    for category in teamai_core::workflow::StateCategory::ALL {
+        let chosen = if category == teamai_core::workflow::StateCategory::InReview {
+            custom_state_id.clone()
+        } else {
+            states
+                .iter()
+                .find(|state| state.category == category)
+                .unwrap()
+                .id
+                .to_string()
+        };
+        ids.push(chosen);
+    }
+    let body = json!({"state_ids": ids});
+
+    let res = alice_req(reqwest::Method::GET, &path)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let res = alice_req(reqwest::Method::PUT, &path)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    let res = s
+        .client
+        .put(format!("{}{path}", s.base))
+        .bearer_auth(TOKEN)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let workflow: Value = res.json().await.unwrap();
+    assert_eq!(workflow["custom"], true);
+    assert_eq!(workflow["states"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        workflow["states"][3]["id"].as_str().unwrap(),
+        custom_state_id
+    );
+
+    // 被项目工作流引用的状态列不能删除。
+    let res = s
+        .client
+        .delete(format!("{}/api/states/{custom_state_id}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 409);
+
+    let res = s
+        .client
+        .delete(format!("{}{path}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let reset: Value = res.json().await.unwrap();
+    assert_eq!(reset["custom"], false);
+
+    let res = s
+        .client
+        .delete(format!("{}/api/states/{custom_state_id}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204);
+    let res = s
+        .client
+        .delete(format!("{}/api/states/{custom_state_id}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+}
+
+#[tokio::test]
 async fn 批量编辑与撤销保护后续修改() {
     let s = start("batches").await;
     let alice = s
