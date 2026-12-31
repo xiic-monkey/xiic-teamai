@@ -21,6 +21,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
+mod providers;
+
+pub use providers::ProviderSpec;
+
 /// ACP 相关错误。
 #[derive(Debug, Error)]
 pub enum AcpError {
@@ -35,93 +39,6 @@ pub enum AcpError {
 }
 
 pub type AcpResult<T> = Result<T, AcpError>;
-
-/// 一个 Agent provider 的启动配置。
-///
-/// `command` 是可直接执行的命令行；多个参数用空格分隔，`AcpAgent::from_str`
-/// 会做 shell words 解析。
-#[derive(Debug, Clone)]
-pub struct ProviderSpec {
-    /// provider 标识，写进任务的 `provider` 字段
-    pub name: String,
-    /// 启动命令
-    pub command: String,
-    /// 附加环境变量
-    pub env: Vec<(String, String)>,
-}
-
-impl ProviderSpec {
-    pub fn new(name: impl Into<String>, command: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            command: command.into(),
-            env: Vec::new(),
-        }
-    }
-
-    pub fn with_env(mut self, k: impl Into<String>, v: impl Into<String>) -> Self {
-        self.env.push((k.into(), v.into()));
-        self
-    }
-
-    /// 内置 provider 预设。
-    pub fn builtin(name: &str) -> Option<Self> {
-        match name {
-            // MiniMax Code 自带 ACP server（注意必须带 `acp` 子命令）
-            "mcode" => Some(Self::new(
-                "mcode",
-                "npx -y @minimax-ai/code-acp@latest acp",
-            )),
-            // OpenAI Codex 的 ACP 适配器
-            "codex" => Some(Self::new(
-                "codex",
-                "npx -y @agentclientprotocol/codex-acp@latest",
-            )),
-            // Claude Agent SDK 的 ACP 适配器
-            "claude" | "claude-code" => Some(Self::new(
-                "claude",
-                "npx -y @agentclientprotocol/claude-agent-acp@latest",
-            )),
-            // 原生支持 ACP 的 CLI
-            "gemini" => Some(Self::new("gemini", "gemini --acp")),
-            "copilot" => Some(Self::new("copilot", "copilot --acp --stdio")),
-            "kimi" => Some(Self::new("kimi", "kimi acp")),
-            "opencode" => Some(Self::new("opencode", "opencode acp")),
-            "cursor" => Some(Self::new("cursor", "cursor-agent acp")),
-            _ => None,
-        }
-    }
-
-    pub fn all_builtin() -> Vec<Self> {
-        [
-            "mcode", "codex", "claude", "gemini", "copilot", "kimi", "opencode", "cursor",
-        ]
-        .into_iter()
-        .filter_map(Self::builtin)
-        .collect()
-    }
-
-    /// 按名字解析 provider：先看内置预设，再看环境变量。
-    ///
-    /// 环境变量名为 `TEAMAI_PROVIDER_<大写名>`（连字符换成下划线），
-    /// 值是完整的启动命令，例如：
-    /// `TEAMAI_PROVIDER_MYAGENT="my-agent --acp"`。
-    /// 这样接入任意 ACP agent 不必改代码。
-    pub fn resolve(name: &str) -> Option<Self> {
-        if let Some(spec) = Self::builtin(name) {
-            return Some(spec);
-        }
-        let key = format!(
-            "TEAMAI_PROVIDER_{}",
-            name.to_uppercase().replace('-', "_")
-        );
-        let cmd = std::env::var(key).ok()?;
-        if cmd.trim().is_empty() {
-            return None;
-        }
-        Some(Self::new(name, cmd))
-    }
-}
 
 /// Agent 侧产生的事件（已从 ACP 的 wire 结构里归一化）。
 #[derive(Debug, Clone)]
@@ -314,6 +231,9 @@ pub async fn start_with_session(
     prompt: String,
     resume_session: Option<String>,
 ) -> AcpResult<AcpSession> {
+    if let Err(reason) = spec.require_acp() {
+        return Err(AcpError::Spawn(reason));
+    }
     let agent = build_agent(&spec)?;
 
     let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -613,26 +533,5 @@ pub fn tool_status_label(status: &ToolCallStatus) -> &'static str {
         ToolCallStatus::Completed => "已完成",
         ToolCallStatus::Failed => "失败",
         _ => "未知",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builtin_presets_cover_common_agent_clis() {
-        for name in [
-            "mcode", "codex", "claude", "gemini", "copilot", "kimi", "opencode", "cursor",
-        ] {
-            let spec = ProviderSpec::builtin(name).unwrap_or_else(|| panic!("缺少预设 {name}"));
-            assert!(!spec.command.trim().is_empty());
-        }
-        assert_eq!(
-            ProviderSpec::builtin("claude-code").unwrap().command,
-            ProviderSpec::builtin("claude").unwrap().command
-        );
-        assert!(ProviderSpec::builtin("claude").unwrap().command.contains("claude-agent-acp"));
-        assert_eq!(ProviderSpec::all_builtin().len(), 8);
     }
 }

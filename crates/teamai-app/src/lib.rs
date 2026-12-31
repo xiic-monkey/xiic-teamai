@@ -362,6 +362,8 @@ pub struct Workbench {
     pub(crate) squad_members: std::collections::HashMap<SquadId, Vec<MemberId>>,
     pub(crate) autopilots: Vec<Autopilot>,
     pub(crate) runtimes: Vec<Runtime>,
+    /// Provider 目录（31 个内置 CLI 预设 + 环境变量接入）。
+    pub(crate) providers: Vec<teamai_core::provider::ProviderInfo>,
     pub(crate) integrations: Vec<Integration>,
     pub(crate) channels: Vec<Channel>,
     /// 工作区邀请（随 reload 刷新）。
@@ -540,6 +542,7 @@ impl Workbench {
             squad_members: std::collections::HashMap::new(),
             autopilots: Vec::new(),
             runtimes: Vec::new(),
+            providers: Vec::new(),
             integrations: Vec::new(),
             channels: Vec::new(),
             invitations: Vec::new(),
@@ -617,6 +620,7 @@ impl Workbench {
             .map(|a| (a.id, self.team.autopilot_fires(a.id, 5).unwrap_or_default()))
             .collect();
         self.runtimes = self.team.runtimes().unwrap_or_default();
+        self.providers = self.team.providers();
         self.integrations = self.team.integrations().unwrap_or_default();
         self.channels = self.team.channels().unwrap_or_default();
         self.invitations = self.team.invitations().unwrap_or_default();
@@ -972,7 +976,7 @@ impl Workbench {
             ),
             ManageKind::Agent => (
                 "智能体名字",
-                "provider（mcode/codex/claude/gemini/copilot/kimi/opencode/cursor）",
+                "provider（用 `teamai provider ls` 查看 31 个内置 CLI 预设）",
                 "追加在技能之后的系统提示词",
                 "模型，留空用默认",
                 "并发数",

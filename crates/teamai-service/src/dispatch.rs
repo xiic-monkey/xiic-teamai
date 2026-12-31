@@ -481,6 +481,9 @@ impl Team {
                     agent.provider.to_uppercase().replace('-', "_")
                 ))
         })?;
+        provider
+            .require_acp()
+            .map_err(ServiceError::invalid)?;
 
         // 交接评论与技能片段：远程派发用的是同一份素材，见 `remote.rs`
         let (handoff, skills, docs) = self.prompt_context(&issue)?;

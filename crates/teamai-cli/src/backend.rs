@@ -267,6 +267,13 @@ impl Ctx {
         }
     }
 
+    pub fn providers(&self) -> CliResult<Vec<teamai_core::provider::ProviderInfo>> {
+        match self {
+            Self::Local(t) => Ok(t.providers()),
+            Self::Remote(r) => r.providers(),
+        }
+    }
+
     pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
         match self {
             Self::Local(t) => Ok(t.labels()?),

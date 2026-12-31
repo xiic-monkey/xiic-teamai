@@ -27,6 +27,7 @@ pub mod integration;
 pub mod issue;
 pub mod org;
 pub mod project;
+pub mod provider;
 pub mod time;
 pub mod usage;
 pub mod wire;
@@ -50,4 +51,5 @@ pub use issue::{
 };
 pub use org::{Invitation, Member, MemberKind, Role, Skill, Squad, Workspace};
 pub use project::{Project, ProjectDoc, VcsProvider};
+pub use provider::{ProviderInfo, ProviderProtocol};
 pub use workflow::{StateCategory, WorkflowState};

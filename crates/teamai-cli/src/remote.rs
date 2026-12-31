@@ -331,6 +331,10 @@ impl Remote {
         self.block(self.post("/api/runtimes/detect", json!({})))
     }
 
+    pub fn providers(&self) -> CliResult<Vec<teamai_core::provider::ProviderInfo>> {
+        self.block(self.get("/api/providers"))
+    }
+
     pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
         self.block(self.get("/api/labels"))
     }

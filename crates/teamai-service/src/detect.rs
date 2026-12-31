@@ -8,34 +8,31 @@ use crate::{ServiceResult, Team};
 use std::path::{Path, PathBuf};
 use teamai_acp::ProviderSpec;
 use teamai_core::agent::RuntimeApp;
+use teamai_core::provider::ProviderInfo;
 use teamai_core::time::now_ms;
 
 impl Team {
+    /// Provider 目录：31 个内置 CLI 预设，加上环境变量覆盖/新增的自定义 provider。
+    ///
+    /// 这是纯静态元数据，不启动进程；`installed` 由 runtime 的探测结果另行提供。
+    pub fn providers(&self) -> Vec<ProviderInfo> {
+        ProviderSpec::all_known()
+            .into_iter()
+            .map(|spec| spec.info())
+            .collect()
+    }
+
     /// 重新探测本机可用的 provider CLI，返回本机 runtime 当前的探测记录。
     pub fn detect_local_runtime_apps(&self) -> ServiceResult<Vec<RuntimeApp>> {
         let runtime = self.store().ensure_local_runtime(self.workspace().id)?;
-        let mut specs = ProviderSpec::all_builtin();
-        let builtin_names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
-        for (key, value) in std::env::vars() {
-            let Some(suffix) = key.strip_prefix("TEAMAI_PROVIDER_") else {
-                continue;
-            };
-            if suffix.is_empty() || value.trim().is_empty() {
-                continue;
-            }
-            let name = suffix.to_ascii_lowercase().replace('_', "-");
-            if builtin_names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
-                continue;
-            }
-            specs.push(ProviderSpec::new(name, value));
-        }
 
         let now = now_ms();
         let mut found = Vec::new();
-        for spec in specs {
-            let Some(program) = spec.command.split_whitespace().next() else {
+        for spec in ProviderSpec::all_known() {
+            let program = spec.executable.trim();
+            if program.is_empty() {
                 continue;
-            };
+            }
             let program = program.trim_matches(['"', '\'']);
             if let Some(path) = find_executable(program) {
                 let app = RuntimeApp {

@@ -76,6 +76,7 @@ pub fn app(state: AppState) -> Router {
             delete(agent_access::remove),
         )
         .route("/agents", get(meta::agents).post(admin::create_agent))
+        .route("/providers", get(meta::providers))
         .route(
             "/agents/{id}",
             axum::routing::patch(admin::update_agent).delete(admin::delete_agent),

@@ -118,6 +118,7 @@ impl McpServer {
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(args),
+            "teamai_provider_list" => self.provider_list(),
             "teamai_runtime_list" => self.runtime_list(),
             "teamai_state_list" => self.state_list(),
             "teamai_state_update" => self.state_update(args),
@@ -717,6 +718,28 @@ impl McpServer {
             })
             .collect();
         Ok(json!({ "count": rows.len(), "runtimes": rows }))
+    }
+
+    fn provider_list(&self) -> Result<Value, String> {
+        let rows: Vec<Value> = self
+            .team
+            .providers()
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "name": p.name,
+                    "display_name": p.display_name,
+                    "command": p.command,
+                    "executable": p.executable,
+                    "protocol": p.protocol.code(),
+                    "acp": p.protocol.is_acp(),
+                    "description": p.description,
+                    "builtin": p.builtin,
+                    "env_key": p.env_key,
+                })
+            })
+            .collect();
+        Ok(json!({ "count": rows.len(), "providers": rows }))
     }
 
     fn state_list(&self) -> Result<Value, String> {
@@ -4292,6 +4315,11 @@ fn tool_list() -> Value {
                     "enabled": {"type": "boolean", "description": "可选启用状态过滤：true 只看启用，false 只看停用"}
                 }
             }
+        },
+        {
+            "name": "teamai_provider_list",
+            "description": "列出 31 个内置 Provider CLI 预设与通过环境变量接入的自定义 provider：展示名、协议、启动命令、探测可执行文件与覆盖环境变量。",
+            "inputSchema": {"type": "object", "properties": {}}
         },
         {
             "name": "teamai_runtime_list",

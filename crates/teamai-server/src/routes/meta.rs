@@ -10,6 +10,7 @@ use teamai_core::agent::Agent;
 use teamai_core::issue::Label;
 use teamai_core::org::{Member, Skill, Workspace};
 use teamai_core::project::Project;
+use teamai_core::provider::ProviderInfo;
 use teamai_core::workflow::WorkflowState;
 
 use crate::error::{ApiError, parse_id};
@@ -192,6 +193,14 @@ pub async fn agents(
         .filter(|a| st.team.member_can_run_agent(&actor.0, a.id).unwrap_or(false))
         .collect();
     Ok(Json(agents))
+}
+
+/// 内置/自定义 Provider 目录（31 个 CLI 预设 + 环境变量接入）。
+///
+/// 不包含「本机是否已安装」；那部分由 `GET /api/runtimes` / `POST /api/runtimes/detect`
+/// 的 `runtime_apps` 提供，界面按 provider 名合并。
+pub async fn providers(State(st): State<AppState>) -> Json<Vec<ProviderInfo>> {
+    Json(st.team.providers())
 }
 
 #[derive(Debug, Default, Deserialize)]

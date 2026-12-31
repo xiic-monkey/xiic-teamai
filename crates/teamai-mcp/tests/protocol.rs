@@ -180,6 +180,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_agent_create",
         "teamai_agent_update",
         "teamai_agent_delete",
+        "teamai_provider_list",
         "teamai_member_update",
         "teamai_member_delete",
         "teamai_invitation_list",
@@ -2050,6 +2051,27 @@ fn 运行时查看与探测工具() {
     assert_eq!(detected["isError"], false, "{}", text_of(&detected));
     let detected: Value = serde_json::from_str(&text_of(&detected)).unwrap();
     assert!(detected["apps"].is_array());
+}
+
+#[test]
+fn provider目录包含31个内置预设() {
+    let (_team, server) = fixture("provider-tools");
+    let listed = call(&server, "teamai_provider_list", json!({}));
+    assert_eq!(listed["isError"], false, "{}", text_of(&listed));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    let providers = listed["providers"].as_array().unwrap();
+    assert!(providers.len() >= 31, "{listed}");
+    for name in ["claude", "codex", "qwen", "dsh", "zcode"] {
+        let p = providers
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("缺少 provider {name}"));
+        assert!(p["command"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(p["protocol"].as_str().is_some());
+    }
+    let qwen = providers.iter().find(|p| p["name"] == "qwen").unwrap();
+    assert_eq!(qwen["acp"], false);
+    assert_eq!(qwen["env_key"], "TEAMAI_PROVIDER_QWEN");
 }
 
 #[test]

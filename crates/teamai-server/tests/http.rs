@@ -5534,3 +5534,18 @@ async fn 非法输入给_4xx_不给_500() {
         "不存在的权限请求应当是 404"
     );
 }
+
+#[tokio::test]
+async fn provider目录接口返回内置31个与协议标记() {
+    let s = start("providers").await;
+    let list: Vec<Value> = s.json_get("/api/providers").await;
+    assert!(list.len() >= 31, "应至少返回 31 个内置预设：{}", list.len());
+    let claude = list.iter().find(|p| p["name"] == "claude").unwrap();
+    assert_eq!(claude["display_name"], "Claude Code");
+    assert_eq!(claude["protocol"], "acp");
+    assert_eq!(claude["builtin"], true);
+    assert_eq!(claude["env_key"], "TEAMAI_PROVIDER_CLAUDE");
+    let qwen = list.iter().find(|p| p["name"] == "qwen").unwrap();
+    assert_eq!(qwen["protocol"], "http");
+    assert_eq!(qwen["builtin"], true);
+}

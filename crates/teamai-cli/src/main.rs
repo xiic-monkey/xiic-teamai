@@ -118,6 +118,7 @@ fn main() -> CliResult {
         "inbox" => cmd_inbox(&ctx, args),
         "ws" | "workspace" => cmd_workspace(&ctx, args),
         "agent" => cmd_agent(&ctx, args),
+        "provider" => cmd_provider(&ctx, args),
         "runtime" => cmd_runtime(&ctx, args),
         "state" => cmd_state(&ctx, args),
         "project" => cmd_project(&ctx, args),
@@ -1449,7 +1450,7 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
         "new" => {
             let name = args
                 .pos(0)
-                .ok_or("用法：teamai agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]")?;
+                .ok_or("用法：teamai agent new <名字> [--provider <provider>]（用 teamai provider ls 查看预设）")?;
             let provider = args.opt("--provider").unwrap_or_else(|| "mcode".into());
             let runtime_id = match args.opt("--runtime").as_deref() {
                 None | Some("" | "local" | "本机" | "none" | "-") => None,
@@ -1568,6 +1569,61 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
             Ok(())
         }
         other => Err(format!("未知子命令：agent {other}").into()),
+    }
+}
+
+// ---------------------------------------------------------------- provider
+
+fn cmd_provider(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    let providers = ctx.providers()?;
+    match sub {
+        "ls" | "list" => {
+            let acp_only = args.has("--acp");
+            let rows: Vec<_> = providers
+                .into_iter()
+                .filter(|p| !acp_only || p.protocol.is_acp())
+                .collect();
+            if rows.is_empty() {
+                println!("（没有 provider）");
+                return Ok(());
+            }
+            for p in rows {
+                let flag = if p.builtin { "" } else { "  [自定义]" };
+                let runnable = if p.protocol.is_acp() { "" } else { "  · 需 ACP 适配器" };
+                println!(
+                    "{}  {}  {}  {}{}{}",
+                    p.name,
+                    p.display_name,
+                    p.protocol.code(),
+                    p.executable,
+                    flag,
+                    runnable
+                );
+            }
+            Ok(())
+        }
+        "show" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai provider show <name>")?;
+            let p = providers
+                .into_iter()
+                .find(|p| p.name == name || p.display_name == name)
+                .ok_or_else(|| format!("找不到 provider：{name}"))?;
+            println!("{}（{}）", p.display_name, p.name);
+            println!("协议：{}", p.protocol.label());
+            println!("命令：{}", p.command);
+            println!("探测：{}", p.executable);
+            println!("覆盖：{}", p.env_key);
+            println!("可运行：{}", if p.protocol.is_acp() { "是" } else { "否，需 ACP 适配器" });
+            if !p.description.trim().is_empty() {
+                println!("说明：{}", p.description);
+            }
+            Ok(())
+        }
+        other => Err(format!("未知 provider 子命令：{other}（用法：provider ls [--acp] | provider show <name>）").into()),
     }
 }
 
@@ -3249,10 +3305,11 @@ fn print_help() {
   issue project <KEY> <项目短码|名字|编号|none>
   search <关键词> [--kind issues,docs,chat,comments,projects,agents,skills] [--limit N]   全局搜索
 
-  agent new <名字> [--provider mcode|codex|claude|gemini|copilot|kimi|opencode|cursor]
+  agent new <名字> [--provider <provider>]   用 provider ls 查看 31 个内置 CLI 预设
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
   agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls [--enabled|--disabled]
+  provider ls [--acp] | provider show <name>   查看 provider 目录、协议与启动命令
   runtime ls                      查看本机与远程运行时
   state ls | state edit <列名|id> [--name 名字] [--color #hex] | state move <列名|id> up|down   查看/编辑/调整状态列顺序
   runtime detect                  重新探测本机 provider CLI

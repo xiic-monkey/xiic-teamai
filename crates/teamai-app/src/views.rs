@@ -6088,8 +6088,13 @@ impl Workbench {
             }
             SettingsTab::Runtimes => {
                 let mut rows: Vec<(String, String)> = Vec::new();
+                let mut detected: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
                 for r in &self.runtimes {
                     let apps = self.team.runtime_apps(r.id).unwrap_or_default();
+                    for app in &apps {
+                        detected.insert(app.provider.clone());
+                    }
                     let app_text = if apps.is_empty() {
                         "未探测到 provider CLI".to_string()
                     } else {
@@ -6113,6 +6118,33 @@ impl Workbench {
                     rows.push(("（没有运行时）".into(), "先在本机启动一次 daemon".into()));
                 }
                 blocks.push(push_block("运行时", rows, p));
+                let provider_rows: Vec<(String, String)> = self
+                    .providers
+                    .iter()
+                    .map(|provider| {
+                        let installed = if detected.contains(&provider.name) {
+                            "已探测"
+                        } else {
+                            "未探测"
+                        };
+                        (
+                            format!("{} · {}", provider.display_name, provider.name),
+                            format!(
+                                "{} · {}{}",
+                                provider.protocol.label(),
+                                installed,
+                                if provider.builtin { "" } else { " · 自定义" }
+                            ),
+                        )
+                    })
+                    .collect();
+                if !provider_rows.is_empty() {
+                    blocks.push(push_block(
+                        &format!("Provider 目录（{}）", provider_rows.len()),
+                        provider_rows,
+                        p,
+                    ));
+                }
                 blocks.push(
                     div()
                         .flex()
