@@ -16,6 +16,7 @@ pub mod members;
 pub mod meta;
 pub mod perm;
 pub mod project_access;
+pub mod properties;
 pub mod relations;
 pub mod runs;
 pub mod search;
@@ -108,6 +109,11 @@ pub fn app(state: AppState) -> Router {
             "/labels/{id}",
             axum::routing::patch(admin::update_label).delete(admin::delete_label),
         )
+        .route("/properties", get(properties::list).post(properties::create))
+        .route(
+            "/properties/{id}",
+            get(properties::get).patch(properties::update),
+        )
         .route("/squads", get(squads::list).post(squads::create))
         .route(
             "/squads/{id}",
@@ -178,6 +184,11 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/issues/{id}/move", post(issues::move_to))
         .route("/issues/{id}/clone", post(issues::clone_issue))
+        .route(
+            "/issues/{id}/properties/{property}",
+            axum::routing::put(properties::set_issue_value)
+                .delete(properties::clear_issue_value),
+        )
         .route(
             "/issues/{id}/comments",
             get(issues::comments).post(issues::add_comment),

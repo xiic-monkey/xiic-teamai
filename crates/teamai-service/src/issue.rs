@@ -608,13 +608,13 @@ impl Team {
 
     // ------------------------------------------------------------ 内部
 
-    fn record(&self, issue: IssueId, kind: ActivityKind) -> ServiceResult<()> {
+    pub(crate) fn record(&self, issue: IssueId, kind: ActivityKind) -> ServiceResult<()> {
         self.store()
             .insert_activity(&Activity::new(issue, Some(self.me().id), kind))?;
         Ok(())
     }
 
-    fn publish_updated(&self, issue: IssueId) -> ServiceResult<()> {
+    pub(crate) fn publish_updated(&self, issue: IssueId) -> ServiceResult<()> {
         self.store().publish(
             DomainEvent::new(
                 self.workspace().id,

@@ -8,6 +8,7 @@
 |---|---|
 | 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug、删除非当前工作区（HTTP `GET/POST /api/workspaces`、`PATCH/DELETE /api/workspaces/{id}`；CLI `workspace info/ls/new/edit/rm` 支持本机与 `--server`；MCP `teamai_workspace_create`/`update`/`delete`；桌面端设置页「新建工作区」「编辑工作区」「删除」二次确认；至少保留一个且当前工作区需先切换）（任务/智能体/项目/设置完全隔离）、不传 `--workspace` 时默认最早创建的工作区（新建或改名其他工作区不会静默抢占）；也可通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换；HTTP 服务端可通过 `POST /api/workspaces/switch`（owner/admin）切换当前工作区，远程 CLI 可用 `workspace switch <slug\|编号>`；成员与邀请 CRUD、角色管理；成员列表支持按角色与类型过滤（HTTP `GET /api/members?role=owner|admin|member|viewer&kind=human|agent`、CLI `member ls --role/--kind`、MCP `teamai_member_list role/kind`）、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
 | 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；桌面端任务卡片显示截止徽标并高亮逾期（Done/Cancelled 不计逾期），侧栏支持「逾期」「未指派」、项目/创建人/标签/优先级/状态列筛选（点「全部任务」清空）与列表排序（看板顺序/优先级/截止日期/最近创建/最近更新）；新建任务可选填截止日期/预估点数/父任务/标签（桌面端新建表单、CLI `issue new`、MCP `teamai_issue_create`）；任务列表支持按项目（none 只看未归属）/状态列/负责人（含只看未指派）/创建人/父任务（none 只看顶层）/优先级/标签（可逗号多选，需全部命中）/未加标签/小队（none 只看未挂小队）/关键词（标题/正文/编号/KEY/标签名/所属项目名/负责人名/小队名）/逾期筛选（HTTP `/api/issues?overdue=1`、CLI `issue ls --overdue`、MCP `teamai_issue_list` 的 `overdue`）与被阻塞筛选（HTTP `blocked=1`、CLI `issue ls --blocked`、MCP `teamai_issue_list` 的 `blocked`，仅统计未完成阻塞且存在未关闭阻塞任务的任务）、无截止日期/无预估点数筛选（HTTP `no_due=1`/`no_estimate=1`、CLI `issue ls --no-due`/`--no-estimate`、MCP `teamai_issue_list` 的 `no_due`/`no_estimate`）、按截止日期区间筛选（HTTP `due_before`/`due_after`、CLI `issue ls --due-before/--due-after YYYY-MM-DD`、MCP `teamai_issue_list` 的 `due_before`/`due_after`，含边界且排除无截止任务）、按创建/更新时间区间筛选（HTTP `created_before`/`created_after`/`updated_before`/`updated_after`、CLI `issue ls --created-before/--created-after/--updated-before/--updated-after`、MCP 同名参数，含边界，日期或毫秒时间戳），并支持按 board/priority/due/created/updated 排序（HTTP `sort`、CLI `--sort`、MCP `sort`）与 limit/offset 分页（HTTP `limit`/`offset` 并通过 `X-Total-Count` 返回同筛选总条数、CLI `--limit`/`--offset`、MCP `limit`/`offset`/`total`）；标题/描述/优先级/截止/预估可经桌面端「编辑任务」、CLI `issue edit`、HTTP PATCH、MCP `teamai_issue_update` 修改；负责人可经桌面端任务详情「改负责人」、CLI `issue assign`、HTTP PATCH、MCP `teamai_issue_assign` 指派/清空；任务标签可在详情页/CLI/API/MCP 挂载与移除；任务详情在桌面端、CLI `issue show` 与 MCP `teamai_issue_get` 展示创建人与创建/更新时间；MCP `teamai_issue_list` 每行额外返回项目 key/名称、截止、预估、创建人、父任务与创建/更新时间，顶层 `total` 为同筛选总条数；MCP `teamai_issue_get` 还返回最近 20 条任务动态（`activities` 字段，含摘要与结构化 kind）、评审记录（`reviews` 字段）、项目元数据（`project` 字段，含 key/vcs/默认分支/仓库地址）与更完整的运行摘要（起止时间/tokens/成本）；桌面端任务详情展示评审记录，待评审状态可填评审意见后点通过/要求修改；CLI `issue show` 输出「评审记录」段；任务可改到其他项目并重新编号（桌面端详情「改项目」、HTTP PATCH `project_id`、CLI `issue project`、MCP `teamai_issue_set_project`）；任务父任务可经桌面端详情「设置父任务」设置或清除（填 `none`），CLI/HTTP/MCP 同步支持（`--parent` / PATCH `parent` / `teamai_issue_set_parent`）；逾期未关闭任务由常驻循环每 30 秒扫描并给负责人（或创建者）发收件箱逾期提醒，同一截止日期只提醒一次，改期后可再次提醒，并发布 `overdue_reminder` 事件推送到出站渠道；桌面端任务详情支持二次确认删除与「复制任务」，CLI `issue rm`、HTTP DELETE、MCP `teamai_issue_delete` 同样可删；任务可复制（正文/项目/优先级/负责人/父任务/小队/标签/截止/预估照抄并回到排队列，HTTP `POST /api/issues/{id}/clone`、CLI `issue clone`、MCP `teamai_issue_clone`）；桌面端任务详情展示最近 5 次运行历史（状态/耗时/用量/尝试次数），点击某次运行可查看该次日志（日志页可按文本/思考/工具/权限/用量/系统/错误过滤），并可点「新建子任务」预填父任务 KEY 打开新建表单 |
+| 任务自定义属性 | 工作区级属性定义目录，11 种类型：text / number / select / multi_select / date / checkbox / url / actor / multi_actor / multi_text / multi_url；每工作区最多 20 个启用属性，名称 32 字且不能与内置字段重名；单选/多选必须有至少一个选项（最多 200 个，颜色支持 #RGB/#RRGGBB），按位置排序；定义只归档不删除，归档后已有值保留但拒绝新值；类型创建后不可修改，仍被任务使用的选项不能移除；成员属性仅接受真人成员，保存为 `member:<id>`，选项值保存为选项编号；任务值存入任务行 `properties`（单任务全部属性值 16KB 上限），设置/清除会记活动流；HTTP `GET /api/properties`（`include_archived`）、`POST /api/properties`、`GET/PATCH /api/properties/{属性}`（支持 name/description/icon/config/archived）、`PUT/DELETE /api/issues/{id}/properties/{属性}`（属性用编号或名字）；任务列表 `properties` JSON 筛选（同属性多个值 OR、不同属性 AND，支持 `__none__`、`contains`、数字 gt/gte/lt/lte、日期 before/after，选项/成员可用名字）与 `sort=property:<属性>`（数字/单选/日期/文本/URL）；CLI `property ls/show/new/edit/archive/unarchive`、`issue property ls/set/unset`、`issue ls --property Name=Value|Name>=Value` 与 `--sort property:<属性>`；MCP `teamai_property_list/get/create/update/archive/unarchive`、`teamai_issue_property_list/set/unset`，`teamai_issue_create`/`teamai_issue_list` 支持 `properties`，`teamai_issue_list` 支持 `sort=property:...`；桌面端设置页「属性」管理定义与归档，任务详情展示并点击编辑/清除任务属性值，侧栏支持按属性排序及单选/多选/复选框的选项级筛选；MCP 任务列表/详情返回可读属性值，`teamai_issue_property_list` 同时返回原始值 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；支持父子任务（防跨工作区、自引用与成环）；CLI `issue show` 与 MCP `teamai_issue_get` 展示父/子任务、未完成阻塞与关联任务；桌面端任务详情「添加关联」可创建阻塞/被阻塞/相关/重复关系，关联行可点「解除」 |
 | 审计事件流 | 工作区最近事件与单任务事件流；支持按事件类型（`kind`，如 `issue_created`/`comment_added`/`run_finished`，可逗号多选）过滤，HTTP `GET /api/events?issue=KEY|ID&kind=...`（仅 owner/admin，issue 支持编号或 KEY）、CLI `events --kind`、MCP 工具 `teamai_events` 的 `kind`；桌面端设置页展示最近 20 条审计事件并可按任务创建/状态/指派/更新、评论、运行结束、评审、逾期提醒、Autopilot、聊天消息、收件箱筛选（支持多选） |
 | 管理对象 CLI 对齐 | 智能体 `agent edit`（模型/并发/启停/runtime）、标签 `label edit/rm`、技能 `skill edit/enable/disable/rm/sync`、状态列 `state ls/edit/move`、Autopilot `autopilot edit/enable/disable/rm` 均支持本机与 `--server` 一致行为；技能可从仓库 `.teamai/skills/*.md` 同步（`POST /api/skills/sync`、MCP `teamai_skill_sync`、桌面端设置页「从仓库同步技能」），同名本地技能不覆盖；技能列表可按来源与启用状态过滤（HTTP `GET /api/skills?source=local|repo&enabled=true|false`、CLI `skill ls --source [--enabled|--disabled]`、MCP `teamai_skill_list source/enabled`、桌面端技能来源与启用状态筛选）；智能体列表也支持按启用状态过滤（HTTP `GET /api/agents?enabled=true|false`、CLI `agent ls --enabled|--disabled`、MCP `teamai_agent_list enabled`、桌面端设置页智能体启用状态筛选）；Autopilot 列表支持按启用状态与触发方式过滤（HTTP `GET /api/autopilots?enabled=true|false&trigger=manual|cron|webhook`、CLI `autopilot ls --enabled|--disabled --trigger`、MCP `teamai_autopilot_list enabled/trigger`、桌面端设置页筛选） |
@@ -36,7 +37,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | Crate | 职责 |
 |---|---|
 | `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
-| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v12） |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v15） |
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
@@ -110,6 +111,16 @@ teamai agent ls
 teamai label new 紧急 --color "#ff0000"
 teamai label edit 紧急 --name 很急 --color "#ff8800"
 teamai label rm 很急
+
+# 自定义属性
+teamai property new 严重度 --type select --option 'Critical:#ff0000' --option Major
+teamai property edit 严重度 --desc "问题级别"
+teamai issue property set MAIN-1 --name 严重度 --value Critical
+teamai issue property ls MAIN-1
+teamai issue ls --property 严重度=Critical --sort property:严重度
+teamai issue property unset MAIN-1 --name 严重度
+teamai property archive 严重度
+
 teamai skill new 写码 --body "只用 Rust"
 teamai skill edit 写码 --desc "Rust 约定" --tags rust,backend --disable
 teamai skill enable 写码
@@ -205,6 +216,7 @@ teamai --server http://127.0.0.1:8787 issue ls
 - `/ws?token=<TOKEN>` 实时领域事件；`/runtime/ws` 给 daemon 用
 - 任务筛选：`GET /api/issues` 支持 `project`（短码/名字/编号）、`state`（类别/列名/编号，逗号分隔）、`assignee`（我/名字/编号/none）、`priority`、`label`（名字/编号）、`squad`（名字/编号）、`search`、`open_only`、`limit`
 - 任务写入：`POST /api/issues` 与 `PATCH /api/issues/{id}` 的 `project_id`/`state_id`/`assignee`/`squad_id`/`parent`/`labels` 同样接受短码、名字、任务 KEY、`我` 与 `none`；`POST /api/issues/{id}/move` 的 `state_id` 也接受类别或列名
+- 自定义属性：`GET/POST /api/properties`（`include_archived` 可读回已归档定义，`include_usage=false` 关闭使用数填充）、`GET/PATCH /api/properties/{id|名字}`（PATCH 支持 name/description/icon/config/archived）、`PUT/DELETE /api/issues/{id}/properties/{属性id|名字}`（PUT body `{"value": ...}`）；定义写操作需要 owner/admin；任务列表可用 `properties={"属性":[值或{"op":...,"value":...}]}` 筛选、`sort=property:<属性id|名字>` 排序
 - `POST /webhooks/autopilots/{id}` 用每台 Autopilot 自己的 `X-Teamai-Secret`（或 `?secret=`）触发
 - `POST /webhooks/pull-requests/{任务KEY}/{PR编号}` 用 PR 关联集成配置的 `config.webhook_secret`（或 `config.secret`）同步 PR 状态；body 可传 `status`，也兼容 GitHub 的 `pull_request.state` / `pull_request.merged`；带 `X-Hub-Signature-256` 时按集成密钥对原始请求体验签
 - `POST /webhooks/channels/{id}` 通用 Webhook 渠道入站转任务（支持可选 `event_id` 去重）；`POST /webhooks/channels/{id}/slack` 接收 Slack Events API 事件（验签、URL 校验、消息转任务）；`POST /webhooks/channels/{id}/feishu` 接收飞书事件订阅（verification_token 校验、URL 校验、文本消息转任务，支持 Encrypt Key 加密事件与 X-Lark-Signature 外层验签）；`POST /webhooks/channels/{id}/dingtalk` 接收钉钉 Outgoing 机器人事件（timestamp/sign 验签、文本消息转任务）；`POST /webhooks/channels/{id}/telegram` 接收 Telegram Bot Webhook（secret token 校验、chat_id 限制、文本消息转任务）；`GET/POST /webhooks/channels/{id}/wecom` 企业微信回调（token 签名、EncodingAESKey 加解密、URL 校验与文本消息转任务）；各平台入站事件按事件/消息编号持久化去重
@@ -250,6 +262,7 @@ export TEAMAI_MODELS_QWEN="qwen3-coder-plus,qwen3-coder-flash"
 ## 当前边界
 
 - 集成 / 渠道支持配置 CRUD、PR 回链与 Webhook 状态同步，以及 Webhook / Slack / 飞书 / 钉钉 / 企业微信 / Telegram 出站消息（关键事件自动推送 + 手动 notify；飞书/钉钉支持 `config.secret` 加签）；通用 Webhook 渠道支持带密钥的入站消息转任务（可配置项目与接手机器人），Slack 渠道支持 Events API 验签入站与消息转任务，飞书渠道支持事件订阅入站（含 Encrypt Key 加密事件），钉钉渠道支持 Outgoing 机器人验签入站，Telegram 渠道支持 Bot Webhook 入站，企业微信渠道支持加密回调入站；不包含真实 OAuth 授权、自动拉取 PR 列表或微信个人号出站。
+- 自定义属性只归档不删除，任务上的历史值继续可读；属性类型创建后不可修改，仍被任务使用的选项不能移除，成员属性只接受工作区真人成员；任务属性值袋有 16KB 上限；桌面端属性筛选目前为单选/多选/复选框提供侧栏选项级开关，文字、数字、日期、成员等类型及复合条件请用 HTTP/CLI/MCP 的完整 JSON 筛选；排序仅对数字、单选、日期、文本、URL 有意义。
 - ACP v1 同一时刻只允许一个 prompt turn，运行中的 Agent 暂不支持过程中追加 steering；可等待评审或取消/重跑。
 - 鉴权适合内网/自托管小团队：主令牌等同 owner；个人令牌在 HTTP 层执行粗粒度角色约束（viewer 只读、member 可写任务/评论/派发、owner/admin 可管理成员/令牌/智能体/集成/状态列等）；项目可配置访问白名单，非管理员成员在项目配置了白名单后按名单内的 read/write/admin 级别访问项目文档与项目任务，项目列表、任务列表、按短号查询与在项目下新建任务都会按白名单过滤/拒绝；成员可配置可运行智能体白名单，配置后智能体列表与派发都只允许名单内智能体（未配置时按角色兜底）。桌面端和本地 CLI 直接访问 SQLite，不走令牌鉴权。
 - 多工作区可在启动时通过 `--workspace <slug|编号>` 选择（CLI、`teamai serve`、`teamai mcp`、桌面端均支持）；桌面端设置页、MCP 与远程 CLI 支持进程内切换，HTTP 服务端提供 `POST /api/workspaces/switch` 切换当前工作区（后续请求生效，一次仍只服务一个选中的工作区）；本地 CLI 每个命令独立进程，仍通过启动参数 `--workspace` 选择。

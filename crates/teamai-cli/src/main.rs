@@ -15,6 +15,9 @@ use std::time::Duration;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind, RunStatus};
 use teamai_core::ids::{InboxItemId, IntegrationId, MemberId, RuntimeId};
 use teamai_core::issue::{Issue, IssuePriority, RelationKind};
+use teamai_core::property::{
+    DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
+};
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
 use teamai_store::IssueFilter;
@@ -127,6 +130,7 @@ fn main() -> CliResult {
         "integration" => cmd_integration(&ctx, args),
         "channel" => cmd_channel(&ctx, &rt, args),
         "label" => cmd_label(&ctx, args),
+        "property" => cmd_property(&ctx, args),
         "skill" => cmd_skill(&ctx, args),
         "squad" => cmd_squad(&ctx, &rt, args),
         "autopilot" => cmd_autopilot(&ctx, &rt, args),
@@ -159,6 +163,19 @@ impl<'a> Args<'a> {
     fn opt(&self, name: &str) -> Option<String> {
         let pos = self.raw.iter().position(|a| a == name)?;
         self.raw.get(pos + 1).cloned()
+    }
+
+    /// 可重复的选项，例如 `--property A=1 --property B=2`，按出现顺序返回。
+    fn opts(&self, name: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for (index, arg) in self.raw.iter().enumerate() {
+            if arg == name
+                && let Some(value) = self.raw.get(index + 1)
+            {
+                out.push(value.clone());
+            }
+        }
+        out
     }
 
     /// 位置参数（跳过所有 `--flag value` 与其值）。
@@ -201,6 +218,350 @@ fn parse_due_bound(raw: &str, flag: &str) -> CliResult<i64> {
     teamai_core::time::parse_date_ms(raw).ok_or_else(|| {
         format!("{flag} 日期格式应为 YYYY-MM-DD 或毫秒时间戳：{raw}").into()
     })
+}
+
+fn resolve_cli_property_filters(
+    ctx: &Ctx,
+    pairs: &[String],
+) -> CliResult<Vec<teamai_core::property::PropertyFilter>> {
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let raw = teamai_service::merge_property_cli_filters(pairs)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+    let props = ctx.properties(true)?;
+    let members = ctx.members()?;
+    teamai_service::resolve_property_filters(&props, &members, &raw)
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })
+}
+
+fn resolve_cli_issue_sort(
+    ctx: &Ctx,
+    raw: &str,
+) -> CliResult<teamai_store::IssueSort> {
+    if let Some(reference) = raw.trim().strip_prefix("property:") {
+        let prop = backend::find_property(ctx, reference.trim())?;
+        if prop.archived {
+            return Err(format!("属性「{}」已归档，不能用于排序", prop.name).into());
+        }
+        if !prop.property_type.is_sortable() {
+            return Err(format!(
+                "属性「{}」的类型 {} 不支持排序（支持数字、单选、日期、文本、URL）",
+                prop.name,
+                prop.property_type.label()
+            )
+            .into());
+        }
+        return Ok(teamai_store::IssueSort::Property(prop.id));
+    }
+    teamai_store::IssueSort::parse(raw).ok_or_else(|| {
+        format!(
+            "排序方式无效：{raw}（支持 board/priority/due/created/updated 或 property:<属性名>）"
+        )
+        .into()
+    })
+}
+
+fn parse_issue_property_arg(
+    prop: &IssueProperty,
+    raw: &str,
+) -> CliResult<serde_json::Value> {
+    let raw = raw.trim();
+    match prop.property_type {
+        PropertyType::Number => {
+            let number: f64 = raw
+                .parse()
+                .map_err(|_| format!("属性「{}」需要数字：{raw}", prop.name))?;
+            if !number.is_finite() {
+                return Err(format!("属性「{}」需要有限数字：{raw}", prop.name).into());
+            }
+            Ok(serde_json::json!(number))
+        }
+        PropertyType::Checkbox => {
+            let value = match raw.to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" | "是" => true,
+                "false" | "0" | "no" | "off" | "否" => false,
+                _ => {
+                    return Err(format!(
+                        "属性「{}」需要 true 或 false：{raw}",
+                        prop.name
+                    )
+                    .into());
+                }
+            };
+            Ok(serde_json::Value::Bool(value))
+        }
+        PropertyType::MultiSelect
+        | PropertyType::MultiActor
+        | PropertyType::MultiText
+        | PropertyType::MultiUrl => {
+            if raw.starts_with('[') {
+                let value: serde_json::Value = serde_json::from_str(raw)
+                    .map_err(|e| format!("属性「{}」的数组格式无效：{e}", prop.name))?;
+                Ok(value)
+            } else {
+                Ok(serde_json::Value::Array(
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|part| !part.is_empty())
+                        .map(|part| serde_json::Value::String(part.to_string()))
+                        .collect(),
+                ))
+            }
+        }
+        _ => Ok(serde_json::Value::String(raw.to_string())),
+    }
+}
+
+fn property_actor_label(
+    members: &[teamai_core::org::Member],
+    raw: &str,
+) -> String {
+    let raw = raw.strip_prefix("member:").unwrap_or(raw);
+    if let Ok(id) = raw.parse::<MemberId>()
+        && let Some(member) = members.iter().find(|m| m.id == id)
+    {
+        return member.name.clone();
+    }
+    raw.to_string()
+}
+
+fn property_value_label(
+    prop: &IssueProperty,
+    value: &serde_json::Value,
+    members: &[teamai_core::org::Member],
+) -> String {
+    let option_name = |raw: &str| {
+        prop.config
+            .option(raw)
+            .map(|option| option.name.clone())
+            .unwrap_or_else(|| raw.to_string())
+    };
+    match prop.property_type {
+        PropertyType::Select => value
+            .as_str()
+            .map(option_name)
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiSelect => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(option_name)
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::Actor => value
+            .as_str()
+            .map(|raw| property_actor_label(members, raw))
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiActor => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|raw| property_actor_label(members, raw))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::Checkbox => match value.as_bool() {
+            Some(true) => "是".into(),
+            Some(false) => "否".into(),
+            None => value.to_string(),
+        },
+        PropertyType::MultiText | PropertyType::MultiUrl => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        _ => value
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| value.to_string()),
+    }
+}
+
+fn parse_property_options(args: &Args) -> CliResult<Vec<PropertyOption>> {
+    let mut options = Vec::new();
+    for raw in args.opts("--option") {
+        let raw = raw.trim();
+        let (name, color) = if let Some((name, color)) = raw.rsplit_once('#') {
+            let name = name.trim();
+            let color = color.trim();
+            if !name.is_empty()
+                && !color.is_empty()
+                && (color.len() == 3 || color.len() == 6)
+                && color.chars().all(|c| c.is_ascii_hexdigit())
+            {
+                (name.to_string(), format!("#{color}"))
+            } else {
+                (raw.to_string(), DEFAULT_OPTION_COLOR.to_string())
+            }
+        } else {
+            (raw.to_string(), DEFAULT_OPTION_COLOR.to_string())
+        };
+        if name.is_empty() {
+            return Err("选项名不能为空".into());
+        }
+        options.push(PropertyOption {
+            id: String::new(),
+            name,
+            color,
+        });
+    }
+    Ok(options)
+}
+
+fn print_property(prop: &IssueProperty) {
+    println!(
+        "{}  {}  {}  {}  {} 归档{}",
+        prop.id,
+        prop.name,
+        prop.property_type.label(),
+        prop.property_type.as_str(),
+        prop.config.options.len(),
+        if prop.archived { "是" } else { "否" },
+    );
+    if !prop.description.trim().is_empty() {
+        println!("  说明：{}", prop.description);
+    }
+    if !prop.icon.trim().is_empty() {
+        println!("  图标：{}", prop.icon);
+    }
+    for option in &prop.config.options {
+        println!("  选项 {}  {}  {}", option.id, option.name, option.color);
+    }
+}
+
+fn cmd_property(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    match sub {
+        "ls" | "list" => {
+            let include_archived = args.has("--include-archived") || args.has("--all");
+            let props = ctx.properties(include_archived)?;
+            if props.is_empty() {
+                println!("（没有自定义属性）");
+                return Ok(());
+            }
+            for prop in &props {
+                println!(
+                    "{}  {}  {}{}",
+                    prop.id,
+                    prop.name,
+                    prop.property_type.as_str(),
+                    if prop.archived { "  （已归档）" } else { "" }
+                );
+            }
+            Ok(())
+        }
+        "show" | "get" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai property show <属性id|名字>")?;
+            let prop = backend::find_property(ctx, &key)?;
+            print_property(&prop);
+            Ok(())
+        }
+        "new" | "create" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai property new <名字> --type <text|number|select|multi_select|date|checkbox|url|actor|multi_actor|multi_text|multi_url> [--desc 说明] [--icon 图标] [--option Name[#color] ...]")?;
+            let type_raw = args
+                .opt("--type")
+                .or_else(|| args.pos(1))
+                .ok_or("缺少 --type 属性类型")?;
+            let ty: PropertyType = type_raw.parse().map_err(|e: String| e)?;
+            let mut prop = IssueProperty::new(
+                teamai_core::ids::WorkspaceId::new(),
+                name,
+                ty,
+            );
+            if let Some(description) = args.opt("--desc").or_else(|| args.opt("--description")) {
+                prop.description = description;
+            }
+            if let Some(icon) = args.opt("--icon") {
+                prop.icon = icon;
+            }
+            let options = parse_property_options(&args)?;
+            if !options.is_empty() {
+                prop.config = PropertyConfig { options };
+            }
+            let prop = ctx.create_property(prop)?;
+            println!(
+                "{}  {}  {}",
+                prop.id,
+                prop.name,
+                prop.property_type.as_str()
+            );
+            Ok(())
+        }
+        "edit" | "update" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai property edit <属性id|名字> [--name 新名字] [--desc 说明] [--icon 图标] [--option Name[#color] ...]")?;
+            let existing = backend::find_property(ctx, &key)?;
+            let mut prop = existing.clone();
+            let mut changed = false;
+            if let Some(name) = args.opt("--name") {
+                prop.name = name;
+                changed = true;
+            }
+            if let Some(description) = args.opt("--desc").or_else(|| args.opt("--description")) {
+                prop.description = description;
+                changed = true;
+            }
+            if let Some(icon) = args.opt("--icon") {
+                prop.icon = icon;
+                changed = true;
+            }
+            if let Some(type_raw) = args.opt("--type") {
+                let ty: PropertyType = type_raw.parse().map_err(|e: String| e)?;
+                if ty != prop.property_type {
+                    return Err("自定义属性的类型不可修改".into());
+                }
+            }
+            let options = parse_property_options(&args)?;
+            if !options.is_empty() {
+                prop.config = PropertyConfig { options };
+                changed = true;
+            }
+            if !changed {
+                return Err("至少提供 --name / --desc / --icon / --option 之一".into());
+            }
+            let prop = ctx.update_property(prop)?;
+            print_property(&prop);
+            Ok(())
+        }
+        "archive" | "unarchive" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai property archive|unarchive <属性id|名字>")?;
+            let prop = backend::find_property(ctx, &key)?;
+            let archived = sub == "archive";
+            let prop = ctx.set_property_archived(prop.id, archived)?;
+            println!(
+                "{}  {}  {}",
+                prop.id,
+                prop.name,
+                if prop.archived { "已归档" } else { "已取消归档" }
+            );
+            Ok(())
+        }
+        other => Err(format!(
+            "未知子命令：property {other}（ls/show/new/edit/archive/unarchive）"
+        )
+        .into()),
+    }
 }
 
 // ---------------------------------------------------------------- 工作区
@@ -449,6 +810,8 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 Some(raw) => (Some(find_member(ctx, &raw)?.id), false),
                 None => (None, false),
             };
+            let property_filters =
+                resolve_cli_property_filters(ctx, &args.opts("--property"))?;
             let filter = IssueFilter {
                 open_only: args.has("--open"),
                 overdue: args.has("--overdue"),
@@ -490,10 +853,10 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                     None => Vec::new(),
                 },
                 sort: match args.opt("--sort") {
-                    Some(raw) => teamai_store::IssueSort::parse(&raw)
-                        .ok_or_else(|| format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）"))?,
+                    Some(raw) => resolve_cli_issue_sort(ctx, &raw)?,
                     None => teamai_store::IssueSort::Board,
                 },
+                property_filters,
                 offset: match args.opt("--offset") {
                     Some(raw) => raw
                         .parse::<usize>()
@@ -619,6 +982,29 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                     .collect();
                 if !names.is_empty() {
                     println!("标签 {}", names.join("、"));
+                }
+            }
+            if !issue.properties.is_empty()
+                && let Ok(props) = ctx.properties(true)
+            {
+                let members = ctx.members().unwrap_or_default();
+                let mut rows = Vec::new();
+                for prop in &props {
+                    if let Some(value) = issue.properties.get(&prop.id) {
+                        let suffix = if prop.archived { "（已归档）" } else { "" };
+                        rows.push(format!(
+                            "{}{}：{}",
+                            prop.name,
+                            suffix,
+                            property_value_label(prop, value, &members)
+                        ));
+                    }
+                }
+                if !rows.is_empty() {
+                    println!("自定义属性");
+                    for row in rows {
+                        println!("  {row}");
+                    }
                 }
             }
             if let Some(pid) = issue.parent
@@ -1209,6 +1595,100 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 }
             }
             Ok(())
+        }
+        "property" => {
+            let pargs = Args::new(if raw.len() > 1 { &raw[1..] } else { &[] });
+            let action = pargs.pos(0).unwrap_or_else(|| "ls".into());
+            match action.as_str() {
+                "ls" | "list" => {
+                    let key = pargs
+                        .pos(1)
+                        .ok_or("用法：teamai issue property ls <KEY>")?;
+                    let issue = backend::find_issue(ctx, &key)?;
+                    let props = ctx.properties(true)?;
+                    let members = ctx.members().unwrap_or_default();
+                    let mut rows = Vec::new();
+                    for prop in &props {
+                        if let Some(value) = issue.properties.get(&prop.id) {
+                            rows.push(format!(
+                                "{}：{}{}",
+                                prop.name,
+                                property_value_label(prop, value, &members),
+                                if prop.archived { "（已归档）" } else { "" }
+                            ));
+                        }
+                    }
+                    if rows.is_empty() {
+                        println!("（这个任务没有自定义属性值）");
+                    } else {
+                        let lookup = ctx.lookup()?;
+                        println!("{}  自定义属性", lookup.issue_key(&issue));
+                        for row in rows {
+                            println!("  {row}");
+                        }
+                    }
+                    Ok(())
+                }
+                "set" => {
+                    let key = pargs
+                        .pos(1)
+                        .ok_or("用法：teamai issue property set <KEY> --name <属性> --value <值>")?;
+                    let prop_ref = pargs
+                        .opt("--name")
+                        .or_else(|| pargs.pos(2))
+                        .ok_or("缺少属性名（--name）")?;
+                    let value_raw = pargs
+                        .opt("--value")
+                        .or_else(|| pargs.pos(3))
+                        .ok_or("缺少属性值（--value）")?;
+                    let issue = backend::find_issue(ctx, &key)?;
+                    let prop = backend::find_property(ctx, &prop_ref)?;
+                    let value = parse_issue_property_arg(&prop, &value_raw)?;
+                    let updated = ctx.set_issue_property(issue.id, prop.id, value)?;
+                    let value = updated
+                        .properties
+                        .get(&prop.id)
+                        .map(|v| property_value_label(&prop, v, &ctx.members().unwrap_or_default()))
+                        .unwrap_or_default();
+                    let lookup = ctx.lookup()?;
+                    println!(
+                        "{}  {}：{}",
+                        lookup.issue_key(&updated),
+                        prop.name,
+                        value
+                    );
+                    Ok(())
+                }
+                "unset" => {
+                    let key = pargs
+                        .pos(1)
+                        .ok_or("用法：teamai issue property unset <KEY> --name <属性>")?;
+                    let prop_ref = pargs
+                        .opt("--name")
+                        .or_else(|| pargs.pos(2))
+                        .ok_or("缺少属性名（--name）")?;
+                    let issue = backend::find_issue(ctx, &key)?;
+                    let prop = backend::find_property(ctx, &prop_ref)?;
+                    let updated = ctx.clear_issue_property(issue.id, prop.id)?;
+                    let lookup = ctx.lookup()?;
+                    let state = if updated.properties.contains_key(&prop.id) {
+                        "仍存在"
+                    } else {
+                        "已清除"
+                    };
+                    println!(
+                        "{}  {} {}",
+                        lookup.issue_key(&updated),
+                        prop.name,
+                        state
+                    );
+                    Ok(())
+                }
+                other => Err(format!(
+                    "未知子命令：issue property {other}（ls/set/unset）"
+                )
+                .into()),
+            }
         }
         other => Err(format!("未知子命令：issue {other}").into()),
     }
@@ -3356,7 +3836,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
-  issue ls [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--sort board|priority|due|created|updated] [--limit N] [--offset N]
+  issue ls [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--property 属性=值] [--sort board|priority|due|created|updated|property:<属性>] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
   issue move <KEY> <列名|类别|状态id>
@@ -3376,6 +3856,9 @@ fn print_help() {
   issue rel-add <KEY> <目标KEY> [--kind blocks|blocked_by|relates|duplicates]
   issue rels <KEY> | issue rel-rm <KEY> <目标KEY> [--kind ...] | issue blockers <KEY>
   issue label-add <KEY> <标签id|名字> | issue label-rm <KEY> <标签id|名字>
+  issue property ls <KEY>              查看任务自定义属性值
+  issue property set <KEY> --name <属性> --value <值>
+  issue property unset <KEY> --name <属性>
   issue parent <KEY> <父KEY|none> | issue subtasks <KEY>
   issue project <KEY> <项目短码|名字|编号|none>
   search <关键词> [--kind issues,docs,chat,comments,projects,agents,skills] [--limit N]   全局搜索
@@ -3414,6 +3897,10 @@ fn print_help() {
   channel ls [--enabled|--disabled] [--kind slack|feishu|dingtalk|wecom|telegram|wechat|webhook] | channel edit <渠道id|名字> [--name] [--kind] [--room] [--enable|--disable]
   channel notify <渠道id|名字> <正文...> | channel rm <渠道id|名字>
   label new <名字> [--color #fff] | label ls | label edit <名字|id> [--name N] [--color C] | label rm <名字|id>
+  property ls [--include-archived] | property show <名字|id>
+  property new <名字> --type <类型> [--desc 说明] [--icon 图标] [--option Name[#color] ...]
+  property edit <名字|id> [--name N] [--desc 说明] [--icon 图标] [--option Name[#color] ...]
+  property archive|unarchive <名字|id>   归档不删除历史值；单选/多选选项按名字保留编号
   skill new <名字> --body <正文> | skill ls [--source local|repo] [--enabled|--disabled] | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
   skill enable|disable <名字|id> | skill rm <名字|id> | skill sync
   squad new <名字> [--desc 描述] [--leader 成员]

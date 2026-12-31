@@ -198,6 +198,15 @@ fn 工具清单覆盖读写与排障() {
         "teamai_label_create",
         "teamai_label_update",
         "teamai_label_delete",
+        "teamai_property_list",
+        "teamai_property_get",
+        "teamai_property_create",
+        "teamai_property_update",
+        "teamai_property_archive",
+        "teamai_property_unarchive",
+        "teamai_issue_property_list",
+        "teamai_issue_property_set",
+        "teamai_issue_property_unset",
         "teamai_skill_list",
         "teamai_skill_create",
         "teamai_skill_update",
@@ -3204,4 +3213,175 @@ fn 任务列表支持按父任务筛选工具() {
     assert_eq!(bad_state["isError"], true);
     let bad = call(&server, "teamai_issue_list", json!({"parent": "不存在"}));
     assert_eq!(bad["isError"], true);
+}
+
+#[test]
+fn 自定义属性工具与任务筛选排序() {
+    let (_team, server) = fixture("properties");
+
+    let created = call(
+        &server,
+        "teamai_property_create",
+        json!({
+            "name": "Severity",
+            "type": "select",
+            "description": "级别",
+            "options": [
+                {"name": "Critical", "color": "#ff0000"},
+                {"name": "Major"}
+            ]
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let severity: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(severity["type"], "select");
+    assert_eq!(severity["config"]["options"][0]["name"], "Critical");
+    assert_eq!(severity["config"]["options"][1]["color"], "#6b7280");
+
+    let invalid = call(
+        &server,
+        "teamai_property_create",
+        json!({"name": "Empty", "type": "select"}),
+    );
+    assert_eq!(invalid["isError"], true);
+
+    let score = call(
+        &server,
+        "teamai_property_create",
+        json!({"name": "Score", "type": "number"}),
+    );
+    assert_eq!(score["isError"], false, "{}", text_of(&score));
+
+    for (title, severity_value, score_value) in [
+        ("任务一", "Critical", 9),
+        ("任务二", "Major", 3),
+    ] {
+        let created = call(
+            &server,
+            "teamai_issue_create",
+            json!({
+                "title": title,
+                "properties": {"Severity": severity_value, "Score": score_value}
+            }),
+        );
+        assert_eq!(created["isError"], false, "{}", text_of(&created));
+        let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+        assert_eq!(created["property_count"], 2);
+    }
+
+    let detail = call(&server, "teamai_issue_get", json!({"key": "MAIN-1"}));
+    let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert_eq!(detail["properties"]["Severity"], "Critical");
+    assert_eq!(detail["properties"]["Score"], 9);
+
+    let listed = call(
+        &server,
+        "teamai_issue_list",
+        json!({"properties": {"Severity": ["Major"]}}),
+    );
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["issues"][0]["title"], "任务二");
+    assert_eq!(listed["issues"][0]["properties"]["Severity"], "Major");
+
+    let filtered = call(
+        &server,
+        "teamai_issue_list",
+        json!({"properties": r#"{"Score":[{"op":"gte","value":"5"}]}"#}),
+    );
+    let filtered: Value = serde_json::from_str(&text_of(&filtered)).unwrap();
+    assert_eq!(filtered["count"], 1);
+    assert_eq!(filtered["issues"][0]["title"], "任务一");
+
+    let sorted = call(
+        &server,
+        "teamai_issue_list",
+        json!({"sort": "property:Score"}),
+    );
+    let sorted: Value = serde_json::from_str(&text_of(&sorted)).unwrap();
+    assert_eq!(sorted["issues"][0]["title"], "任务二");
+    assert_eq!(sorted["issues"][1]["title"], "任务一");
+
+    let unset = call(
+        &server,
+        "teamai_issue_property_unset",
+        json!({"key": "MAIN-2", "property": "Severity"}),
+    );
+    assert_eq!(unset["isError"], false, "{}", text_of(&unset));
+    let unset: Value = serde_json::from_str(&text_of(&unset)).unwrap();
+    assert_eq!(unset["cleared"], true);
+
+    let set = call(
+        &server,
+        "teamai_issue_property_set",
+        json!({"key": "MAIN-1", "property": "Score", "value": "12"}),
+    );
+    assert_eq!(set["isError"], false, "{}", text_of(&set));
+    let set: Value = serde_json::from_str(&text_of(&set)).unwrap();
+    assert_eq!(set["value"], 12.0);
+
+    let values = call(
+        &server,
+        "teamai_issue_property_list",
+        json!({"key": "MAIN-1"}),
+    );
+    let values: Value = serde_json::from_str(&text_of(&values)).unwrap();
+    assert_eq!(values["count"], 2);
+    let severity_row = values["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["property"] == "Severity")
+        .unwrap();
+    assert_eq!(severity_row["value"], "Critical");
+    assert!(severity_row["raw_value"].as_str().unwrap().starts_with("opt_"));
+
+    let archived = call(
+        &server,
+        "teamai_property_archive",
+        json!({"property": "Severity"}),
+    );
+    assert_eq!(archived["isError"], false, "{}", text_of(&archived));
+    let archived: Value = serde_json::from_str(&text_of(&archived)).unwrap();
+    assert_eq!(archived["archived"], true);
+
+    let active = call(&server, "teamai_property_list", json!({}));
+    let active: Value = serde_json::from_str(&text_of(&active)).unwrap();
+    assert_eq!(active["count"], 1);
+    let all = call(
+        &server,
+        "teamai_property_list",
+        json!({"include_archived": true}),
+    );
+    let all: Value = serde_json::from_str(&text_of(&all)).unwrap();
+    assert_eq!(all["count"], 2);
+
+    let rejected = call(
+        &server,
+        "teamai_issue_property_set",
+        json!({"key": "MAIN-2", "property": "Severity", "value": "Critical"}),
+    );
+    assert_eq!(rejected["isError"], true);
+
+    let updated = call(
+        &server,
+        "teamai_property_update",
+        json!({
+            "property": "Score",
+            "description": "分数",
+            "options": []
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["description"], "分数");
+
+    let unarchived = call(
+        &server,
+        "teamai_property_unarchive",
+        json!({"property": "Severity"}),
+    );
+    assert_eq!(unarchived["isError"], false, "{}", text_of(&unarchived));
+    let unarchived: Value = serde_json::from_str(&text_of(&unarchived)).unwrap();
+    assert_eq!(unarchived["archived"], false);
 }

@@ -46,6 +46,7 @@ mod lease;
 mod member;
 mod notify;
 mod permission;
+mod property;
 mod project_access;
 mod pr_webhook;
 mod relation;
@@ -70,6 +71,9 @@ pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;
 pub use permission::{PermissionBroker, PendingPermission};
+pub use property::{
+    merge_property_cli_filters, parse_property_cli_filter, resolve_property_filters,
+};
 
 #[derive(Debug, Error)]
 pub enum ServiceError {

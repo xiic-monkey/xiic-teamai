@@ -26,11 +26,15 @@ use teamai_core::integration::{ChannelKind, IntegrationKind, PullRequestStatus};
 use teamai_core::issue::{Comment, Issue, IssuePriority};
 use teamai_core::org::{Member, Role};
 use teamai_core::project::{AccessLevel, DocSource};
+use teamai_core::property::PropertyType;
 use teamai_core::workflow::StateCategory;
 use teamai_service::PendingPermission;
 
 use crate::ui::{self, Palette};
-use crate::{CardDrag, DetailTab, DragGhost, ManageKind, SettingsTab, View, Workbench};
+use crate::{
+    CardDrag, DetailTab, DragGhost, ManageKind, SettingsTab, View, Workbench,
+    property_filter_matches,
+};
 
 // ---------------------------------------------------------------- 小工具
 
@@ -137,6 +141,8 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Doc => "doc",
         ManageKind::State => "state",
         ManageKind::Label => "label",
+        ManageKind::Property => "property",
+        ManageKind::PropertyValue => "property-value",
         ManageKind::Skill => "skill",
         ManageKind::Squad => "squad",
         ManageKind::Autopilot => "autopilot",
@@ -859,16 +865,70 @@ impl Workbench {
                 groups.push(self.side_group(p, "视图", view_rows, cx));
 
                 let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();
-                for (label, sort) in [
-                    ("看板顺序", teamai_store::IssueSort::Board),
-                    ("优先级", teamai_store::IssueSort::Priority),
-                    ("截止日期", teamai_store::IssueSort::Due),
-                    ("最近创建", teamai_store::IssueSort::Created),
-                    ("最近更新", teamai_store::IssueSort::Updated),
-                ] {
-                    sort_rows.push(self.sort_row(p, label, sort, cx));
+                let mut sort_choices: Vec<(String, teamai_store::IssueSort)> = vec![
+                    ("看板顺序".into(), teamai_store::IssueSort::Board),
+                    ("优先级".into(), teamai_store::IssueSort::Priority),
+                    ("截止日期".into(), teamai_store::IssueSort::Due),
+                    ("最近创建".into(), teamai_store::IssueSort::Created),
+                    ("最近更新".into(), teamai_store::IssueSort::Updated),
+                ];
+                for prop in self
+                    .properties
+                    .iter()
+                    .filter(|prop| !prop.archived && prop.property_type.is_sortable())
+                {
+                    sort_choices.push((
+                        format!("属性：{}", prop.name),
+                        teamai_store::IssueSort::Property(prop.id),
+                    ));
+                }
+                for (label, sort) in sort_choices {
+                    sort_rows.push(self.sort_row(p, &label, sort, cx));
                 }
                 groups.push(self.side_group(p, "排序", sort_rows, cx));
+
+                let mut property_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for prop in self.properties.iter().filter(|prop| !prop.archived) {
+                    match prop.property_type {
+                        PropertyType::Select | PropertyType::MultiSelect => {
+                            for option in &prop.config.options {
+                                let count = self
+                                    .issues
+                                    .iter()
+                                    .filter(|issue| {
+                                        property_filter_matches(prop, issue, &option.id)
+                                    })
+                                    .count() as i64;
+                                let key =
+                                    format!("prop:{}:{}", prop.id, option.id);
+                                let label = format!("{} · {}", prop.name, option.name);
+                                property_rows.push(self.property_filter_row(
+                                    p, &label, &key, count, cx,
+                                ));
+                            }
+                        }
+                        PropertyType::Checkbox => {
+                            for (token, suffix) in [("true", "是"), ("false", "否")] {
+                                let count = self
+                                    .issues
+                                    .iter()
+                                    .filter(|issue| {
+                                        property_filter_matches(prop, issue, token)
+                                    })
+                                    .count() as i64;
+                                let key = format!("prop:{}:{}", prop.id, token);
+                                let label = format!("{} · {}", prop.name, suffix);
+                                property_rows.push(self.property_filter_row(
+                                    p, &label, &key, count, cx,
+                                ));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !property_rows.is_empty() {
+                    groups.push(self.side_group(p, "属性筛选", property_rows, cx));
+                }
 
                 let mut priority_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 for priority in [
@@ -1305,8 +1365,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let on = self.issue_sort == sort;
+        let sort_key = match sort {
+            teamai_store::IssueSort::Property(id) => format!("property-{}", id),
+            other => other.as_str().to_string(),
+        };
         div()
-            .id(ElementId::from(format!("sort-{}", sort.as_str())))
+            .id(ElementId::from(format!("sort-{}", sort_key)))
             .w_full()
             .flex()
             .items_center()
@@ -1334,6 +1398,55 @@ impl Workbench {
                     .text_sm()
                     .text_color(if on { p.accent } else { p.text_2 })
                     .child(label.to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn property_filter_row(
+        &self,
+        p: &Palette,
+        label: &str,
+        key: &str,
+        count: i64,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let on = self.filters.contains(key);
+        let key = key.to_string();
+        div()
+            .id(ElementId::from(format!("filter-{key}")))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_2))
+            .px(px(ui::SP_2))
+            .py(px(7.))
+            .rounded(px(ui::RADIUS - 4.))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.toggle_filter(&key);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(14.))
+                    .flex()
+                    .items_center()
+                    .child(icon(IconName::Check, p.accent, 13.))
+                    .opacity(if on { 1.0 } else { 0.0 }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(p.text_2)
+                    .child(label.to_string()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if on { p.accent } else { p.text_3 })
+                    .child(count.to_string()),
             )
             .into_any_element()
     }
@@ -1552,6 +1665,64 @@ impl Workbench {
                     .cmp(&a.updated_at)
                     .then_with(|| b.number.cmp(&a.number))
             }),
+            teamai_store::IssueSort::Property(prop_id) => {
+                if let Some(prop) = self.properties.iter().find(|prop| prop.id == prop_id) {
+                    match prop.property_type {
+                        PropertyType::Number => items.sort_by(|a, b| {
+                            let left = a
+                                .properties
+                                .get(&prop_id)
+                                .and_then(serde_json::Value::as_f64);
+                            let right = b
+                                .properties
+                                .get(&prop_id)
+                                .and_then(serde_json::Value::as_f64);
+                            match (left, right) {
+                                (Some(x), Some(y)) => x
+                                    .partial_cmp(&y)
+                                    .unwrap_or(std::cmp::Ordering::Equal),
+                                (Some(_), None) => std::cmp::Ordering::Less,
+                                (None, Some(_)) => std::cmp::Ordering::Greater,
+                                (None, None) => std::cmp::Ordering::Equal,
+                            }
+                        }),
+                        PropertyType::Select => items.sort_by(|a, b| {
+                            let rank = |issue: &Issue| {
+                                issue
+                                    .properties
+                                    .get(&prop_id)
+                                    .and_then(serde_json::Value::as_str)
+                                    .and_then(|id| prop.config.option_index(id))
+                            };
+                            match (rank(a), rank(b)) {
+                                (Some(x), Some(y)) => x.cmp(&y),
+                                (Some(_), None) => std::cmp::Ordering::Less,
+                                (None, Some(_)) => std::cmp::Ordering::Greater,
+                                (None, None) => std::cmp::Ordering::Equal,
+                            }
+                        }),
+                        PropertyType::Date | PropertyType::Text | PropertyType::Url => {
+                            items.sort_by(|a, b| {
+                                let left = a
+                                    .properties
+                                    .get(&prop_id)
+                                    .and_then(serde_json::Value::as_str);
+                                let right = b
+                                    .properties
+                                    .get(&prop_id)
+                                    .and_then(serde_json::Value::as_str);
+                                match (left, right) {
+                                    (Some(x), Some(y)) => x.cmp(y),
+                                    (Some(_), None) => std::cmp::Ordering::Less,
+                                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                                    (None, None) => std::cmp::Ordering::Equal,
+                                }
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
         items
     }
@@ -2419,6 +2590,88 @@ impl Workbench {
                     );
                 }
                 let _ = prio_c;
+                let visible_props: Vec<_> = self
+                    .properties
+                    .iter()
+                    .filter(|prop| {
+                        !prop.archived || issue.properties.contains_key(&prop.id)
+                    })
+                    .cloned()
+                    .collect();
+                if !visible_props.is_empty() {
+                    col = col.child(section_label("自定义属性（点击设置）", p));
+                    for prop in visible_props {
+                        let prop_id = prop.id;
+                        let has_value = issue.properties.contains_key(&prop_id);
+                        let value_text = issue
+                            .properties
+                            .get(&prop_id)
+                            .map(|value| self.property_value_label(&prop, value))
+                            .unwrap_or_else(|| "未设置".to_string());
+                        let archived_note = if prop.archived { "（已归档）" } else { "" };
+                        let edit_area = div()
+                            .id(ElementId::from(format!(
+                                "issue-property-{}-{}",
+                                issue_id, prop_id
+                            )))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_3))
+                            .py(px(3.))
+                            .rounded(px(ui::RADIUS - 4.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.hover))
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.open_manage(
+                                    ManageKind::PropertyValue,
+                                    Some(format!("{}|{}", issue_id, prop_id)),
+                                    cx,
+                                );
+                            }))
+                            .child(
+                                div()
+                                    .w(px(96.))
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .child(format!("{}{}", prop.name, archived_note)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(if has_value {
+                                        p.text_2
+                                    } else {
+                                        p.text_3
+                                    })
+                                    .child(value_text),
+                            );
+                        let mut row = div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .child(edit_area);
+                        if has_value {
+                            row = row.child(
+                                Button::new(ElementId::from(format!(
+                                    "clear-issue-property-{}-{}",
+                                    issue_id, prop_id
+                                )))
+                                .compact()
+                                .label("清除")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.clear_issue_property_ui(issue_id, prop_id);
+                                    cx.notify();
+                                })),
+                            );
+                        }
+                        col = col.child(row);
+                    }
+                }
                 if !self.projects.is_empty() {
                     let issue_id = issue.id;
                     let current = issue.project_id;
@@ -4313,6 +4566,8 @@ impl Workbench {
                 ManageKind::PullRequest => "代码平台",
                 ManageKind::Doc => "标题",
                 ManageKind::State => "状态列名",
+                ManageKind::Property => "属性名",
+                ManageKind::PropertyValue => "值",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
                 ManageKind::Token => "成员",
@@ -4343,6 +4598,7 @@ impl Workbench {
             ManageKind::Doc => ("项目短码", ""),
             ManageKind::State => ("颜色（#RRGGBB）", ""),
             ManageKind::Label => ("颜色", ""),
+            ManageKind::Property => ("类型", ""),
             ManageKind::Relation => ("关系类型", ""),
             ManageKind::PullRequest => ("PR 编号", ""),
             ManageKind::Agent => ("provider", ""),
@@ -4381,6 +4637,7 @@ impl Workbench {
             ManageKind::Autopilot => ("提示词", ""),
             ManageKind::Agent => ("系统提示词", ""),
             ManageKind::Project => ("项目描述", ""),
+            ManageKind::Property => ("属性说明（可选）", ""),
             _ => ("", ""),
         };
         if !text_label.is_empty()
@@ -4422,6 +4679,53 @@ impl Workbench {
         }
 
         // 项目：仓库地址 + 默认分支
+        if kind == ManageKind::Property {
+            if let Some(state) = form.extra_a.clone() {
+                body = body.child(field_label("选项（仅单选/多选，Name:#color，逗号分隔）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+            if let Some(state) = form.extra_b.clone() {
+                body = body.child(field_label("图标标识（可选）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+        }
+        if kind == ManageKind::PropertyValue {
+            body = body
+                .child(field_label("属性", p))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(form.prefill.sub.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child("多值用逗号分隔（或 JSON 数组），复选框 true/false，日期 YYYY-MM-DD；选项和成员可填名字"),
+                );
+        }
+
         if kind == ManageKind::Project {
             if let Some(state) = form.extra_a.clone() {
                 body = body.child(field_label("仓库地址（可选）", p)).child(
@@ -5757,6 +6061,41 @@ impl Workbench {
                     cx,
                 ));
             }
+            SettingsTab::Properties => {
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::Property,
+                    self.properties
+                        .iter()
+                        .map(|prop| {
+                            let mut parts = vec![
+                                prop.property_type.label().to_string(),
+                                if prop.archived {
+                                    "已归档".to_string()
+                                } else {
+                                    "启用中".to_string()
+                                },
+                            ];
+                            if prop.property_type.has_options() {
+                                parts.push(format!(
+                                    "{} 个选项",
+                                    prop.config.options.len()
+                                ));
+                            }
+                            if !prop.description.trim().is_empty() {
+                                parts.push(prop.description.clone());
+                            }
+                            parts.push(format!("{} 个任务使用", prop.usage_count));
+                            (
+                                prop.id.to_string(),
+                                prop.name.clone(),
+                                parts.join(" · "),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
+            }
             SettingsTab::Skills => {
                 let skills = self.visible_skills();
                 blocks.push(self.manage_list(
@@ -6628,20 +6967,37 @@ impl Workbench {
                             })),
                     );
             }
-            row = row.child(
-                Button::new(ElementId::from(format!("del-{}", id)))
-                    .compact()
-                    .danger()
-                    .label(if kind == ManageKind::Invite || kind == ManageKind::Token {
-                        "撤销"
-                    } else {
-                        "删除"
-                    })
-                    .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.delete_manage(kind, &del_id);
-                        cx.notify();
-                    })),
-            );
+            if kind == ManageKind::Property {
+                if let Ok(prop_id) =
+                    id.parse::<teamai_core::ids::IssuePropertyId>()
+                {
+                    let archived = detail.contains("已归档");
+                    row = row.child(
+                        Button::new(ElementId::from(format!("archive-{}", id)))
+                            .compact()
+                            .label(if archived { "取消归档" } else { "归档" })
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.set_property_archived_ui(prop_id, !archived);
+                                cx.notify();
+                            })),
+                    );
+                }
+            } else {
+                row = row.child(
+                    Button::new(ElementId::from(format!("del-{}", id)))
+                        .compact()
+                        .danger()
+                        .label(if kind == ManageKind::Invite || kind == ManageKind::Token {
+                            "撤销"
+                        } else {
+                            "删除"
+                        })
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.delete_manage(kind, &del_id);
+                            cx.notify();
+                        })),
+                );
+            }
             list = list.child(row);
         }
 

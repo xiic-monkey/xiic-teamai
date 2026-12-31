@@ -26,6 +26,7 @@ use teamai_core::integration::{
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
+use teamai_core::property::IssueProperty;
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, Team};
@@ -278,6 +279,61 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.labels()?),
             Self::Remote(r) => r.labels(),
+        }
+    }
+
+    pub fn properties(&self, include_archived: bool) -> CliResult<Vec<IssueProperty>> {
+        match self {
+            Self::Local(t) => Ok(t.properties(include_archived)?),
+            Self::Remote(r) => r.properties(include_archived),
+        }
+    }
+
+    pub fn create_property(&self, prop: IssueProperty) -> CliResult<IssueProperty> {
+        match self {
+            Self::Local(t) => Ok(t.create_property(prop)?),
+            Self::Remote(r) => r.create_property(&prop),
+        }
+    }
+
+    pub fn update_property(&self, prop: IssueProperty) -> CliResult<IssueProperty> {
+        match self {
+            Self::Local(t) => Ok(t.update_property(prop)?),
+            Self::Remote(r) => r.update_property(&prop),
+        }
+    }
+
+    pub fn set_property_archived(
+        &self,
+        id: teamai_core::ids::IssuePropertyId,
+        archived: bool,
+    ) -> CliResult<IssueProperty> {
+        match self {
+            Self::Local(t) => Ok(t.set_property_archived(id, archived)?),
+            Self::Remote(r) => r.set_property_archived(id, archived),
+        }
+    }
+
+    pub fn set_issue_property(
+        &self,
+        issue: IssueId,
+        property: teamai_core::ids::IssuePropertyId,
+        value: serde_json::Value,
+    ) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_issue_property(issue, property, value)?),
+            Self::Remote(r) => r.set_issue_property(issue, property, value),
+        }
+    }
+
+    pub fn clear_issue_property(
+        &self,
+        issue: IssueId,
+        property: teamai_core::ids::IssuePropertyId,
+    ) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.clear_issue_property(issue, property)?),
+            Self::Remote(r) => r.clear_issue_property(issue, property),
         }
     }
 
@@ -1620,6 +1676,19 @@ pub fn find_label(ctx: &Ctx, key: &str) -> CliResult<teamai_core::issue::Label> 
         .into_iter()
         .find(|l| l.name == key)
         .ok_or_else(|| format!("找不到标签 {key}").into())
+}
+
+pub fn find_property(ctx: &Ctx, key: &str) -> CliResult<IssueProperty> {
+    let props = ctx.properties(true)?;
+    if let Ok(id) = key.parse::<teamai_core::ids::IssuePropertyId>()
+        && let Some(prop) = props.iter().find(|p| p.id == id)
+    {
+        return Ok(prop.clone());
+    }
+    props
+        .into_iter()
+        .find(|p| p.name.eq_ignore_ascii_case(key))
+        .ok_or_else(|| format!("找不到自定义属性 {key}").into())
 }
 
 pub fn find_skill(ctx: &Ctx, key: &str) -> CliResult<teamai_core::org::Skill> {

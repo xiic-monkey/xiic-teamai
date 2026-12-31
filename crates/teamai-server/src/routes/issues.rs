@@ -61,9 +61,12 @@ pub struct IssueQuery {
     pub updated_after: Option<String>,
     /// 更新时间上限（YYYY-MM-DD 或毫秒时间戳）
     pub updated_before: Option<String>,
+    /// 自定义属性筛选，JSON 对象 `{属性: [值...]}`，例如
+    /// `{"Severity":["Critical"],"Score":[{"op":"gte","value":"3"}]}`
+    pub properties: Option<String>,
     /// 只看没有任何标签的任务
     pub unlabeled: Option<String>,
-    /// 排序：board（默认）/ priority / due / created / updated
+    /// 排序：board（默认）/ priority / due / created / updated / property:<属性名或编号>
     pub sort: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
@@ -167,13 +170,27 @@ impl IssueQuery {
             parse_time_bound(self.updated_after.as_deref(), "updated_after")?;
         filter.updated_before =
             parse_time_bound(self.updated_before.as_deref(), "updated_before")?;
-        filter.unlabeled = flag(self.unlabeled.as_deref());
-        if let Some(raw) = non_empty(&self.sort) {
-            filter.sort = IssueSort::parse(raw).ok_or_else(|| {
+        if let Some(raw) = non_empty(&self.properties) {
+            let value: Value = serde_json::from_str(raw).map_err(|e| {
                 ApiError::bad_request(format!(
-                    "排序方式无效：{raw}（支持 board/priority/due/created/updated）"
+                    "properties 必须是 JSON 对象 {{属性: [值...]}}：{e}"
                 ))
             })?;
+            let team = team.ok_or_else(|| {
+                ApiError::bad_request("解析属性筛选需要工作区上下文")
+            })?;
+            filter.property_filters = team.property_filters_from_json(&value)?;
+        }
+        filter.unlabeled = flag(self.unlabeled.as_deref());
+        if let Some(raw) = non_empty(&self.sort) {
+            filter.sort = match team {
+                Some(team) => team.resolve_issue_sort(raw)?,
+                None => IssueSort::parse(raw).ok_or_else(|| {
+                    ApiError::bad_request(format!(
+                        "排序方式无效：{raw}（支持 board/priority/due/created/updated）"
+                    ))
+                })?,
+            };
         }
         filter.limit = self.limit;
         if let Some(offset) = self.offset {

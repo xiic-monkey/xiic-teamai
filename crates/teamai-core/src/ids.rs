@@ -100,6 +100,7 @@ newtype_id!(DocId, "doc_", "项目文档");
 newtype_id!(StateId, "sts_", "工作流状态列");
 newtype_id!(IssueId, "iss_", "任务");
 newtype_id!(LabelId, "lbl_", "标签");
+newtype_id!(IssuePropertyId, "prp_", "任务自定义属性");
 newtype_id!(CommentId, "cmt_", "评论");
 newtype_id!(ActivityId, "act_", "活动记录");
 newtype_id!(SquadId, "sqd_", "小队");

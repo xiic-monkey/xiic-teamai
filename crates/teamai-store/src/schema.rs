@@ -506,3 +506,27 @@ ALTER TABLE agents ADD COLUMN thinking_level TEXT;
 pub const V14: &str = r#"
 ALTER TABLE agents ADD COLUMN mcp_config TEXT;
 "#;
+
+/// v15：工作区自定义属性定义 + 任务上的属性值袋。
+pub const V15: &str = r#"
+CREATE TABLE issue_properties (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    property_type TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    icon         TEXT NOT NULL DEFAULT '',
+    config       TEXT NOT NULL DEFAULT '{}',
+    position     REAL NOT NULL DEFAULT 0,
+    archived     INTEGER NOT NULL DEFAULT 0,
+    archived_at  INTEGER,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX idx_issue_properties_ws_name
+    ON issue_properties(workspace_id, name COLLATE NOCASE);
+CREATE INDEX idx_issue_properties_ws_pos
+    ON issue_properties(workspace_id, position, created_at);
+
+ALTER TABLE issues ADD COLUMN properties TEXT NOT NULL DEFAULT '{}';
+"#;

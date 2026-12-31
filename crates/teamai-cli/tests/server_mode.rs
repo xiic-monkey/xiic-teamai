@@ -337,6 +337,78 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "label-rm", "1", "紧急"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
     take(backend, &["label", "rm", label_id.as_str()], &mut runs, &mut ids);
+    // 自定义属性：定义、任务值、筛选与归档
+    take(
+        backend,
+        &[
+            "property",
+            "new",
+            "严重度",
+            "--type",
+            "select",
+            "--option",
+            "Critical",
+            "--option",
+            "Major",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["property", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "issue",
+            "property",
+            "set",
+            "1",
+            "--name",
+            "严重度",
+            "--value",
+            "Critical",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "property", "ls", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "ls", "--property", "严重度=Critical"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "issue",
+            "property",
+            "unset",
+            "1",
+            "--name",
+            "严重度",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(backend, &["property", "new", "备注", "--type", "text"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["property", "edit", "备注", "--desc", "补充说明"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["property", "ls"], &mut runs, &mut ids);
+    take(backend, &["property", "archive", "备注"], &mut runs, &mut ids);
+    take(backend, &["property", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["property", "ls", "--include-archived"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["property", "unarchive", "备注"], &mut runs, &mut ids);
     take(backend, &["skill", "new", "写码", "--body", "只用 Rust"], &mut runs, &mut ids);
     take(backend, &["skill", "ls"], &mut runs, &mut ids);
     take(backend, &["skill", "ls", "--source", "local"], &mut runs, &mut ids);

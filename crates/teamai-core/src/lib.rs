@@ -27,6 +27,7 @@ pub mod integration;
 pub mod issue;
 pub mod org;
 pub mod project;
+pub mod property;
 pub mod provider;
 pub mod time;
 pub mod usage;
@@ -51,5 +52,9 @@ pub use issue::{
 };
 pub use org::{Invitation, Member, MemberKind, Role, Skill, SkillContext, Squad, Workspace};
 pub use project::{Project, ProjectDoc, VcsProvider};
+pub use property::{
+    IssueProperty, PropertyConfig, PropertyFilter, PropertyFilterOp, PropertyFilterValue,
+    PropertyOption, PropertyType,
+};
 pub use provider::{ModelInfo, ProviderInfo, ProviderProtocol, ThinkingLevelInfo};
 pub use workflow::{StateCategory, WorkflowState};

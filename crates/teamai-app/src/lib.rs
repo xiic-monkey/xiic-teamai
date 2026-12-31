@@ -32,6 +32,9 @@ use teamai_core::org::{
     AgentAccess, Invitation, Member, MemberToken, Role, Skill, SkillSource, Squad, Workspace,
 };
 use teamai_core::project::{AccessLevel, DocSource, Project, ProjectAccess, ProjectDoc};
+use teamai_core::property::{
+    DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
+};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::{NewIssue, PendingPermission, Team};
@@ -106,6 +109,7 @@ pub enum SettingsTab {
     Projects,
     Docs,
     Labels,
+    Properties,
     Skills,
     Squads,
     Autopilots,
@@ -123,6 +127,7 @@ impl SettingsTab {
             Self::Projects => "项目",
             Self::Docs => "项目文档",
             Self::Labels => "标签",
+            Self::Properties => "属性",
             Self::Skills => "技能",
             Self::Squads => "小队",
             Self::Autopilots => "Autopilot",
@@ -133,7 +138,7 @@ impl SettingsTab {
     }
 
     /// 侧边栏里按这个顺序排。
-    pub(crate) fn all() -> [SettingsTab; 12] {
+    pub(crate) fn all() -> [SettingsTab; 13] {
         [
             Self::General,
             Self::Usage,
@@ -141,6 +146,7 @@ impl SettingsTab {
             Self::Projects,
             Self::Docs,
             Self::Labels,
+            Self::Properties,
             Self::Skills,
             Self::Squads,
             Self::Autopilots,
@@ -168,6 +174,8 @@ pub enum ManageKind {
     Doc,
     State,
     Label,
+    Property,
+    PropertyValue,
     Skill,
     Squad,
     Autopilot,
@@ -194,6 +202,8 @@ impl ManageKind {
             Self::Doc => "文档",
             Self::State => "状态列",
             Self::Label => "标签",
+            Self::Property => "自定义属性",
+            Self::PropertyValue => "属性值",
             Self::Skill => "技能",
             Self::Squad => "小队",
             Self::Autopilot => "Autopilot",
@@ -221,6 +231,8 @@ impl ManageKind {
             Self::Doc => "新建文档",
             Self::State => "编辑状态列",
             Self::Label => "新建标签",
+            Self::Property => "新建属性",
+            Self::PropertyValue => "设置属性值",
             Self::Skill => "新建技能",
             Self::Squad => "新建小队",
             Self::Autopilot => "新建 Autopilot",
@@ -362,6 +374,8 @@ pub struct Workbench {
     // ---- 工作区配置（设置页要展示与修改的对象）
     pub(crate) members: Vec<Member>,
     pub(crate) labels: Vec<Label>,
+    /// 工作区自定义属性定义（含已归档，旧任务值仍可显示）。
+    pub(crate) properties: Vec<IssueProperty>,
     pub(crate) skills: Vec<Skill>,
     pub(crate) squads: Vec<Squad>,
     /// 每个小队的成员编号（随 reload 刷新，详情与设置页共用）。
@@ -543,6 +557,7 @@ impl Workbench {
             thread_counts: std::collections::HashMap::new(),
             members: Vec::new(),
             labels: Vec::new(),
+            properties: Vec::new(),
             skills: Vec::new(),
             squads: Vec::new(),
             squad_members: std::collections::HashMap::new(),
@@ -609,6 +624,7 @@ impl Workbench {
         // 设置页要展示的对象
         self.members = self.team.members().unwrap_or_default();
         self.labels = self.team.labels().unwrap_or_default();
+        self.properties = self.team.properties(true).unwrap_or_default();
         self.skills = self.team.skills().unwrap_or_default();
         self.squads = self.team.squads().unwrap_or_default();
         self.squad_members = self
@@ -1019,6 +1035,14 @@ impl Workbench {
             ),
             ManageKind::State => ("状态列名", "颜色（#RRGGBB）", "", "", ""),
             ManageKind::Label => ("标签名", "#8b8f96", "", "", ""),
+            ManageKind::Property => (
+                "属性名",
+                "类型（text/number/select/multi_select/date/checkbox/url/actor/multi_actor/multi_text/multi_url）",
+                "属性说明（可选）",
+                "选项（仅单选/多选）：Name:#color, Name2",
+                "图标标识（可选）",
+            ),
+            ManageKind::PropertyValue => ("属性值", "", "", "", ""),
             ManageKind::Skill => ("技能名", "", "这段内容会进 Agent 的提示词", "", ""),
             ManageKind::Squad => ("小队名", "小队描述", "", "", ""),
             ManageKind::Autopilot => (
@@ -1675,6 +1699,46 @@ impl Workbench {
         self.reload();
     }
 
+    /// 清除任务上的一个自定义属性值。
+    pub(crate) fn clear_issue_property_ui(
+        &mut self,
+        issue_id: IssueId,
+        property_id: teamai_core::ids::IssuePropertyId,
+    ) {
+        let name = self
+            .properties
+            .iter()
+            .find(|prop| prop.id == property_id)
+            .map(|prop| prop.name.clone())
+            .unwrap_or_default();
+        match self.team.clear_issue_property(issue_id, property_id) {
+            Ok(issue) => self.say(format!(
+                "{} 已清除属性「{}」",
+                self.issue_key(&issue),
+                name
+            )),
+            Err(e) => self.say(format!("清除属性值失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 归档或取消归档一个自定义属性定义。
+    pub(crate) fn set_property_archived_ui(
+        &mut self,
+        id: teamai_core::ids::IssuePropertyId,
+        archived: bool,
+    ) {
+        match self.team.set_property_archived(id, archived) {
+            Ok(prop) => self.say(format!(
+                "{} 已{}",
+                prop.name,
+                if prop.archived { "归档" } else { "取消归档" }
+            )),
+            Err(e) => self.say(format!("归档属性失败：{e}")),
+        }
+        self.reload();
+    }
+
     /// 删除任务：详情按钮第一次点击只进入确认态，第二次才真正删除。
     pub(crate) fn delete_issue_ui(&mut self, issue_id: IssueId, cx: &mut Context<Self>) {
         if self.confirm_delete != Some(issue_id) {
@@ -2184,6 +2248,43 @@ impl Workbench {
                     None => ManagePrefill::default(),
                 }
             }
+            (ManageKind::Property, Some(id)) => {
+                match self
+                    .properties
+                    .iter()
+                    .find(|prop| prop.id.to_string() == *id)
+                {
+                    Some(prop) => ManagePrefill {
+                        name: prop.name.clone(),
+                        sub: prop.property_type.as_str().to_string(),
+                        text: prop.description.clone(),
+                        extra_a: format_property_options_input(&prop.config.options),
+                        extra_b: prop.icon.clone(),
+                        ..Default::default()
+                    },
+                    None => ManagePrefill::default(),
+                }
+            }
+            (ManageKind::PropertyValue, Some(id)) => {
+                let prefill = id.split_once('|').and_then(|(issue_raw, prop_raw)| {
+                    let issue_id: IssueId = issue_raw.parse().ok()?;
+                    let prop_id: teamai_core::ids::IssuePropertyId = prop_raw.parse().ok()?;
+                    let issue = self.issues.iter().find(|i| i.id == issue_id)?;
+                    let prop = self.properties.iter().find(|p| p.id == prop_id)?;
+                    Some(ManagePrefill {
+                        name: issue
+                            .properties
+                            .get(&prop.id)
+                            .map(|value| {
+                                property_value_to_input(prop, value, &self.members)
+                            })
+                            .unwrap_or_default(),
+                        sub: prop.name.clone(),
+                        ..Default::default()
+                    })
+                });
+                prefill.unwrap_or_default()
+            }
             (ManageKind::Skill, Some(id)) => {
                 let s = self.skills.iter().find(|s| s.id.to_string() == *id).cloned();
                 match s {
@@ -2419,7 +2520,11 @@ impl Workbench {
         let extra_d = extra_d.trim().to_string();
 
         if name.is_empty() {
-            self.say("名字不能为空");
+            self.say(if form.kind == ManageKind::PropertyValue {
+                "属性值不能为空（要清空请用属性行的清除按钮）"
+            } else {
+                "名字不能为空"
+            });
             cx.notify();
             return;
         }
@@ -2445,6 +2550,10 @@ impl Workbench {
             ManageKind::Doc => self.save_project_doc(&form, &name, &sub, &text),
             ManageKind::State => self.save_state(&form, &name, &sub),
             ManageKind::Label => self.save_label(&form, &name, &sub),
+            ManageKind::Property => {
+                self.save_property(&form, &name, &sub, &text, &extra_a, &extra_b)
+            }
+            ManageKind::PropertyValue => self.save_property_value(&form, &name),
             ManageKind::Skill => self.save_skill(&form, &name, &text),
             ManageKind::Squad => self.save_squad(&form, &name, &sub),
             ManageKind::Autopilot => {
@@ -3169,6 +3278,105 @@ impl Workbench {
         }
     }
 
+    fn save_property(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        type_raw: &str,
+        description: &str,
+        options_raw: &str,
+        icon: &str,
+    ) -> Result<String, String> {
+        let existing = form
+            .target
+            .as_deref()
+            .map(|raw| {
+                raw.parse::<teamai_core::ids::IssuePropertyId>()
+                    .map_err(|_| "属性编号无效".to_string())
+            })
+            .transpose()?
+            .map(|id| {
+                self.properties
+                    .iter()
+                    .find(|prop| prop.id == id)
+                    .cloned()
+                    .ok_or_else(|| "找不到这个自定义属性".to_string())
+            })
+            .transpose()?;
+        let ty = if type_raw.trim().is_empty() {
+            existing
+                .as_ref()
+                .map(|prop| prop.property_type)
+                .ok_or_else(|| "属性类型不能为空".to_string())?
+        } else {
+            type_raw.parse::<PropertyType>().map_err(|e| e.to_string())?
+        };
+        let mut prop = match existing {
+            Some(prop) => {
+                if prop.property_type != ty {
+                    return Err("自定义属性的类型不可修改".to_string());
+                }
+                prop
+            }
+            None => IssueProperty::new(self.team.workspace().id, name, ty),
+        };
+        prop.name = name.to_string();
+        prop.description = description.to_string();
+        prop.icon = icon.to_string();
+        if !options_raw.trim().is_empty() {
+            let options = parse_property_options_input(options_raw)?;
+            prop.config = PropertyConfig { options };
+        } else if form.target.is_none() && !prop.property_type.has_options() {
+            prop.config = PropertyConfig::default();
+        }
+        let saved = if form.target.is_some() {
+            self.team.update_property(prop)
+        } else {
+            self.team.create_property(prop)
+        }
+        .map_err(|e| format!("保存失败：{e}"))?;
+        Ok(format!(
+            "自定义属性已保存：{}（{}）",
+            saved.name,
+            saved.property_type.label()
+        ))
+    }
+
+    fn save_property_value(
+        &self,
+        form: &ManageForm,
+        value_raw: &str,
+    ) -> Result<String, String> {
+        let target = form
+            .target
+            .as_deref()
+            .and_then(|raw| raw.split_once('|'))
+            .ok_or_else(|| "缺少任务或属性编号".to_string())?;
+        let issue_id: IssueId = target
+            .0
+            .parse()
+            .map_err(|_| "任务编号无效".to_string())?;
+        let property_id: teamai_core::ids::IssuePropertyId = target
+            .1
+            .parse()
+            .map_err(|_| "属性编号无效".to_string())?;
+        let prop = self
+            .properties
+            .iter()
+            .find(|prop| prop.id == property_id)
+            .ok_or_else(|| "找不到这个自定义属性".to_string())?;
+        let value = parse_property_value_input(prop, value_raw, &self.members)?;
+        let issue = self
+            .team
+            .set_issue_property(issue_id, property_id, value)
+            .map_err(|e| format!("保存属性值失败：{e}"))?;
+        Ok(format!(
+            "{} 已设置属性「{}」",
+            self.issue_key(&issue),
+            prop.name
+        ))
+    }
+
     fn save_skill(&self, form: &ManageForm, name: &str, body: &str) -> Result<String, String> {
         match &form.target {
             Some(id) => {
@@ -3424,6 +3632,8 @@ impl Workbench {
                 Ok(id) => self.team.delete_label(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),
             },
+            ManageKind::Property => Err("自定义属性只能在设置页归档或取消归档".into()),
+            ManageKind::PropertyValue => Err("属性值请在任务详情中清除".into()),
             ManageKind::Skill => match id.parse::<teamai_core::ids::SkillId>() {
                 Ok(id) => self.team.delete_skill(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),
@@ -3506,6 +3716,15 @@ impl Workbench {
             .into_iter()
             .find(|m| m.id == id)
             .map(|m| m.name)
+    }
+
+    /// 自定义属性值的可读展示。
+    pub(crate) fn property_value_label(
+        &self,
+        prop: &IssueProperty,
+        value: &serde_json::Value,
+    ) -> String {
+        property_value_label(prop, value, &self.members)
     }
 
     /// 智能体显示名。
@@ -3695,6 +3914,30 @@ impl Workbench {
                 if issue.estimate.is_some() {
                     return false;
                 }
+            }
+        }
+        let mut prop_filters: std::collections::HashMap<&str, Vec<&str>> =
+            std::collections::HashMap::new();
+        for filter in &self.filters {
+            if let Some(rest) = filter.strip_prefix("prop:")
+                && let Some((property, token)) = rest.split_once(':')
+            {
+                prop_filters.entry(property).or_default().push(token);
+            }
+        }
+        for (property, tokens) in prop_filters {
+            let Some(prop) = self
+                .properties
+                .iter()
+                .find(|prop| prop.id.to_string() == property)
+            else {
+                continue;
+            };
+            if !tokens
+                .iter()
+                .any(|token| property_filter_matches(prop, issue, token))
+            {
+                return false;
             }
         }
         true
@@ -3900,6 +4143,238 @@ impl Workbench {
                 (summary, a.at)
             })
             .collect()
+    }
+}
+
+fn format_property_options_input(options: &[PropertyOption]) -> String {
+    options
+        .iter()
+        .map(|option| format!("{}:{}", option.name, option.color))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn parse_property_options_input(raw: &str) -> Result<Vec<PropertyOption>, String> {
+    let mut options = Vec::new();
+    for part in raw.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+        let (name, color) = if let Some((name, color)) = part.rsplit_once(':') {
+            (
+                name.trim().to_string(),
+                Some(color.trim().to_string()),
+            )
+        } else if let Some((name, color)) = part.rsplit_once('#') {
+            (
+                name.trim().to_string(),
+                Some(format!("#{}", color.trim())),
+            )
+        } else {
+            (part.to_string(), None)
+        };
+        if name.is_empty() {
+            return Err("选项名不能为空".into());
+        }
+        options.push(PropertyOption {
+            id: String::new(),
+            name,
+            color: color
+                .filter(|color| !color.is_empty())
+                .unwrap_or_else(|| DEFAULT_OPTION_COLOR.to_string()),
+        });
+    }
+    Ok(options)
+}
+
+fn property_actor_name(members: &[Member], raw: &str) -> String {
+    let raw = raw.strip_prefix("member:").unwrap_or(raw);
+    if let Ok(id) = raw.parse::<teamai_core::ids::MemberId>()
+        && let Some(member) = members.iter().find(|member| member.id == id)
+    {
+        return member.name.clone();
+    }
+    raw.to_string()
+}
+
+fn property_option_name(prop: &IssueProperty, raw: &str) -> String {
+    prop.config
+        .option(raw)
+        .map(|option| option.name.clone())
+        .unwrap_or_else(|| raw.to_string())
+}
+
+fn property_value_to_input(
+    prop: &IssueProperty,
+    value: &serde_json::Value,
+    members: &[Member],
+) -> String {
+    match prop.property_type {
+        PropertyType::Select => value
+            .as_str()
+            .map(|raw| property_option_name(prop, raw))
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiSelect => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|raw| property_option_name(prop, raw))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::Actor => value
+            .as_str()
+            .map(|raw| property_actor_name(members, raw))
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiActor => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|raw| property_actor_name(members, raw))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiText | PropertyType::MultiUrl => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::Checkbox => match value.as_bool() {
+            Some(value) => value.to_string(),
+            None => value.to_string(),
+        },
+        PropertyType::Text
+        | PropertyType::Number
+        | PropertyType::Date
+        | PropertyType::Url => value
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| value.to_string()),
+    }
+}
+
+fn property_value_label(
+    prop: &IssueProperty,
+    value: &serde_json::Value,
+    members: &[Member],
+) -> String {
+    match prop.property_type {
+        PropertyType::MultiSelect => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|raw| property_option_name(prop, raw))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiActor => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(|raw| property_actor_name(members, raw))
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::MultiText | PropertyType::MultiUrl => value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("、")
+            })
+            .unwrap_or_else(|| value.to_string()),
+        PropertyType::Checkbox => match value.as_bool() {
+            Some(true) => "是".into(),
+            Some(false) => "否".into(),
+            None => value.to_string(),
+        },
+        _ => property_value_to_input(prop, value, members),
+    }
+}
+
+fn parse_property_value_input(
+    prop: &IssueProperty,
+    raw: &str,
+    _members: &[Member],
+) -> Result<serde_json::Value, String> {
+    let raw = raw.trim();
+    match prop.property_type {
+        PropertyType::Number => {
+            let number: f64 = raw
+                .parse()
+                .map_err(|_| format!("属性「{}」需要数字：{raw}", prop.name))?;
+            if !number.is_finite() {
+                return Err(format!("属性「{}」需要有限数字：{raw}", prop.name));
+            }
+            Ok(serde_json::json!(number))
+        }
+        PropertyType::Checkbox => {
+            let value = match raw.to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" | "是" => true,
+                "false" | "0" | "no" | "off" | "否" => false,
+                _ => {
+                    return Err(format!(
+                        "属性「{}」需要 true 或 false：{raw}",
+                        prop.name
+                    ));
+                }
+            };
+            Ok(serde_json::Value::Bool(value))
+        }
+        PropertyType::MultiSelect
+        | PropertyType::MultiActor
+        | PropertyType::MultiText
+        | PropertyType::MultiUrl => {
+            if raw.starts_with('[') {
+                let value: serde_json::Value = serde_json::from_str(raw)
+                    .map_err(|e| format!("属性「{}」的数组格式无效：{e}", prop.name))?;
+                Ok(value)
+            } else {
+                Ok(serde_json::Value::Array(
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|part| !part.is_empty())
+                        .map(|part| serde_json::Value::String(part.to_string()))
+                        .collect(),
+                ))
+            }
+        }
+        _ => Ok(serde_json::Value::String(raw.to_string())),
+    }
+}
+
+/// 桌面侧栏的属性筛选匹配：目前为单选、多选和复选框提供选项级开关。
+pub(crate) fn property_filter_matches(prop: &IssueProperty, issue: &Issue, token: &str) -> bool {
+    let Some(value) = issue.properties.get(&prop.id) else {
+        return false;
+    };
+    match prop.property_type {
+        PropertyType::Select => value.as_str() == Some(token),
+        PropertyType::MultiSelect => value.as_array().is_some_and(|items| {
+            items.iter().any(|item| item.as_str() == Some(token))
+        }),
+        PropertyType::Checkbox => token
+            .parse::<bool>()
+            .ok()
+            .zip(value.as_bool())
+            .is_some_and(|(expected, actual)| expected == actual),
+        _ => false,
     }
 }
 

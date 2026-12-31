@@ -6,8 +6,8 @@
 use crate::error::{CoreError, CoreResult};
 use crate::exec::ReviewVerdict;
 use crate::ids::{
-    ActivityId, AutopilotId, CommentId, IssueId, LabelId, MemberId, ProjectId, ReviewId, RunId,
-    SquadId, StateId, WorkspaceId,
+    ActivityId, AutopilotId, CommentId, IssueId, IssuePropertyId, LabelId, MemberId, ProjectId,
+    ReviewId, RunId, SquadId, StateId, WorkspaceId,
 };
 use crate::time::now_ms;
 use crate::workflow::{StateCategory, WorkflowState};
@@ -123,6 +123,9 @@ pub struct Issue {
     /// 内部隐藏任务：用于承载 1:1 私聊的运行，不进入任何任务列表或搜索。
     #[serde(default)]
     pub hidden: bool,
+    /// 自定义属性值；键是工作区属性定义编号，值按定义类型校验。
+    #[serde(default)]
+    pub properties: std::collections::BTreeMap<IssuePropertyId, serde_json::Value>,
 }
 
 impl Issue {
@@ -155,6 +158,7 @@ impl Issue {
             updated_at: now,
             closed_at: None,
             hidden: false,
+            properties: Default::default(),
         }
     }
 
@@ -413,6 +417,12 @@ pub enum ActivityKind {
     ProjectChanged {
         project: Option<ProjectId>,
     },
+    /// 设置或清除了自定义属性值。
+    PropertyChanged {
+        property: IssuePropertyId,
+        name: String,
+        cleared: bool,
+    },
     RunStarted {
         run: RunId,
     },
@@ -452,6 +462,13 @@ impl ActivityKind {
             Self::SquadChanged { squad: None } => "移出了小队".into(),
             Self::ProjectChanged { project: Some(_) } => "变更了项目".into(),
             Self::ProjectChanged { project: None } => "移出了项目".into(),
+            Self::PropertyChanged { name, cleared, .. } => {
+                if *cleared {
+                    format!("清除了属性「{name}」")
+                } else {
+                    format!("更新了属性「{name}」")
+                }
+            }
             Self::RunStarted { .. } => "开始执行".into(),
             Self::RunFinished { ok, .. } => {
                 if *ok {

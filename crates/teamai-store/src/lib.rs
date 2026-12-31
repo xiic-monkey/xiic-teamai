@@ -25,6 +25,7 @@ mod integration_repo;
 mod issue_repo;
 mod org_repo;
 mod project_repo;
+mod property_repo;
 
 pub use issue_repo::{IssueFilter, IssueSort};
 
@@ -171,6 +172,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(schema::V14)?;
             tx.pragma_update(None, "user_version", 14)?;
+            tx.commit()?;
+        }
+        if version < 15 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V15)?;
+            tx.pragma_update(None, "user_version", 15)?;
             tx.commit()?;
         }
         Ok(())

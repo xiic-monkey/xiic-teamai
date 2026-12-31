@@ -3819,3 +3819,228 @@ fn 任务详情能改负责人并清空(cx: &mut TestAppContext) {
     });
     assert_eq!(team.issue(issue.id).unwrap().assignee, None);
 }
+
+#[gpui_kit::test]
+fn 自定义属性可在桌面新建编辑并设置任务值(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let issue_id = vcx.update(|_, cx| wb.read(cx).issues[0].id);
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(ManageKind::Property, None, cx);
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "严重度".into();
+            form.prefill.sub = "select".into();
+            form.prefill.text = "问题级别".into();
+            form.prefill.extra_a = "Critical:#ff0000, Major".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+
+    let prop = team
+        .properties(true)
+        .unwrap()
+        .into_iter()
+        .find(|prop| prop.name == "严重度")
+        .expect("属性应已创建");
+    assert_eq!(prop.config.options.len(), 2);
+    assert_eq!(prop.config.options[0].name, "Critical");
+    assert_eq!(prop.config.options[0].color, "#ff0000");
+    assert_eq!(prop.config.options[1].color, "#6b7280");
+    assert_eq!(prop.description, "问题级别");
+
+    // 重新打开编辑时带出当前类型与选项，改名后选项编号保持不变。
+    let original_option_id = prop.config.options[0].id.clone();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(
+                ManageKind::Property,
+                Some(prop.id.to_string()),
+                cx,
+            );
+            let form = this.manage.as_ref().unwrap();
+            assert_eq!(form.prefill.name, "严重度");
+            assert_eq!(form.prefill.sub, "select");
+            assert_eq!(
+                form.prefill.extra_a,
+                "Critical:#ff0000, Major:#6b7280"
+            );
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.name = "优先级等级".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    let renamed = team
+        .properties(true)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == prop.id)
+        .unwrap();
+    assert_eq!(renamed.name, "优先级等级");
+    assert_eq!(renamed.config.options[0].id, original_option_id);
+
+    // 任务详情设置属性值：表单输入用可读选项名，保存后存选项编号。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(
+                ManageKind::PropertyValue,
+                Some(format!("{}|{}", issue_id, prop.id)),
+                cx,
+            );
+            let form = this.manage.as_mut().unwrap();
+            assert_eq!(form.prefill.sub, "优先级等级");
+            assert_eq!(form.prefill.name, "");
+            form.prefill.name = "Major".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    let stored = team.issue(issue_id).unwrap().properties;
+    let major_id = renamed.config.options[1].id.clone();
+    assert_eq!(stored.get(&prop.id), Some(&serde_json::json!(major_id)));
+
+    // 再次打开时，输入框带出当前选项名而不是内部编号。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_manage(
+                ManageKind::PropertyValue,
+                Some(format!("{}|{}", issue_id, prop.id)),
+                cx,
+            );
+            let form = this.manage.as_ref().unwrap();
+            assert_eq!(form.prefill.name, "Major");
+        });
+    });
+    重画(&mut vcx);
+
+    // 清除与归档。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.clear_issue_property_ui(issue_id, prop.id);
+            cx.notify();
+        });
+    });
+    assert!(team
+        .issue(issue_id)
+        .unwrap()
+        .properties
+        .get(&prop.id)
+        .is_none());
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.set_property_archived_ui(prop.id, true);
+            cx.notify();
+        });
+    });
+    assert!(!team.properties(false).unwrap().iter().any(|p| p.id == prop.id));
+    assert!(team
+        .properties(true)
+        .unwrap()
+        .iter()
+        .any(|p| p.id == prop.id && p.archived));
+}
+
+#[gpui_kit::test]
+fn 看板能按自定义属性排序(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let prop = team
+        .create_property(teamai_core::property::IssueProperty::new(
+            team.workspace().id,
+            "评分",
+            teamai_core::property::PropertyType::Number,
+        ))
+        .unwrap();
+    let low = team.create_issue(NewIssue::new("低分")).unwrap();
+    let high = team.create_issue(NewIssue::new("高分")).unwrap();
+    team.set_issue_property(low.id, prop.id, serde_json::json!(2))
+        .unwrap();
+    team.set_issue_property(high.id, prop.id, serde_json::json!(9))
+        .unwrap();
+    let state_id = low.state_id;
+
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.issue_sort = teamai_store::IssueSort::Property(prop.id);
+            let items = this.board_items(state_id, cx);
+            let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
+            let low_at = titles.iter().position(|t| *t == "低分").unwrap();
+            let high_at = titles.iter().position(|t| *t == "高分").unwrap();
+            assert!(low_at < high_at, "{titles:?}");
+            let missing_at = titles
+                .iter()
+                .position(|t| *t == "写一个测试用例")
+                .unwrap();
+            assert!(high_at < missing_at, "没有值的任务应排在最后：{titles:?}");
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
+fn 看板侧栏能按自定义属性筛选(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let mut prop = teamai_core::property::IssueProperty::new(
+        team.workspace().id,
+        "严重度",
+        teamai_core::property::PropertyType::Select,
+    );
+    prop.config = teamai_core::property::PropertyConfig {
+        options: ["Critical", "Major"]
+            .into_iter()
+            .map(|name| teamai_core::property::PropertyOption {
+                id: String::new(),
+                name: name.into(),
+                color: "#6b7280".into(),
+            })
+            .collect(),
+    };
+    let prop = team.create_property(prop).unwrap();
+    let critical = team.create_issue(NewIssue::new("紧急任务")).unwrap();
+    let major = team.create_issue(NewIssue::new("普通任务")).unwrap();
+    team.set_issue_property(critical.id, prop.id, serde_json::json!("Critical"))
+        .unwrap();
+    team.set_issue_property(major.id, prop.id, serde_json::json!("Major"))
+        .unwrap();
+    重画(&mut vcx);
+    let critical_option = prop.config.options[0].id.clone();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.filters.clear();
+            this.filters
+                .insert(format!("prop:{}:{}", prop.id, critical_option));
+            let visible: Vec<String> = this
+                .issues
+                .iter()
+                .filter(|issue| this.is_visible(issue, cx))
+                .map(|issue| issue.title.clone())
+                .collect();
+            assert_eq!(visible, vec!["紧急任务".to_string()]);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+}

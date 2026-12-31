@@ -5594,3 +5594,336 @@ async fn provider目录接口返回内置31个与协议标记() {
     assert_eq!(qwen["protocol"], "http");
     assert_eq!(qwen["builtin"], true);
 }
+
+#[tokio::test]
+async fn 任务自定义属性接口与筛选排序() {
+    let s = start("properties").await;
+
+    let created = s
+        .post("/api/properties")
+        .json(&json!({
+            "name": "Severity",
+            "type": "select",
+            "description": "优先级等级",
+            "config": {
+                "options": [
+                    {"name": "Critical", "color": "#ff0000"},
+                    {"name": "Major"}
+                ]
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), 201);
+    let severity: Value = created.json().await.unwrap();
+    let severity_id = severity["id"].as_str().unwrap().to_string();
+    assert!(severity_id.starts_with("prp_"));
+    assert_eq!(severity["type"], "select");
+    assert_eq!(severity["config"]["options"][0]["name"], "Critical");
+    assert_eq!(severity["config"]["options"][1]["color"], "#6b7280");
+    assert!(!severity["config"]["options"][0]["id"].as_str().unwrap().is_empty());
+
+    // 同名、保留字段名、未知类型、无选项的单选都拒绝。
+    for body in [
+        json!({"name": "severity", "type": "text"}),
+        json!({"name": "Due Date", "type": "text"}),
+        json!({"name": "Kind", "type": "unknown"}),
+        json!({"name": "Empty", "type": "select", "config": {"options": []}}),
+    ] {
+        let res = s
+            .post("/api/properties")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 400, "{body}");
+    }
+
+    let score: Value = s
+        .post("/api/properties")
+        .json(&json!({"name": "Score", "type": "number"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let score_id = score["id"].as_str().unwrap().to_string();
+    let ready: Value = s
+        .post("/api/properties")
+        .json(&json!({"name": "Ready", "type": "checkbox"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ready_id = ready["id"].as_str().unwrap().to_string();
+
+    let list: Value = s.json_get("/api/properties").await;
+    assert_eq!(list["total"], 3);
+    assert_eq!(list["properties"].as_array().unwrap().len(), 3);
+
+    // 归档后默认目录不可见，include_archived 可读回；归档属性拒绝新值。
+    let archived: Value = s
+        .patch(&format!("/api/properties/{severity_id}"))
+        .json(&json!({"archived": true}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(archived["archived"], true);
+    assert_eq!(s.json_get::<Value>("/api/properties").await["total"], 2);
+    assert_eq!(
+        s.json_get::<Value>("/api/properties?include_archived=true").await["total"],
+        3
+    );
+    let _: Value = s
+        .patch(&format!("/api/properties/{severity_id}"))
+        .json(&json!({"archived": false}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let first: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "任务一"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let first_id = first["id"].as_str().unwrap().to_string();
+    let second: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "任务二"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let second_id = second["id"].as_str().unwrap().to_string();
+
+    // 按选项名写入会规范化成选项编号；非法成员/数字返回 400。
+    let res = s
+        .client
+        .put(format!(
+            "{}/api/issues/{first_id}/properties/{severity_id}",
+            s.base
+        ))
+        .bearer_auth(TOKEN)
+        .json(&json!({"value": "Critical"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let updated: Value = res.json().await.unwrap();
+    let critical_id = severity["config"]["options"][0]["id"].as_str().unwrap();
+    assert_eq!(updated["properties"][&severity_id], critical_id);
+
+    let set_score = |issue: &str, value: Value| {
+        s.client
+            .put(format!(
+                "{}/api/issues/{issue}/properties/{score_id}",
+                s.base
+            ))
+            .bearer_auth(TOKEN)
+            .json(&json!({"value": value}))
+            .send()
+    };
+    assert_eq!(
+        set_score(&first_id, json!("3")).await.unwrap().status(),
+        400
+    );
+    assert_eq!(
+        set_score(&first_id, json!(9)).await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        set_score(&second_id, json!(3)).await.unwrap().status(),
+        200
+    );
+    let res = s
+        .client
+        .put(format!(
+            "{}/api/issues/{second_id}/properties/{severity_id}",
+            s.base
+        ))
+        .bearer_auth(TOKEN)
+        .json(&json!({"value": "Major"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        s.client
+            .put(format!(
+                "{}/api/issues/{second_id}/properties/{ready_id}",
+                s.base
+            ))
+            .bearer_auth(TOKEN)
+            .json(&json!({"value": "not-a-bool"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+
+    // 属性筛选：同属性内 OR、不同属性 AND；数字比较与 __none__。
+    let filtered: Vec<Value> = s
+        .get("/api/issues")
+        .query(&[("properties", json!({"Score": [{"op": "gte", "value": "5"}]}).to_string())])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0]["id"], first_id);
+
+    let filtered: Vec<Value> = s
+        .get("/api/issues")
+        .query(&[(
+            "properties",
+            json!({"Severity": ["Critical", "Major"], "Ready": ["__none__"]}).to_string(),
+        )])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 2);
+
+    let sorted: Vec<Value> = s
+        .get("/api/issues?sort=property:Score")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        sorted.iter().map(|i| i["id"].as_str().unwrap()).collect::<Vec<_>>(),
+        vec![second_id.as_str(), first_id.as_str()]
+    );
+
+    // 不可排序的类型、未知属性、错误配置都返回 400。
+    assert_eq!(
+        s.get("/api/issues?sort=property:Ready")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        s.get("/api/issues?sort=property:Missing")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        s.get("/api/issues")
+            .query(&[("properties", json!({"Score": [{"op": "contains", "value": "1"}]}).to_string())])
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+
+    // 清除属性值。
+    let cleared: Value = s
+        .client
+        .delete(format!(
+            "{}/api/issues/{first_id}/properties/{severity_id}",
+            s.base
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(cleared["properties"].get(&severity_id).is_none());
+    let fetched: Value = s.json_get(&format!("/api/issues/{first_id}")).await;
+    assert!(fetched["properties"].get(&severity_id).is_none());
+
+    // 普通成员不能改属性定义，但可以设置任务属性值。
+    let member = s
+        .team
+        .create_member(
+            "成员",
+            Some("prop-member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let token: Value = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": member.id.to_string(), "name": "property"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let member_token = token["token"].as_str().unwrap();
+    let req = |method: reqwest::Method, path: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {member_token}"))
+    };
+    assert_eq!(
+        req(reqwest::Method::POST, "/api/properties")
+            .json(&json!({"name": "MemberProperty", "type": "text"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        req(
+            reqwest::Method::PUT,
+            &format!("/api/issues/{first_id}/properties/{severity_id}"),
+        )
+        .json(&json!({"value": "Critical"}))
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        200
+    );
+
+    // 超过 20 个启用属性被拒绝（当前已有 3 个）。
+    for index in 3..20 {
+        let res = s
+            .post("/api/properties")
+            .json(&json!({"name": format!("Extra{index}"), "type": "text"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+    }
+    let res = s
+        .post("/api/properties")
+        .json(&json!({"name": "Extra20", "type": "text"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+}

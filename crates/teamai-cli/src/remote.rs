@@ -27,6 +27,7 @@ use teamai_core::integration::{
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
+use teamai_core::property::{IssueProperty, property_filters_json};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
 use teamai_service::NewIssue;
@@ -120,6 +121,15 @@ impl Remote {
 
     async fn delete<T: DeserializeOwned>(&self, path: &str) -> CliResult<T> {
         let res = self.auth(self.client.delete(self.url(path))).send().await?;
+        Self::decode(res).await
+    }
+
+    async fn put<T: DeserializeOwned>(&self, path: &str, body: Value) -> CliResult<T> {
+        let res = self
+            .auth(self.client.put(self.url(path)))
+            .json(&body)
+            .send()
+            .await?;
         Self::decode(res).await
     }
 
@@ -337,6 +347,74 @@ impl Remote {
 
     pub fn labels(&self) -> CliResult<Vec<teamai_core::issue::Label>> {
         self.block(self.get("/api/labels"))
+    }
+
+    pub fn properties(&self, include_archived: bool) -> CliResult<Vec<IssueProperty>> {
+        let fut = async {
+            let payload: Value = self
+                .get(if include_archived {
+                    "/api/properties?include_archived=true&include_usage=false"
+                } else {
+                    "/api/properties?include_archived=false&include_usage=false"
+                })
+                .await?;
+            Ok(serde_json::from_value(payload["properties"].clone())?)
+        };
+        self.block(fut)
+    }
+
+    pub fn create_property(&self, prop: &IssueProperty) -> CliResult<IssueProperty> {
+        let body = json!({
+            "name": prop.name,
+            "type": prop.property_type,
+            "description": prop.description,
+            "icon": prop.icon,
+            "config": prop.config,
+        });
+        self.block(self.post("/api/properties", body))
+    }
+
+    pub fn update_property(&self, prop: &IssueProperty) -> CliResult<IssueProperty> {
+        let body = json!({
+            "name": prop.name,
+            "description": prop.description,
+            "icon": prop.icon,
+            "config": prop.config,
+        });
+        self.block(self.patch(&format!("/api/properties/{}", prop.id), body))
+    }
+
+    pub fn set_property_archived(
+        &self,
+        id: teamai_core::ids::IssuePropertyId,
+        archived: bool,
+    ) -> CliResult<IssueProperty> {
+        self.block(self.patch(
+            &format!("/api/properties/{id}"),
+            json!({"archived": archived}),
+        ))
+    }
+
+    pub fn set_issue_property(
+        &self,
+        issue: IssueId,
+        property: teamai_core::ids::IssuePropertyId,
+        value: Value,
+    ) -> CliResult<Issue> {
+        self.block(self.put(
+            &format!("/api/issues/{issue}/properties/{property}"),
+            json!({"value": value}),
+        ))
+    }
+
+    pub fn clear_issue_property(
+        &self,
+        issue: IssueId,
+        property: teamai_core::ids::IssuePropertyId,
+    ) -> CliResult<Issue> {
+        self.block(self.delete(&format!(
+            "/api/issues/{issue}/properties/{property}"
+        )))
     }
 
     pub fn add_issue_label(
@@ -1035,8 +1113,18 @@ impl Remote {
         if let Some(ts) = filter.updated_before {
             pairs.push(("updated_before".into(), ts.to_string()));
         }
+        if !filter.property_filters.is_empty() {
+            pairs.push((
+                "properties".into(),
+                property_filters_json(&filter.property_filters).to_string(),
+            ));
+        }
         if filter.sort != teamai_store::IssueSort::Board {
-            pairs.push(("sort".into(), filter.sort.as_str().into()));
+            let sort = match filter.sort {
+                teamai_store::IssueSort::Property(id) => format!("property:{id}"),
+                other => other.as_str().to_string(),
+            };
+            pairs.push(("sort".into(), sort));
         }
         if let Some(p) = filter.project_id {
             pairs.push(("project".into(), p.to_string()));

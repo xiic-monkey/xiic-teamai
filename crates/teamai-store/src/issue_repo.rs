@@ -6,17 +6,23 @@ use crate::{
 use rusqlite::params;
 use rusqlite::types::Value;
 use teamai_core::ids::{
-    ActivityId, CommentId, IssueId, LabelId, MemberId, ProjectId, SquadId, StateId, WorkspaceId,
+    ActivityId, CommentId, IssueId, IssuePropertyId, LabelId, MemberId, ProjectId, SquadId,
+    StateId, WorkspaceId,
 };
 use teamai_core::issue::{
     Activity, ActivityKind, Comment, Issue, IssuePriority, IssueRelation, Label, RelationKind,
 };
+use teamai_core::property::{
+    IssueProperty, PropertyFilter, PropertyFilterOp, PropertyFilterValue, PropertyType,
+    format_actor_ref,
+};
 use teamai_core::workflow::{StateCategory, WorkflowState};
+use rusqlite::OptionalExtension;
 
 const STATE_COLS: &str = "id,workspace_id,name,category,position,color";
 const ISSUE_COLS: &str = "i.id,i.workspace_id,i.project_id,i.number,i.title,i.body,i.state_id,\
 i.priority,i.assignee,i.creator,i.parent,i.squad_id,i.position,i.due_at,i.estimate,\
-i.created_at,i.updated_at,i.closed_at,i.hidden";
+i.created_at,i.updated_at,i.closed_at,i.hidden,i.properties";
 const LABEL_COLS: &str = "id,workspace_id,name,color";
 const COMMENT_COLS: &str = "id,issue_id,author,body,created_at,updated_at";
 
@@ -34,6 +40,8 @@ pub enum IssueSort {
     Created,
     /// 最近更新在前
     Updated,
+    /// 按某个自定义属性排序；不可排序的类型降级为看板顺序。
+    Property(IssuePropertyId),
 }
 
 impl IssueSort {
@@ -55,6 +63,14 @@ impl IssueSort {
             Self::Due => "due",
             Self::Created => "created",
             Self::Updated => "updated",
+            Self::Property(_) => "property",
+        }
+    }
+
+    pub fn property_id(&self) -> Option<IssuePropertyId> {
+        match self {
+            Self::Property(id) => Some(*id),
+            _ => None,
         }
     }
 }
@@ -109,6 +125,8 @@ pub struct IssueFilter {
     pub updated_before: Option<i64>,
     /// 列表排序方式，默认看板顺序
     pub sort: IssueSort,
+    /// 自定义属性筛选；同一属性多个备选 OR，不同属性 AND。
+    pub property_filters: Vec<PropertyFilter>,
     pub limit: Option<usize>,
     /// 跳过前多少条（配合 limit 分页）
     pub offset: usize,
@@ -194,8 +212,8 @@ impl Store {
         conn.execute(
             "INSERT INTO issues
              (id,workspace_id,project_id,number,title,body,state_id,priority,assignee,creator,
-              parent,squad_id,position,due_at,estimate,created_at,updated_at,closed_at,hidden)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+              parent,squad_id,position,due_at,estimate,created_at,updated_at,closed_at,hidden,properties)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
             params![
                 issue.id.to_string(),
                 issue.workspace_id.to_string(),
@@ -216,6 +234,7 @@ impl Store {
                 issue.updated_at,
                 issue.closed_at,
                 crate::b2i(issue.hidden),
+                write_json(&issue.properties)?,
             ],
         )?;
         for label in &issue.labels {
@@ -231,7 +250,7 @@ impl Store {
         self.db().execute(
             "UPDATE issues SET project_id=?2, number=?3, title=?4, body=?5, state_id=?6,
                 priority=?7, assignee=?8, parent=?9, squad_id=?10, position=?11, due_at=?12,
-                estimate=?13, updated_at=?14, closed_at=?15, hidden=?16 WHERE id=?1",
+                estimate=?13, updated_at=?14, closed_at=?15, hidden=?16, properties=?17 WHERE id=?1",
             params![
                 issue.id.to_string(),
                 issue.project_id.map(|p| p.to_string()),
@@ -249,6 +268,7 @@ impl Store {
                 issue.updated_at,
                 issue.closed_at,
                 crate::b2i(issue.hidden),
+                write_json(&issue.properties)?,
             ],
         )?;
         Ok(())
@@ -319,7 +339,14 @@ impl Store {
         workspace_id: WorkspaceId,
         filter: &IssueFilter,
     ) -> StoreResult<Vec<Issue>> {
-        let (sql, args) = build_issue_query(workspace_id, filter);
+        let needs_property_pass =
+            !filter.property_filters.is_empty() || matches!(filter.sort, IssueSort::Property(_));
+        let mut query_filter = filter.clone();
+        if needs_property_pass {
+            query_filter.limit = None;
+            query_filter.offset = 0;
+        }
+        let (sql, args) = build_issue_query(workspace_id, &query_filter);
         let conn = self.db();
         let mut out = {
             let mut stmt = conn.prepare(&sql)?;
@@ -327,6 +354,33 @@ impl Store {
             collect(rows)?
         };
         hydrate_labels(&conn, &mut out)?;
+        if needs_property_pass {
+            let defs = crate::property_repo::load_properties(&conn, workspace_id, true)?;
+            if !filter.property_filters.is_empty() {
+                out.retain(|issue| {
+                    filter.property_filters.iter().all(|filter| {
+                        defs.iter()
+                            .find(|d| d.id == filter.property_id)
+                            .is_some_and(|def| {
+                                property_filter_matches(&conn, issue, def, filter)
+                            })
+                    })
+                });
+            }
+            if let IssueSort::Property(property_id) = filter.sort
+                && let Some(def) = defs.iter().find(|d| d.id == property_id)
+                && !def.archived
+                && def.property_type.is_sortable()
+            {
+                sort_issues_by_property(&mut out, def);
+            }
+            let start = filter.offset.min(out.len());
+            let end = match filter.limit {
+                Some(limit) => (start + limit).min(out.len()),
+                None => out.len(),
+            };
+            out = out.drain(start..end).collect();
+        }
         Ok(out)
     }
 
@@ -354,6 +408,12 @@ impl Store {
 
     /// 同条件计数，分页头用。
     pub fn count_issues(&self, workspace_id: WorkspaceId, filter: &IssueFilter) -> StoreResult<i64> {
+        if !filter.property_filters.is_empty() {
+            let mut all = filter.clone();
+            all.limit = None;
+            all.offset = 0;
+            return Ok(self.list_issues(workspace_id, &all)?.len() as i64);
+        }
         let mut sql = String::from(
             "SELECT COUNT(*) FROM issues i
              LEFT JOIN workflow_states s ON s.id = i.state_id
@@ -792,6 +852,10 @@ fn build_issue_query(workspace_id: WorkspaceId, filter: &IssueFilter) -> (String
         }
         IssueSort::Created => "i.created_at DESC, i.number DESC".to_string(),
         IssueSort::Updated => "i.updated_at DESC, i.number DESC".to_string(),
+        // 属性排序在取回后用 Rust 稳定排序，保留看板顺序作同级回退。
+        IssueSort::Property(_) => {
+            "COALESCE(s.position,999), i.position, i.number".to_string()
+        }
     };
     sql.push_str(" ORDER BY ");
     sql.push_str(&order);
@@ -807,6 +871,210 @@ fn build_issue_query(workspace_id: WorkspaceId, filter: &IssueFilter) -> (String
         }
     }
     (sql, args)
+}
+
+// ------------------------------------------------------------ 自定义属性筛选/排序
+
+fn property_filter_matches(
+    conn: &rusqlite::Connection,
+    issue: &Issue,
+    def: &IssueProperty,
+    filter: &PropertyFilter,
+) -> bool {
+    if filter.alternatives.is_empty() {
+        return true;
+    }
+    let stored = issue.properties.get(&def.id);
+    filter.alternatives.iter().any(|alternative| match alternative {
+        PropertyFilterValue::None => stored.is_none(),
+        PropertyFilterValue::Equals(raw) => {
+            property_equals_matches(conn, def, stored, raw)
+        }
+        PropertyFilterValue::Operator { op, value } => {
+            property_operator_matches(def, stored, *op, value)
+        }
+    })
+}
+
+fn array_contains_string(value: &serde_json::Value, expected: &str) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().any(|v| v.as_str() == Some(expected)))
+}
+
+fn property_equals_matches(
+    conn: &rusqlite::Connection,
+    def: &IssueProperty,
+    stored: Option<&serde_json::Value>,
+    raw: &str,
+) -> bool {
+    let Some(stored) = stored else {
+        return false;
+    };
+    match def.property_type {
+        PropertyType::Select => {
+            let expected = def.config.option(raw).map(|o| o.id.as_str()).unwrap_or(raw);
+            stored.as_str() == Some(expected)
+        }
+        PropertyType::MultiSelect => {
+            let expected = def.config.option(raw).map(|o| o.id.as_str()).unwrap_or(raw);
+            array_contains_string(stored, expected)
+        }
+        PropertyType::Actor => resolve_actor_ref(conn, def.workspace_id, raw)
+            .is_some_and(|reference| stored.as_str() == Some(reference.as_str())),
+        PropertyType::MultiActor => resolve_actor_ref(conn, def.workspace_id, raw)
+            .is_some_and(|reference| array_contains_string(stored, &reference)),
+        PropertyType::Checkbox => raw
+            .parse::<bool>()
+            .ok()
+            .zip(stored.as_bool())
+            .is_some_and(|(expected, actual)| expected == actual),
+        PropertyType::Number => raw
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .zip(stored.as_f64())
+            .is_some_and(|(expected, actual)| expected == actual),
+        PropertyType::Text => stored.as_str() == Some(raw),
+        PropertyType::Date | PropertyType::Url => {
+            stored.as_str() == Some(raw.trim())
+        }
+        PropertyType::MultiText => array_contains_string(stored, raw),
+        PropertyType::MultiUrl => array_contains_string(stored, raw.trim()),
+    }
+}
+
+fn property_operator_matches(
+    _def: &IssueProperty,
+    stored: Option<&serde_json::Value>,
+    op: PropertyFilterOp,
+    raw: &str,
+) -> bool {
+    let Some(stored) = stored else {
+        return false;
+    };
+    match op {
+        PropertyFilterOp::Contains => {
+            let needle = raw.to_lowercase();
+            if let Some(s) = stored.as_str() {
+                s.to_lowercase().contains(&needle)
+            } else if let Some(items) = stored.as_array() {
+                items.iter().filter_map(|v| v.as_str()).any(|s| {
+                    s.to_lowercase().contains(&needle)
+                })
+            } else {
+                false
+            }
+        }
+        PropertyFilterOp::Gt
+        | PropertyFilterOp::Gte
+        | PropertyFilterOp::Lt
+        | PropertyFilterOp::Lte => {
+            let (Some(left), Ok(right)) = (stored.as_f64(), raw.trim().parse::<f64>()) else {
+                return false;
+            };
+            match op {
+                PropertyFilterOp::Gt => left > right,
+                PropertyFilterOp::Gte => left >= right,
+                PropertyFilterOp::Lt => left < right,
+                PropertyFilterOp::Lte => left <= right,
+                _ => unreachable!(),
+            }
+        }
+        PropertyFilterOp::Before | PropertyFilterOp::After => {
+            let Some(left) = stored.as_str() else {
+                return false;
+            };
+            let right = raw.trim();
+            match op {
+                PropertyFilterOp::Before => left < right,
+                PropertyFilterOp::After => left > right,
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+fn resolve_actor_ref(
+    conn: &rusqlite::Connection,
+    workspace_id: WorkspaceId,
+    raw: &str,
+) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let explicit = raw.strip_prefix("member:").map(str::trim).unwrap_or(raw);
+    if let Ok(id) = MemberId::parse(explicit) {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM members WHERE id=?1 AND workspace_id=?2 AND kind='human'",
+                params![id.to_string(), workspace_id.to_string()],
+                |r| r.get(0),
+            )
+            .ok()?;
+        if exists > 0 {
+            return Some(format_actor_ref(id));
+        }
+    }
+    let found: Option<String> = conn
+        .query_row(
+            "SELECT id FROM members WHERE workspace_id=?1
+             AND kind='human'
+             AND (lower(name)=lower(?2) OR lower(coalesce(email,''))=lower(?2))
+             ORDER BY created_at LIMIT 1",
+            params![workspace_id.to_string(), raw],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()?;
+    found
+        .and_then(|s| MemberId::parse(&s).ok())
+        .map(format_actor_ref)
+}
+
+fn cmp_option<T: PartialOrd>(left: Option<T>, right: Option<T>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (left, right) {
+        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+fn sort_issues_by_property(issues: &mut [Issue], def: &IssueProperty) {
+    match def.property_type {
+        PropertyType::Number => issues.sort_by(|a, b| {
+            cmp_option(
+                a.properties.get(&def.id).and_then(serde_json::Value::as_f64),
+                b.properties.get(&def.id).and_then(serde_json::Value::as_f64),
+            )
+        }),
+        PropertyType::Select => issues.sort_by(|a, b| {
+            let rank = |issue: &Issue| {
+                issue
+                    .properties
+                    .get(&def.id)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|id| def.config.option_index(id))
+            };
+            cmp_option(rank(a), rank(b))
+        }),
+        PropertyType::Date | PropertyType::Text | PropertyType::Url => {
+            issues.sort_by(|a, b| {
+                cmp_option(
+                    a.properties
+                        .get(&def.id)
+                        .and_then(serde_json::Value::as_str),
+                    b.properties
+                        .get(&def.id)
+                        .and_then(serde_json::Value::as_str),
+                )
+            })
+        }
+        _ => {}
+    }
 }
 
 // ------------------------------------------------------------ 行映射
@@ -844,6 +1112,10 @@ fn row_to_issue(row: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
         updated_at: row.get(16)?,
         closed_at: row.get(17)?,
         hidden: row.get::<_, i64>(18)? != 0,
+        properties: read_json::<std::collections::BTreeMap<IssuePropertyId, serde_json::Value>>(
+            &row.get::<_, String>(19)?,
+            19,
+        )?,
     })
 }
 

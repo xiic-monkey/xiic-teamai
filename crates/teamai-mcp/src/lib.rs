@@ -16,9 +16,12 @@ use teamai_core::automation::{Autopilot, TriggerKind};
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
-use teamai_core::issue::{IssuePriority, Label, RelationKind};
+use teamai_core::issue::{Issue, IssuePriority, Label, RelationKind};
 use teamai_core::org::{Role, Skill};
 use teamai_core::project::Project;
+use teamai_core::property::{
+    DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
+};
 use teamai_core::ids::ChatThreadId;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team};
@@ -219,6 +222,15 @@ impl McpServer {
             "teamai_issue_blockers" => self.issue_blockers(args),
             "teamai_issue_label_add" => self.issue_label_add(args),
             "teamai_issue_label_remove" => self.issue_label_remove(args),
+            "teamai_property_list" => self.property_list(args),
+            "teamai_property_get" => self.property_get(args),
+            "teamai_property_create" => self.property_create(args),
+            "teamai_property_update" => self.property_update(args),
+            "teamai_property_archive" => self.property_archive(args),
+            "teamai_property_unarchive" => self.property_unarchive(args),
+            "teamai_issue_property_list" => self.issue_property_list(args),
+            "teamai_issue_property_set" => self.issue_property_set(args),
+            "teamai_issue_property_unset" => self.issue_property_unset(args),
             "teamai_issue_set_parent" => self.issue_set_parent(args),
             "teamai_issue_subtasks" => self.issue_subtasks(args),
             other => Err(format!("没有这个工具：{other}（先调 tools/list 看清单）")),
@@ -264,9 +276,10 @@ impl McpServer {
         filter.updated_after = parse_due_bound_arg(args, "updated_after")?;
         filter.updated_before = parse_due_bound_arg(args, "updated_before")?;
         if let Some(raw) = args.get("sort").and_then(Value::as_str) {
-            filter.sort = teamai_store::IssueSort::parse(raw).ok_or_else(|| {
-                format!("排序方式无效：{raw}（支持 board/priority/due/created/updated）")
-            })?;
+            filter.sort = self
+                .team
+                .resolve_issue_sort(raw)
+                .map_err(|e| e.to_string())?;
         }
         if let Some(offset) = args.get("offset").and_then(Value::as_u64) {
             filter.offset = offset.min(100_000) as usize;
@@ -330,6 +343,13 @@ impl McpServer {
                 filter.label_ids.push(self.find_label(part)?.id);
             }
         }
+        if let Some(raw) = args.get("properties") {
+            let value = Value::Object(json_object_arg(raw, "properties")?);
+            filter.property_filters = self
+                .team
+                .property_filters_from_json(&value)
+                .map_err(|e| e.to_string())?;
+        }
 
         let mut count_filter = filter.clone();
         count_filter.limit = None;
@@ -345,6 +365,7 @@ impl McpServer {
         let members = self.team.members().map_err(|e| e.to_string())?;
         let squads = self.team.squads().map_err(|e| e.to_string())?;
         let labels = self.team.labels().map_err(|e| e.to_string())?;
+        let properties = self.team.properties(true).map_err(|e| e.to_string())?;
 
         let rows: Vec<Value> = issues
             .iter()
@@ -386,6 +407,7 @@ impl McpServer {
                         .filter_map(|id| labels.iter().find(|l| l.id == *id))
                         .map(|l| l.name.clone())
                         .collect::<Vec<_>>(),
+                    "properties": property_values_map(i, &properties, &members),
                     "created_at": i.created_at,
                     "updated_at": i.updated_at,
                 })
@@ -401,6 +423,7 @@ impl McpServer {
         let members = self.team.members().map_err(|e| e.to_string())?;
         let squads = self.team.squads().map_err(|e| e.to_string())?;
         let labels = self.team.labels().map_err(|e| e.to_string())?;
+        let properties = self.team.properties(true).map_err(|e| e.to_string())?;
         let squad = issue
             .squad_id
             .and_then(|id| squads.iter().find(|s| s.id == id));
@@ -607,6 +630,7 @@ impl McpServer {
                 .filter_map(|id| labels.iter().find(|l| l.id == *id))
                 .map(|l| l.name.clone())
                 .collect::<Vec<_>>(),
+            "properties": property_values_map(&issue, &properties, &members),
             "parent": issue.parent.and_then(|pid| self.team.issue(pid).ok()).map(|p| json!({
                 "key": self.key_of(p.project_id, p.number),
                 "title": p.title,
@@ -2177,6 +2201,188 @@ impl McpServer {
         }))
     }
 
+    // ------------------------------------------------------------ 自定义属性
+
+    fn property_list(&self, args: &Value) -> Result<Value, String> {
+        let include_archived = args
+            .get("include_archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let rows: Vec<Value> = self
+            .team
+            .properties(include_archived)
+            .map_err(|e| e.to_string())?
+            .iter()
+            .map(property_json)
+            .collect();
+        Ok(json!({ "count": rows.len(), "properties": rows }))
+    }
+
+    fn property_get(&self, args: &Value) -> Result<Value, String> {
+        let target = property_target_arg(args, true)?;
+        let prop = self
+            .team
+            .property_by_ref(&target)
+            .map_err(|e| e.to_string())?;
+        Ok(property_json(&prop))
+    }
+
+    fn property_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("必须给 name")?;
+        let type_raw = args
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or("必须给 type（text/number/select/multi_select/date/checkbox/url/actor/multi_actor/multi_text/multi_url）")?;
+        let ty: PropertyType = type_raw.parse()?;
+        let mut prop = IssueProperty::new(self.team.workspace().id, name, ty);
+        if let Some(description) = args.get("description").and_then(Value::as_str) {
+            prop.description = description.to_string();
+        }
+        if let Some(icon) = args.get("icon").and_then(Value::as_str) {
+            prop.icon = icon.to_string();
+        }
+        if let Some(config) = property_config_from_args(args)? {
+            prop.config = config;
+        }
+        let prop = self
+            .team
+            .create_property(prop)
+            .map_err(|e| e.to_string())?;
+        Ok(property_json(&prop))
+    }
+
+    fn property_update(&self, args: &Value) -> Result<Value, String> {
+        let target = property_target_arg(args, false)?;
+        let mut prop = self
+            .team
+            .property_by_ref(&target)
+            .map_err(|e| e.to_string())?;
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            prop.name = name.to_string();
+        }
+        if let Some(description) = args.get("description").and_then(Value::as_str) {
+            prop.description = description.to_string();
+        }
+        if let Some(icon) = args.get("icon").and_then(Value::as_str) {
+            prop.icon = icon.to_string();
+        }
+        if let Some(config) = property_config_from_args(args)? {
+            prop.config = config;
+        }
+        let mut updated = self
+            .team
+            .update_property(prop)
+            .map_err(|e| e.to_string())?;
+        if let Some(archived) = args.get("archived").and_then(Value::as_bool) {
+            updated = self
+                .team
+                .set_property_archived(updated.id, archived)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(property_json(&updated))
+    }
+
+    fn property_archive(&self, args: &Value) -> Result<Value, String> {
+        self.property_set_archived(args, true)
+    }
+
+    fn property_unarchive(&self, args: &Value) -> Result<Value, String> {
+        self.property_set_archived(args, false)
+    }
+
+    fn property_set_archived(&self, args: &Value, archived: bool) -> Result<Value, String> {
+        let target = property_target_arg(args, true)?;
+        let prop = self
+            .team
+            .property_by_ref(&target)
+            .map_err(|e| e.to_string())?;
+        let prop = self
+            .team
+            .set_property_archived(prop.id, archived)
+            .map_err(|e| e.to_string())?;
+        Ok(property_json(&prop))
+    }
+
+    fn issue_property_list(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let properties = self.team.properties(true).map_err(|e| e.to_string())?;
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = properties
+            .iter()
+            .filter_map(|prop| {
+                let raw = issue.properties.get(&prop.id)?;
+                Some(json!({
+                    "property": prop.name,
+                    "property_id": prop.id.to_string(),
+                    "type": prop.property_type.as_str(),
+                    "archived": prop.archived,
+                    "value": readable_property_value(prop, raw, &members),
+                    "raw_value": raw,
+                }))
+            })
+            .collect();
+        Ok(json!({
+            "key": self.key_of(issue.project_id, issue.number),
+            "count": rows.len(),
+            "properties": rows,
+        }))
+    }
+
+    fn issue_property_set(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let target = property_target_arg(args, true)?;
+        let prop = self
+            .team
+            .property_by_ref(&target)
+            .map_err(|e| e.to_string())?;
+        let raw = args
+            .get("value")
+            .cloned()
+            .ok_or("必须给 value")?;
+        let value = coerce_issue_property_value(&prop, raw)?;
+        let updated = self
+            .team
+            .set_issue_property(issue.id, prop.id, value)
+            .map_err(|e| e.to_string())?;
+        let stored = updated
+            .properties
+            .get(&prop.id)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "property": prop.name,
+            "property_id": prop.id.to_string(),
+            "type": prop.property_type.as_str(),
+            "value": readable_property_value(&prop, &stored, &members),
+            "raw_value": stored,
+        }))
+    }
+
+    fn issue_property_unset(&self, args: &Value) -> Result<Value, String> {
+        let issue = self.find_issue(args)?;
+        let target = property_target_arg(args, true)?;
+        let prop = self
+            .team
+            .property_by_ref(&target)
+            .map_err(|e| e.to_string())?;
+        let cleared = issue.properties.contains_key(&prop.id);
+        let updated = self
+            .team
+            .clear_issue_property(issue.id, prop.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "key": self.key_of(updated.project_id, updated.number),
+            "property": prop.name,
+            "property_id": prop.id.to_string(),
+            "cleared": cleared,
+        }))
+    }
+
     fn skill_json(&self, s: &Skill) -> Value {
         json!({
             "id": s.id.to_string(),
@@ -3413,7 +3619,31 @@ impl McpServer {
             new.project_id = Some(first.id);
         }
 
-        let issue = self.team.create_issue(new).map_err(|e| e.to_string())?;
+        let mut property_assignments = Vec::new();
+        if let Some(raw) = args.get("properties") {
+            let object = json_object_arg(raw, "properties")?;
+            for (name, value) in object {
+                let prop = self
+                    .team
+                    .property_by_ref(&name)
+                    .map_err(|e| e.to_string())?;
+                if prop.archived {
+                    return Err(format!("属性「{}」已归档，不能再接收新值", prop.name));
+                }
+                let value = self
+                    .team
+                    .normalize_issue_property_value(&prop, value)
+                    .map_err(|e| e.to_string())?;
+                property_assignments.push((prop.id, value));
+            }
+        }
+        let mut issue = self.team.create_issue(new).map_err(|e| e.to_string())?;
+        for (property, value) in property_assignments {
+            issue = self
+                .team
+                .set_issue_property(issue.id, property, value)
+                .map_err(|e| e.to_string())?;
+        }
         let key = self.key_of(issue.project_id, issue.number);
         let members = self.team.members().map_err(|e| e.to_string())?;
         let assignee = issue
@@ -3433,6 +3663,7 @@ impl McpServer {
             "estimate": issue.estimate,
             "parent": issue.parent.map(|p| p.to_string()),
             "label_count": issue.labels.len(),
+            "property_count": issue.properties.len(),
         }))
     }
 
@@ -4179,6 +4410,232 @@ fn parse_pr_status(text: &str) -> Result<PullRequestStatus, String> {
     })
 }
 
+fn property_json(prop: &IssueProperty) -> Value {
+    serde_json::to_value(prop).unwrap_or(Value::Null)
+}
+
+fn property_target_arg(args: &Value, allow_name: bool) -> Result<String, String> {
+    let keys: &[&str] = if allow_name {
+        &["property", "property_id", "id", "name"]
+    } else {
+        &["property", "property_id", "id"]
+    };
+    for key in keys {
+        if let Some(value) = args
+            .get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(value.to_string());
+        }
+    }
+    Err("必须给 property（属性编号或名字）".into())
+}
+
+fn json_object_arg(raw: &Value, field: &str) -> Result<serde_json::Map<String, Value>, String> {
+    match raw {
+        Value::Object(map) => Ok(map.clone()),
+        Value::String(text) => {
+            let value: Value = serde_json::from_str(text)
+                .map_err(|e| format!("{field} 必须是 JSON 对象：{e}"))?;
+            value
+                .as_object()
+                .cloned()
+                .ok_or_else(|| format!("{field} 必须是 JSON 对象 {{属性: [值...]}}"))
+        }
+        _ => Err(format!("{field} 必须是 JSON 对象 {{属性: [值...]}}")),
+    }
+}
+
+fn property_option_from_value(item: &Value) -> Result<PropertyOption, String> {
+    match item {
+        Value::String(name) => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("选项名不能为空".into());
+            }
+            Ok(PropertyOption {
+                id: String::new(),
+                name: name.to_string(),
+                color: DEFAULT_OPTION_COLOR.to_string(),
+            })
+        }
+        Value::Object(map) => {
+            let name = map
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("选项对象必须给 name")?;
+            Ok(PropertyOption {
+                id: map
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+                name: name.to_string(),
+                color: map
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .unwrap_or(DEFAULT_OPTION_COLOR)
+                    .to_string(),
+            })
+        }
+        _ => Err("options 的每一项必须是字符串或 {name, color, id} 对象".into()),
+    }
+}
+
+fn property_config_from_args(args: &Value) -> Result<Option<PropertyConfig>, String> {
+    if let Some(raw) = args.get("options").filter(|value| !value.is_null()) {
+        let items = raw
+            .as_array()
+            .ok_or("options 必须是数组")?;
+        let mut options = Vec::with_capacity(items.len());
+        for item in items {
+            options.push(property_option_from_value(item)?);
+        }
+        return Ok(Some(PropertyConfig { options }));
+    }
+    if let Some(raw) = args.get("config").filter(|value| !value.is_null()) {
+        let config: PropertyConfig =
+            serde_json::from_value(raw.clone()).map_err(|e| format!("config 格式无效：{e}"))?;
+        return Ok(Some(config));
+    }
+    Ok(None)
+}
+
+fn readable_option_name(prop: &IssueProperty, raw: &str) -> String {
+    prop.config
+        .option(raw)
+        .map(|option| option.name.clone())
+        .unwrap_or_else(|| raw.to_string())
+}
+
+fn readable_member_name(members: &[teamai_core::org::Member], raw: &str) -> String {
+    let raw = raw.strip_prefix("member:").unwrap_or(raw);
+    if let Ok(id) = raw.parse::<teamai_core::ids::MemberId>()
+        && let Some(member) = members.iter().find(|m| m.id == id)
+    {
+        return member.name.clone();
+    }
+    raw.to_string()
+}
+
+fn readable_property_value(
+    prop: &IssueProperty,
+    value: &Value,
+    members: &[teamai_core::org::Member],
+) -> Value {
+    match prop.property_type {
+        PropertyType::Select => value
+            .as_str()
+            .map(|raw| Value::String(readable_option_name(prop, raw)))
+            .unwrap_or_else(|| value.clone()),
+        PropertyType::MultiSelect => value
+            .as_array()
+            .map(|items| {
+                Value::Array(
+                    items
+                        .iter()
+                        .map(|item| match item.as_str() {
+                            Some(raw) => Value::String(readable_option_name(prop, raw)),
+                            None => item.clone(),
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or_else(|| value.clone()),
+        PropertyType::Actor => value
+            .as_str()
+            .map(|raw| Value::String(readable_member_name(members, raw)))
+            .unwrap_or_else(|| value.clone()),
+        PropertyType::MultiActor => value
+            .as_array()
+            .map(|items| {
+                Value::Array(
+                    items
+                        .iter()
+                        .map(|item| match item.as_str() {
+                            Some(raw) => Value::String(readable_member_name(members, raw)),
+                            None => item.clone(),
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or_else(|| value.clone()),
+        _ => value.clone(),
+    }
+}
+
+fn property_values_map(
+    issue: &Issue,
+    properties: &[IssueProperty],
+    members: &[teamai_core::org::Member],
+) -> Value {
+    let mut map = serde_json::Map::new();
+    for prop in properties {
+        if let Some(value) = issue.properties.get(&prop.id) {
+            map.insert(
+                prop.name.clone(),
+                readable_property_value(prop, value, members),
+            );
+        }
+    }
+    Value::Object(map)
+}
+
+fn coerce_issue_property_value(prop: &IssueProperty, value: Value) -> Result<Value, String> {
+    let Value::String(text) = value else {
+        return Ok(value);
+    };
+    match prop.property_type {
+        PropertyType::Number => {
+            let number: f64 = text
+                .trim()
+                .parse()
+                .map_err(|_| format!("属性「{}」需要数字：{text}", prop.name))?;
+            if !number.is_finite() {
+                return Err(format!("属性「{}」需要有限数字：{text}", prop.name));
+            }
+            Ok(json!(number))
+        }
+        PropertyType::Checkbox => {
+            let value = match text.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" | "on" | "是" => true,
+                "false" | "0" | "no" | "off" | "否" => false,
+                _ => {
+                    return Err(format!(
+                        "属性「{}」需要 true 或 false：{text}",
+                        prop.name
+                    ));
+                }
+            };
+            Ok(Value::Bool(value))
+        }
+        PropertyType::MultiSelect
+        | PropertyType::MultiActor
+        | PropertyType::MultiText
+        | PropertyType::MultiUrl => {
+            let text = text.trim();
+            if text.starts_with('[') {
+                let value: Value = serde_json::from_str(text)
+                    .map_err(|e| format!("属性「{}」的数组格式无效：{e}", prop.name))?;
+                Ok(value)
+            } else {
+                Ok(Value::Array(
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|part| !part.is_empty())
+                        .map(|part| Value::String(part.to_string()))
+                        .collect(),
+                ))
+            }
+        }
+        _ => Ok(Value::String(text)),
+    }
+}
+
 /// 工具清单。描述写给人（其实也写给模型）看：什么时候该用。
 fn tool_list() -> Value {
     json!([
@@ -4208,7 +4665,8 @@ fn tool_list() -> Value {
                     "created_before": {"type": "string", "description": "创建时间不晚于该日期（YYYY-MM-DD）或毫秒时间戳"},
                     "updated_after": {"type": "string", "description": "更新时间不早于该日期（YYYY-MM-DD）或毫秒时间戳"},
                     "updated_before": {"type": "string", "description": "更新时间不晚于该日期（YYYY-MM-DD）或毫秒时间戳"},
-                    "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated"},
+                    "sort": {"type": "string", "description": "排序：board（默认）/priority/due/created/updated，或 property:<属性名或编号>"},
+                    "properties": {"type": ["object", "string"], "description": "自定义属性筛选：JSON 对象 {属性名或编号: [值或 {op,value}]}，同属性内 OR、不同属性 AND；支持 __none__ 表示未设置"},
                     "offset": {"type": "integer", "description": "跳过前多少条（配合 limit 翻页）"},
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）；none 只看未挂小队"},
                     "limit": {"type": "integer", "description": "最多返回多少条，默认 50"}
@@ -4240,7 +4698,8 @@ fn tool_list() -> Value {
                     "due_at": {"type": ["string", "integer", "null"], "description": "截止日期 YYYY-MM-DD、毫秒时间戳或 null"},
                     "estimate": {"type": ["integer", "string", "null"], "description": "预估点数"},
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "标签名字或编号列表"},
-                    "label": {"type": "string", "description": "单个标签名字或编号（也可用 labels）"}
+                    "label": {"type": "string", "description": "单个标签名字或编号（也可用 labels）"},
+                    "properties": {"type": ["object", "string"], "description": "创建时顺便设置的自定义属性：{属性名或编号: 值}；成员/选项可用名字"}
                 },
                 "required": ["title"]
             }
@@ -5433,6 +5892,127 @@ fn tool_list() -> Value {
                 "type": "object",
                 "properties": {"label": {"type": "string"}},
                 "required": ["label"]
+            }
+        },
+        {
+            "name": "teamai_property_list",
+            "description": "列出工作区任务自定义属性定义（11 种类型、选项与归档状态）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "include_archived": {"type": "boolean", "description": "是否包含已归档属性，默认 false"}
+                }
+            }
+        },
+        {
+            "name": "teamai_property_get",
+            "description": "查看一个自定义属性定义：类型、说明、选项配置和归档状态。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"property": {"type": "string", "description": "属性编号或名字"}},
+                "required": ["property"]
+            }
+        },
+        {
+            "name": "teamai_property_create",
+            "description": "新建自定义属性。类型支持 text/number/select/multi_select/date/checkbox/url/actor/multi_actor/multi_text/multi_url；单选与多选必须提供选项。每个工作区最多 20 个启用属性。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "属性名，最多 32 字，不能与内置字段重名"},
+                    "type": {"type": "string", "description": "text/number/select/multi_select/date/checkbox/url/actor/multi_actor/multi_text/multi_url"},
+                    "description": {"type": "string", "description": "属性说明，可选"},
+                    "icon": {"type": "string", "description": "图标标识，可选"},
+                    "options": {
+                        "type": "array",
+                        "description": "单选/多选的选项列表",
+                        "items": {
+                            "anyOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "name": {"type": "string"},
+                                        "color": {"type": "string", "description": "颜色 #RGB 或 #RRGGBB"}
+                                    },
+                                    "required": ["name"]
+                                }
+                            ]
+                        }
+                    },
+                    "config": {"type": "object", "description": "完整配置对象（options 数组）；也可用 options"}
+                },
+                "required": ["name", "type"]
+            }
+        },
+        {
+            "name": "teamai_property_update",
+            "description": "修改自定义属性定义：名字、说明、图标、选项配置或归档状态。类型不可修改；仍被任务使用的选项不能移除。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "property": {"type": "string", "description": "属性编号或名字"},
+                    "name": {"type": "string", "description": "新名字"},
+                    "description": {"type": "string"},
+                    "icon": {"type": "string"},
+                    "options": {"type": "array", "description": "替换选项列表（按名字保留原选项编号）", "items": {"type": ["string", "object"]}},
+                    "config": {"type": "object", "description": "替换完整配置对象"},
+                    "archived": {"type": "boolean", "description": "归档或取消归档"}
+                },
+                "required": ["property"]
+            }
+        },
+        {
+            "name": "teamai_property_archive",
+            "description": "归档一个自定义属性；已有任务值保留，归档后不能再写入新值。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"property": {"type": "string", "description": "属性编号或名字"}},
+                "required": ["property"]
+            }
+        },
+        {
+            "name": "teamai_property_unarchive",
+            "description": "取消归档一个自定义属性（仍受每个工作区 20 个启用属性上限约束）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"property": {"type": "string", "description": "属性编号或名字"}},
+                "required": ["property"]
+            }
+        },
+        {
+            "name": "teamai_issue_property_list",
+            "description": "查看一个任务已设置的自定义属性值；选项和成员会同时返回可读名称与原始值。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"key": {"type": "string", "description": "任务 KEY，如 MAIN-1"}},
+                "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_property_set",
+            "description": "设置任务的自定义属性值。选项和成员可用名字；数字/复选框可用 JSON 数字/布尔值，多值类型可用数组或逗号分隔字符串。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "任务 KEY，如 MAIN-1"},
+                    "property": {"type": "string", "description": "属性编号或名字"},
+                    "value": {"description": "属性值：字符串、数字、布尔、数组或 JSON 字符串；日期 YYYY-MM-DD"}
+                },
+                "required": ["key", "property", "value"]
+            }
+        },
+        {
+            "name": "teamai_issue_property_unset",
+            "description": "清除任务的一个自定义属性值。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "任务 KEY，如 MAIN-1"},
+                    "property": {"type": "string", "description": "属性编号或名字"}
+                },
+                "required": ["key", "property"]
             }
         },
         {
