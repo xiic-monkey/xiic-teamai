@@ -306,6 +306,16 @@ impl Skill {
     }
 }
 
+/// 传给运行时的技能上下文。运行时据此在工作区写出 provider 原生 `SKILL.md`，
+/// 提示词里只带技能名、描述与路径，不再整段粘贴正文。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillContext {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub body: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

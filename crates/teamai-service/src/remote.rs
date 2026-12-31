@@ -14,6 +14,7 @@ use teamai_core::event::{DomainEvent, EventKind};
 use teamai_core::exec::{Run, RunStatus};
 use teamai_core::ids::{AgentId, IssueId, RuntimeId};
 use teamai_core::issue::Issue;
+use teamai_core::org::SkillContext;
 use teamai_core::time::now_ms;
 use teamai_core::wire::{RunReport, RunRequest};
 use teamai_core::workflow::StateCategory;
@@ -265,7 +266,7 @@ impl Team {
     pub(crate) fn prompt_context(
         &self,
         issue: &Issue,
-    ) -> ServiceResult<(Option<String>, Vec<String>, Vec<String>)> {
+    ) -> ServiceResult<(Option<String>, Vec<SkillContext>, Vec<String>)> {
         let handoff = self
             .store()
             .list_comments(issue.id, 3)

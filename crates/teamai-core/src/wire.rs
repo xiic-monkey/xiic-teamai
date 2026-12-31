@@ -19,6 +19,7 @@ use crate::agent::RuntimeStatus;
 use crate::event::PermissionPrompt;
 use crate::exec::{Run, RunLogEntry};
 use crate::ids::{AgentId, IssueId, RunId, RuntimeId, WorkspaceId};
+use crate::org::SkillContext;
 
 /// 服务端 → runtime。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,9 +81,9 @@ pub struct RunRequest {
     pub body: String,
     /// 上一次交接的评论，拼进提示词
     pub handoff: Option<String>,
-    /// 启用的技能片段
+    /// 启用的技能上下文；运行时按 provider 写成原生 SKILL.md。
     #[serde(default)]
-    pub skills: Vec<String>,
+    pub skills: Vec<SkillContext>,
     /// 项目文档上下文（已按标题渲染好）
     #[serde(default)]
     pub docs: Vec<String>,

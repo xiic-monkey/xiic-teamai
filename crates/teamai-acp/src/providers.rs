@@ -450,6 +450,11 @@ impl ProviderSpec {
         env_key(&self.name)
     }
 
+    /// 运行工作区里该 provider 的原生技能目录。
+    pub fn native_skills_dir(&self) -> &'static str {
+        native_skills_dir(&self.name)
+    }
+
     /// 当前运行时只直接支持 ACP；给不支持协议的 provider 一个可操作的提示。
     pub fn require_acp(&self) -> Result<(), String> {
         if self.protocol.is_acp() {
@@ -462,6 +467,49 @@ impl ProviderSpec {
             self.protocol.label(),
             self.env_key()
         ))
+    }
+}
+
+/// provider 原生发现技能的项目级目录（相对工作区根）。
+///
+/// 多数 ACP CLI 会从各自的隐藏目录自动加载 `skills/<name>/SKILL.md`；
+/// 没有已知约定的 provider（含自定义 provider）落到 `.agent_context/skills`，
+/// 由提示词列出路径让 Agent 自行读取。
+pub fn native_skills_dir(provider: &str) -> &'static str {
+    let provider = if provider == "claude-code" {
+        "claude"
+    } else {
+        provider
+    };
+    match provider {
+        "claude" => ".claude/skills",
+        "codex" => ".agents/skills",
+        "cursor" => ".cursor/skills",
+        "copilot" => ".github/skills",
+        "opencode" => ".opencode/skills",
+        "openclaw" => "skills",
+        "pi" => ".pi/skills",
+        "antigravity" => ".agents/skills",
+        "codebuddy" => ".codebuddy/skills",
+        "deveco" => ".deveco/skills",
+        "grok" => ".grok/skills",
+        "kimi" => ".kimi/skills",
+        "kiro" => ".kiro/skills",
+        "qoder" | "qoderclicn" => ".qoder/skills",
+        "qwen" => ".qwen/skills",
+        "qwenpaw" => "skill_pool",
+        "reasonix" => ".reasonix/skills",
+        "traecli" => ".traecli/skills",
+        "dsh" => ".dsh/skills",
+        "omp" => ".omp/skills",
+        "mcode" => ".minimax/skills",
+        "codearts" => ".codeartsdoer/skills",
+        "muse" | "gemini" => ".agents/skills",
+        "devin" => ".devin/skills",
+        "amp" => ".agents/skills",
+        "droid" => ".factory/skills",
+        "zcode" => ".zcode/skills",
+        _ => ".agent_context/skills",
     }
 }
 
@@ -589,5 +637,20 @@ mod tests {
         let err = spec.require_acp().unwrap_err();
         assert!(err.contains("TEAMAI_PROVIDER_QWEN"), "{err}");
         assert!(ProviderSpec::builtin("claude").unwrap().require_acp().is_ok());
+    }
+
+    #[test]
+    fn native_skills_dir_按provider映射并回退() {
+        assert_eq!(native_skills_dir("claude"), ".claude/skills");
+        assert_eq!(native_skills_dir("claude-code"), ".claude/skills");
+        assert_eq!(native_skills_dir("codex"), ".agents/skills");
+        assert_eq!(native_skills_dir("codebuddy"), ".codebuddy/skills");
+        assert_eq!(native_skills_dir("qoderclicn"), ".qoder/skills");
+        assert_eq!(native_skills_dir("omp"), ".omp/skills");
+        assert_eq!(native_skills_dir("mcode"), ".minimax/skills");
+        assert_eq!(native_skills_dir("custom-provider"), ".agent_context/skills");
+        for spec in ProviderSpec::all_builtin() {
+            assert!(!spec.native_skills_dir().is_empty());
+        }
     }
 }

@@ -190,11 +190,12 @@ fn 技能停用后不进提示词() {
 
     // 默认启用，提示词里应该有
     let rendered = team.render_skills().unwrap();
-    assert!(rendered.iter().any(|s| s.contains("写码")));
+    assert!(rendered.iter().any(|s| s.name.contains("写码")));
+    assert!(rendered.iter().any(|s| s.body.contains("只用 Rust")));
 
     team.set_skill_enabled(skill.id, false).unwrap();
     let after = team.render_skills().unwrap();
-    assert!(!after.iter().any(|s| s.contains("写码")));
+    assert!(!after.iter().any(|s| s.name.contains("写码")));
 }
 
 #[test]

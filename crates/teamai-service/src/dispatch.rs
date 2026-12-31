@@ -12,6 +12,7 @@ use teamai_core::event::{DomainEvent, EventKind, PermissionPrompt};
 use teamai_core::exec::{FollowUp, FollowUpStatus, Run, RunStatus};
 use teamai_core::issue::Comment;
 use teamai_core::ids::{AgentId, IssueId, RunId};
+use teamai_core::org::SkillContext;
 use teamai_core::workflow::StateCategory;
 use teamai_runner::{PermissionFuture, Runner, RunSpec};
 use tokio::sync::watch;
@@ -630,13 +631,17 @@ impl Team {
             .and_then(|r| r.session_id))
     }
 
-    /// 启用的技能渲染成提示词片段。
-    pub fn render_skills(&self) -> ServiceResult<Vec<String>> {
+    /// 启用的技能上下文（由运行时写成 provider 原生 SKILL.md）。
+    pub fn render_skills(&self) -> ServiceResult<Vec<SkillContext>> {
         Ok(self
             .skills()?
             .into_iter()
             .filter(|s| s.enabled)
-            .map(|s| format!("## {}\n\n{}", s.name, s.body.trim()))
+            .map(|s| SkillContext {
+                name: s.name,
+                description: s.description,
+                body: s.body,
+            })
             .collect())
     }
 

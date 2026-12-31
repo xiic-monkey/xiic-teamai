@@ -49,7 +49,7 @@ pub use issue::{
     Activity, ActivityKind, Comment, Issue, IssuePriority, IssueRelation, IssueSummary, Label,
     RelationKind,
 };
-pub use org::{Invitation, Member, MemberKind, Role, Skill, Squad, Workspace};
+pub use org::{Invitation, Member, MemberKind, Role, Skill, SkillContext, Squad, Workspace};
 pub use project::{Project, ProjectDoc, VcsProvider};
 pub use provider::{ModelInfo, ProviderInfo, ProviderProtocol, ThinkingLevelInfo};
 pub use workflow::{StateCategory, WorkflowState};

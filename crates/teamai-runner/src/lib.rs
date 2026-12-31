@@ -20,9 +20,11 @@ use teamai_acp::{
 use teamai_core::event::{DomainEvent, EventKind, PermissionChoice, PermissionChoiceKind, PermissionPrompt};
 use teamai_core::exec::{Run, RunLogKind, RunStatus, ToolCallRecord, ToolCallStatus};
 use teamai_core::ids::{IssueId, RunId, WorkspaceId};
+use teamai_core::org::SkillContext;
 use teamai_core::usage::Usage;
 use teamai_store::Store;
 
+mod skills;
 pub mod worktree;
 
 pub use worktree::{Worktree, WorktreeError};
@@ -56,8 +58,8 @@ pub struct RunSpec {
     /// Multica 的「评论即协议」——接手的 Agent 必须看见上一个 Agent 的交接，
     /// 否则同一条任务上多人接力时，后一个人看不到前一个人留下的线索。
     pub handoff: Option<String>,
-    /// 已渲染好的技能正文，按顺序注入提示词。
-    pub skills: Vec<String>,
+    /// 启用的技能；运行时写成 provider 原生 SKILL.md，提示词里只列清单。
+    pub skills: Vec<SkillContext>,
     /// 项目文档正文（带标题），按顺序注入提示词。
     pub docs: Vec<String>,
     /// 小队上下文：任务挂了小队时由服务端拼好（小队名、队长、成员）。
@@ -157,11 +159,31 @@ impl Runner {
         self.advance(&mut run, RunStatus::Preparing)?;
 
         // 2) 起 ACP 会话
-        let prompt = build_prompt(&spec);
         let cwd = worktree
             .as_ref()
             .map(|w| w.path.clone())
             .unwrap_or_else(|| spec.repo.clone());
+        let native_skills = match skills::MaterializedSkills::materialize(
+            &cwd,
+            &spec.provider.name,
+            &spec.skills,
+        ) {
+            Ok(materialized) => Some(materialized),
+            Err(e) => {
+                self.emit(
+                    DomainEvent::new(
+                        spec.workspace_id,
+                        EventKind::System {
+                            message: format!("⚠ 技能原生注入失败，已回退到提示词注入：{e}"),
+                        },
+                    )
+                    .with_issue(spec.issue_id)
+                    .with_run(spec.run_id),
+                )?;
+                None
+            }
+        };
+        let prompt = build_prompt(&spec, native_skills.as_ref());
         let run_deadline = spec
             .run_timeout
             .map(|limit| tokio::time::Instant::now() + limit);
@@ -730,14 +752,21 @@ fn timeout_message(limit: Option<Duration>) -> String {
     format!("运行超过 {label} 未结束，已超时停止")
 }
 
-/// 提示词 = 技能 + 系统提示 + 任务标题正文。
-fn build_prompt(spec: &RunSpec) -> String {
+/// 提示词 = 技能清单 + 系统提示 + 任务标题正文。
+///
+/// 技能成功写成原生 `SKILL.md` 时只列技能名、描述与路径；写入失败则回退到
+/// 整段正文注入，保证技能仍然可用。
+fn build_prompt(spec: &RunSpec, native_skills: Option<&skills::MaterializedSkills>) -> String {
     let mut p = String::new();
     if !spec.skills.is_empty() {
-        p.push_str("# 技能\n\n");
-        for skill in &spec.skills {
-            p.push_str(skill.trim());
-            p.push_str("\n\n---\n\n");
+        match native_skills {
+            Some(native) if !native.files.is_empty() => p.push_str(&native.prompt_block()),
+            _ => {
+                p.push_str("# 技能\n\n");
+                for skill in &spec.skills {
+                    p.push_str(&format!("## {}\n\n{}\n\n---\n\n", skill.name, skill.body.trim()));
+                }
+            }
         }
     }
     if !spec.docs.is_empty() {
@@ -797,7 +826,11 @@ mod tests {
             title: "修 bug".into(),
             body: "复现步骤".into(),
             handoff: None,
-            skills: vec!["先写测试".into()],
+            skills: vec![SkillContext {
+                name: "写测试".into(),
+                description: "先写测试".into(),
+                body: "先写测试".into(),
+            }],
             docs: Vec::new(),
             squad: None,
             system_prompt: Some("你是 Rust 工程师".into()),
@@ -816,7 +849,7 @@ mod tests {
 
     #[test]
     fn prompt_includes_skills_and_body() {
-        let p = build_prompt(&spec());
+        let p = build_prompt(&spec(), None);
         assert!(p.contains("先写测试"));
         assert!(p.contains("你是 Rust 工程师"));
         assert!(p.contains("修 bug"));
@@ -824,10 +857,35 @@ mod tests {
     }
 
     #[test]
+    fn prompt_原生模式只列技能清单不内联正文() {
+        let mut s = spec();
+        s.skills = vec![SkillContext {
+            name: "Review Code".into(),
+            description: "检查代码".into(),
+            body: "只在这里出现的技能正文".into(),
+        }];
+        let dir = std::env::temp_dir().join(format!(
+            "teamai-runner-prompt-{}-{}",
+            std::process::id(),
+            teamai_core::time::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let native = skills::MaterializedSkills::materialize(&dir, "claude", &s.skills).unwrap();
+        let p = build_prompt(&s, Some(&native));
+        assert!(p.contains("# 可用技能（原生 SKILL.md）"), "{p}");
+        assert!(p.contains("`review-code`"), "{p}");
+        assert!(p.contains("`.claude/skills/review-code/SKILL.md`"), "{p}");
+        assert!(p.contains("检查代码"), "{p}");
+        assert!(!p.contains("只在这里出现的技能正文"), "{p}");
+        drop(native);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn prompt_包含接力上下文() {
         let mut s = spec();
         s.handoff = Some("小甲：接口改好了，前端你来接".into());
-        let p = build_prompt(&s);
+        let p = build_prompt(&s, None);
         assert!(p.contains("## 接力上下文（任务评论）"));
         assert!(p.contains("小甲：接口改好了，前端你来接"));
     }
@@ -836,7 +894,7 @@ mod tests {
     fn prompt_包含小队上下文() {
         let mut s = spec();
         s.squad = Some("你属于小队「后端」。\n队长：小甲".into());
-        let p = build_prompt(&s);
+        let p = build_prompt(&s, None);
         assert!(p.contains("## 小队"));
         assert!(p.contains("你属于小队「后端」"));
     }
@@ -847,7 +905,7 @@ mod tests {
         s.skills.clear();
         s.docs.clear();
         s.system_prompt = Some("   ".into());
-        let p = build_prompt(&s);
+        let p = build_prompt(&s, None);
         assert!(!p.contains("# 技能"));
         // 只有任务段
         assert!(p.starts_with("# 任务"));
@@ -857,7 +915,7 @@ mod tests {
     fn prompt_包含项目文档() {
         let mut s = spec();
         s.docs = vec!["## 架构\n\n前端只读 SQLite".into()];
-        let p = build_prompt(&s);
+        let p = build_prompt(&s, None);
         assert!(p.contains("# 项目文档"), "{p}");
         assert!(p.contains("## 架构\n\n前端只读 SQLite"), "{p}");
         // 文档在任务正文之前，技能/系统提示之后

@@ -31,7 +31,7 @@ mod providers;
 pub mod models;
 pub mod mcp;
 
-pub use providers::ProviderSpec;
+pub use providers::{native_skills_dir, ProviderSpec};
 
 /// ACP 相关错误。
 #[derive(Debug, Error)]
