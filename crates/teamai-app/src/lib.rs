@@ -28,6 +28,7 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
+use teamai_core::issue_batch::IssueBatch;
 use teamai_core::issue_view::{
     BuiltinIssueView, IssueView, IssueViewDisplay, IssueViewQuery, IssueViewScopeType,
     IssueViewScopeVariant, IssueViewVisibility,
@@ -243,6 +244,7 @@ pub enum ManageKind {
     Label,
     Property,
     View,
+    BatchIssue,
     PropertyValue,
     Skill,
     Squad,
@@ -272,6 +274,7 @@ impl ManageKind {
             Self::Label => "标签",
             Self::Property => "自定义属性",
             Self::View => "保存视图",
+            Self::BatchIssue => "批量编辑任务",
             Self::PropertyValue => "属性值",
             Self::Skill => "技能",
             Self::Squad => "小队",
@@ -302,6 +305,7 @@ impl ManageKind {
             Self::Label => "新建标签",
             Self::Property => "新建属性",
             Self::View => "新建视图",
+            Self::BatchIssue => "批量编辑任务",
             Self::PropertyValue => "设置属性值",
             Self::Skill => "新建技能",
             Self::Squad => "新建小队",
@@ -471,6 +475,10 @@ pub struct Workbench {
     pub(crate) pending_search: Option<String>,
     /// 打开“保存当前为视图”模态时预填的表单值。
     pub(crate) view_manage_prefill: Option<ManagePrefill>,
+    /// 批量编辑勾选的任务。
+    pub(crate) batch_selected: std::collections::HashSet<IssueId>,
+    /// 最近一次可撤销的批量编辑。
+    pub(crate) last_batch: Option<IssueBatch>,
 
     // ---- 工作区配置（设置页要展示与修改的对象）
     pub(crate) members: Vec<Member>,
@@ -664,6 +672,8 @@ impl Workbench {
             view_issue_ids: None,
             pending_search: None,
             view_manage_prefill: None,
+            batch_selected: std::collections::HashSet::new(),
+            last_batch: None,
             search_box: None,
             global_search_box: None,
             global_search_results: None,
@@ -730,6 +740,13 @@ impl Workbench {
         self.states = self.team.states().unwrap_or_default();
         self.projects = self.team.projects().unwrap_or_default();
         self.issues = self.team.issues(&teamai_store::IssueFilter::default()).unwrap_or_default();
+        self.last_batch = self
+            .team
+            .latest_issue_batch(&self.team.me())
+            .ok()
+            .flatten();
+        self.batch_selected
+            .retain(|id| self.issues.iter().any(|issue| issue.id == *id));
         self.saved_views = self.team.my_views().unwrap_or_default();
         self.builtin_views = teamai_core::issue_view::builtin_issue_views();
         self.refresh_view_previews();
@@ -1008,6 +1025,7 @@ impl Workbench {
         // 会继续生效而界面上看不到。
         self.view_issue_ids = None;
         self.active_view_id = None;
+        self.batch_selected.clear();
         if key == "all" {
             self.filters.clear();
             return;
@@ -1214,6 +1232,13 @@ impl Workbench {
             ManageKind::Token => ("成员名字/编号", "令牌说明（可选）", "", "", ""),
             ManageKind::ProjectAccess => ("成员名字/编号", "项目短码", "", "", ""),
             ManageKind::Workspace => ("工作区名字", "短名（slug）", "", "", ""),
+            ManageKind::BatchIssue => (
+                "状态列名或类别（留空不改）",
+                "负责人名字/我/none（留空不改）",
+                "优先级 none/low/medium/high/urgent（留空不改）",
+                "项目短码/名字/none（留空不改）",
+                "小队名/none（留空不改）",
+            ),
             ManageKind::View => (
                 "视图名",
                 "可见范围 private（仅自己）/ workspace（共享）",
@@ -1247,7 +1272,11 @@ impl Workbench {
                 InputState::new(window, cx).placeholder("thinking 级别（如 low/medium/high），留空用默认")
             }));
         }
-        if matches!(form.kind, ManageKind::Issue | ManageKind::View) && form.extra_c.is_none() {
+        if matches!(
+            form.kind,
+            ManageKind::Issue | ManageKind::View | ManageKind::BatchIssue
+        ) && form.extra_c.is_none()
+        {
             form.extra_c = Some(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("子任务阶段 stage（正整数，留空为未分组）")
@@ -1264,6 +1293,12 @@ impl Workbench {
             form.extra_d = Some(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("展示 display JSON（viewMode=list/board/table/gantt/swimlane）")
+            }));
+        }
+        if form.kind == ManageKind::BatchIssue && form.extra_d.is_none() {
+            form.extra_d = Some(cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("标签增减：+紧急,-旧标签（留空不改）")
             }));
         }
 
@@ -2752,7 +2787,7 @@ impl Workbench {
         let extra_d = Self::read_input(&form.extra_d, cx, |s| s.value().to_string());
         let extra_d = extra_d.trim().to_string();
 
-        if name.is_empty() {
+        if name.is_empty() && form.kind != ManageKind::BatchIssue {
             self.say(if form.kind == ManageKind::PropertyValue {
                 "属性值不能为空（要清空请用属性行的清除按钮）"
             } else {
@@ -2792,6 +2827,9 @@ impl Workbench {
             ManageKind::View => {
                 self.save_view(&form, &name, &sub, &text, &extra_a, &extra_b, &extra_c, &extra_d)
             }
+            ManageKind::BatchIssue => self.save_batch_issue(
+                &name, &sub, &text, &extra_a, &extra_b, &extra_c, &extra_d,
+            ),
             ManageKind::Skill => self.save_skill(&form, &name, &text),
             ManageKind::Squad => self.save_squad(&form, &name, &sub),
             ManageKind::Autopilot => {
@@ -3944,6 +3982,7 @@ impl Workbench {
             .ok()
             .map(|issues| issues.into_iter().map(|issue| issue.id).collect());
         self.filters = self.desktop_filters_from_filter(&filter);
+        self.batch_selected.clear();
         self.view_issue_ids = ids;
         self.active_view_id = Some(id);
         self.issue_sort = filter.sort;
@@ -3959,6 +3998,202 @@ impl Workbench {
             .or_else(|| display.swimlane_grouping.clone());
         self.say(format!("已应用视图：{name}"));
         cx.notify();
+    }
+
+    pub(crate) fn toggle_batch_select(&mut self, id: IssueId) {
+        if !self.batch_selected.insert(id) {
+            self.batch_selected.remove(&id);
+        }
+    }
+
+    pub(crate) fn open_batch_edit(&mut self, cx: &mut Context<Self>) {
+        if self.batch_selected.is_empty() {
+            self.say("先勾选要批量编辑的任务");
+            cx.notify();
+            return;
+        }
+        self.open_manage(ManageKind::BatchIssue, None, cx);
+    }
+
+    pub(crate) fn undo_last_batch(&mut self) {
+        let Some(batch) = self.last_batch.clone() else {
+            self.say("没有可撤销的批量编辑");
+            return;
+        };
+        match self.team.undo_issue_batch(&self.team.me(), batch.id) {
+            Ok(batch) => self.say(format!(
+                "已撤销批量编辑（{} 个任务）",
+                batch.issue_count
+            )),
+            Err(e) => self.say(format!("撤销失败：{e}")),
+        }
+        self.reload();
+    }
+
+    fn save_batch_issue(
+        &mut self,
+        state_raw: &str,
+        assignee_raw: &str,
+        priority_raw: &str,
+        project_raw: &str,
+        squad_raw: &str,
+        stage_raw: &str,
+        labels_raw: &str,
+    ) -> Result<String, String> {
+        if self.batch_selected.is_empty() {
+            return Err("先勾选要批量编辑的任务".into());
+        }
+        let ids: Vec<IssueId> = self.batch_selected.iter().copied().collect();
+        let mut patch = teamai_service::BatchIssuePatch::default();
+
+        let state_raw = state_raw.trim();
+        if !state_raw.is_empty() {
+            let category = match state_raw.to_ascii_lowercase().as_str() {
+                "backlog" | "待办" => Some(StateCategory::Backlog),
+                "todo" | "排队" => Some(StateCategory::Todo),
+                "inprogress" | "in_progress" | "执行中" | "doing" => {
+                    Some(StateCategory::InProgress)
+                }
+                "inreview" | "in_review" | "待评审" | "review" => {
+                    Some(StateCategory::InReview)
+                }
+                "done" | "已完成" => Some(StateCategory::Done),
+                "cancelled" | "canceled" | "已取消" => Some(StateCategory::Cancelled),
+                _ => None,
+            };
+            let state = self
+                .states
+                .iter()
+                .find(|state| {
+                    state.id.to_string() == state_raw
+                        || state.name.eq_ignore_ascii_case(state_raw)
+                        || category == Some(state.category)
+                })
+                .ok_or_else(|| format!("找不到状态列：{state_raw}"))?;
+            patch.state_id = Some(state.id);
+        }
+
+        let assignee_raw = assignee_raw.trim();
+        if !assignee_raw.is_empty() {
+            let lower = assignee_raw.to_ascii_lowercase();
+            if matches!(lower.as_str(), "none" | "-" | "unassigned") {
+                patch.assignee = Some(None);
+            } else if assignee_raw == "我" || lower == "me" {
+                patch.assignee = Some(Some(self.team.me().id));
+            } else {
+                let members = self.team.members().map_err(|e| e.to_string())?;
+                let member = members
+                    .into_iter()
+                    .find(|member| {
+                        member.id.to_string() == assignee_raw
+                            || member.name.eq_ignore_ascii_case(assignee_raw)
+                    })
+                    .ok_or_else(|| format!("找不到成员：{assignee_raw}"))?;
+                patch.assignee = Some(Some(member.id));
+            }
+        }
+
+        let priority_raw = priority_raw.trim();
+        if !priority_raw.is_empty() {
+            patch.priority = Some(
+                priority_raw
+                    .parse::<IssuePriority>()
+                    .map_err(|e: String| e)?,
+            );
+        }
+
+        let project_raw = project_raw.trim();
+        if !project_raw.is_empty() {
+            let lower = project_raw.to_ascii_lowercase();
+            patch.project_id = Some(
+                if matches!(lower.as_str(), "none" | "-" | "0" | "null") {
+                    None
+                } else {
+                    let projects = self.team.projects().map_err(|e| e.to_string())?;
+                    Some(
+                        projects
+                            .into_iter()
+                            .find(|project| {
+                                project.id.to_string() == project_raw
+                                    || project.key.eq_ignore_ascii_case(project_raw)
+                                    || project.name.eq_ignore_ascii_case(project_raw)
+                            })
+                            .ok_or_else(|| format!("找不到项目：{project_raw}"))?
+                            .id,
+                    )
+                },
+            );
+        }
+
+        let squad_raw = squad_raw.trim();
+        if !squad_raw.is_empty() {
+            let lower = squad_raw.to_ascii_lowercase();
+            patch.squad_id = Some(
+                if matches!(lower.as_str(), "none" | "-" | "0" | "null") {
+                    None
+                } else {
+                    let squads = self.team.squads().map_err(|e| e.to_string())?;
+                    Some(
+                        squads
+                            .into_iter()
+                            .find(|squad| {
+                                squad.id.to_string() == squad_raw
+                                    || squad.name.eq_ignore_ascii_case(squad_raw)
+                            })
+                            .ok_or_else(|| format!("找不到小队：{squad_raw}"))?
+                            .id,
+                    )
+                },
+            );
+        }
+
+        let stage_raw = stage_raw.trim();
+        if !stage_raw.is_empty() {
+            patch.stage = Some(parse_stage_input(stage_raw)?);
+        }
+
+        let labels_raw = labels_raw.trim();
+        if !labels_raw.is_empty() {
+            let labels = self.team.labels().map_err(|e| e.to_string())?;
+            for part in labels_raw
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+            {
+                let (remove, name) = if let Some(rest) = part.strip_prefix('+') {
+                    (false, rest.trim())
+                } else if let Some(rest) = part.strip_prefix('-') {
+                    (true, rest.trim())
+                } else {
+                    (false, part)
+                };
+                let label = labels
+                    .iter()
+                    .find(|label| {
+                        label.id.to_string() == name || label.name.eq_ignore_ascii_case(name)
+                    })
+                    .ok_or_else(|| format!("找不到标签：{name}"))?;
+                if remove {
+                    patch.remove_labels.push(label.id);
+                } else {
+                    patch.add_labels.push(label.id);
+                }
+            }
+        }
+
+        if patch.is_empty() {
+            return Err("至少填写一项要批量修改的字段".into());
+        }
+        let batch = self
+            .team
+            .batch_update_issues(&self.team.me(), &ids, &patch)
+            .map_err(|e| format!("批量编辑失败：{e}"))?;
+        self.batch_selected.clear();
+        self.last_batch = Some(batch.clone());
+        Ok(format!(
+            "已批量更新 {} 个任务（可撤销）",
+            batch.issue_count
+        ))
     }
 
     fn desktop_filters_from_filter(
@@ -4365,6 +4600,7 @@ impl Workbench {
                 None => Err("id 无效".into()),
             },
             ManageKind::Workspace => Err("工作区不能在这里删除".into()),
+            ManageKind::BatchIssue => Err("批量编辑请在任务页撤销".into()),
         };
         match result {
             Ok(()) => self.say(format!("{} 已删除", kind.label())),

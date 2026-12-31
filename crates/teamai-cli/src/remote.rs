@@ -17,14 +17,14 @@ use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId, MemberId,
-    ProjectId,
-    PullRequestId, RunId, RuntimeId, SquadId,
+    AgentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
+    MemberId, ProjectId, PullRequestId, RunId, RuntimeId, SquadId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
+use teamai_core::issue_batch::IssueBatch;
 use teamai_core::issue_view::{
     IssueView, builtin_issue_view,
 };
@@ -33,7 +33,7 @@ use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::property::{IssueProperty, property_filters_json};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::{NewIssue, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewIssue, ViewPatch};
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
@@ -644,6 +644,18 @@ impl Remote {
                 cost_usd: payload["usage"]["cost_usd"].as_f64().unwrap_or_default(),
                 states,
             })
+        };
+        self.block(fut)
+    }
+
+    pub fn me_id(&self) -> CliResult<MemberId> {
+        let fut = async {
+            let payload: Value = self.get("/api/workspace").await?;
+            payload["me"]["id"]
+                .as_str()
+                .ok_or_else(|| "服务端没有返回当前成员".to_string())?
+                .parse::<MemberId>()
+                .map_err(|e| format!("当前成员编号无效：{e}").into())
         };
         self.block(fut)
     }
@@ -1332,6 +1344,81 @@ impl Remote {
 
     pub fn issue_by_key(&self, key: &str) -> CliResult<Option<Issue>> {
         self.block(self.get(&format!("/api/issues/by-key/{key}")))
+    }
+
+    pub fn batch_update_issues(
+        &self,
+        ids: &[IssueId],
+        patch: &BatchIssuePatch,
+    ) -> CliResult<IssueBatch> {
+        let mut body = json!({
+            "issue_ids": ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "add_labels": patch.add_labels.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "remove_labels": patch.remove_labels.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        });
+        let object = body.as_object_mut().expect("object");
+        if let Some(state_id) = patch.state_id {
+            object.insert("state_id".into(), json!(state_id.to_string()));
+        }
+        if let Some(priority) = patch.priority {
+            object.insert("priority".into(), json!(priority.as_str()));
+        }
+        if let Some(assignee) = patch.assignee {
+            object.insert(
+                "assignee".into(),
+                match assignee {
+                    Some(id) => json!(id.to_string()),
+                    None => Value::Null,
+                },
+            );
+        }
+        if let Some(project) = patch.project_id {
+            object.insert(
+                "project_id".into(),
+                match project {
+                    Some(id) => json!(id.to_string()),
+                    None => Value::Null,
+                },
+            );
+        }
+        if let Some(squad) = patch.squad_id {
+            object.insert(
+                "squad_id".into(),
+                match squad {
+                    Some(id) => json!(id.to_string()),
+                    None => Value::Null,
+                },
+            );
+        }
+        if let Some(stage) = patch.stage {
+            object.insert(
+                "stage".into(),
+                match stage {
+                    Some(stage) => json!(stage),
+                    None => Value::Null,
+                },
+            );
+        }
+        self.block(self.post("/api/issues/batch", body))
+    }
+
+    pub fn undo_issue_batch(&self, id: BatchId) -> CliResult<IssueBatch> {
+        self.block(self.post(
+            &format!("/api/issue-batches/{id}/undo"),
+            json!({}),
+        ))
+    }
+
+    pub fn latest_issue_batch(&self) -> CliResult<Option<IssueBatch>> {
+        self.block(self.get("/api/issue-batches/latest"))
+    }
+
+    pub fn issue_batches(&self, limit: usize) -> CliResult<Vec<IssueBatch>> {
+        let fut = async {
+            let payload: Value = self.get(&format!("/api/issue-batches?limit={limit}")).await?;
+            serde_json::from_value(payload["batches"].clone()).map_err(Into::into)
+        };
+        self.block(fut)
     }
 
     pub fn create_issue(&self, new: &NewIssue) -> CliResult<Issue> {

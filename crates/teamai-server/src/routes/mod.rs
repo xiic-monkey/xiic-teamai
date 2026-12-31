@@ -6,6 +6,7 @@
 pub mod admin;
 pub mod agent_access;
 pub mod audit;
+pub mod batches;
 pub mod chat;
 pub mod docs;
 pub mod inbox;
@@ -185,6 +186,10 @@ pub fn app(state: AppState) -> Router {
         .route("/tokens/{id}", delete(tokens::delete))
         .route("/issues", get(issues::list).post(issues::create))
         .route("/issues/by-key/{key}", get(issues::by_key))
+        .route("/issues/batch", post(batches::batch_update))
+        .route("/issue-batches", get(batches::list))
+        .route("/issue-batches/latest", get(batches::latest))
+        .route("/issue-batches/{id}/undo", post(batches::undo))
         .route(
             "/issues/{id}",
             get(issues::get)

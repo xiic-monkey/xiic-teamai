@@ -23,7 +23,7 @@ use teamai_core::property::{
     DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
 };
 use teamai_core::workflow::StateCategory;
-use teamai_service::{NewIssue, Team, TeamConfig, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewIssue, Team, TeamConfig, ViewPatch};
 use teamai_store::IssueFilter;
 
 use backend::Ctx;
@@ -1015,6 +1015,125 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             let lookup = ctx.lookup()?;
             println!("已更新 {}", lookup.issue_key(&issue));
+            Ok(())
+        }
+        "batch" => {
+            let ids: Vec<teamai_core::ids::IssueId> = args
+                .positional()
+                .iter()
+                .map(|raw| backend::find_issue(ctx, raw).map(|issue| issue.id))
+                .collect::<CliResult<Vec<_>>>()?;
+            if ids.is_empty() {
+                return Err(
+                    "用法：teamai issue batch <KEY> [<KEY> ...] [--state 列名|类别] [--priority P] [--assignee 名字|我|none] [--project 短码|none] [--squad 小队|none] [--stage N|none] [--add-label 标签] [--remove-label 标签]"
+                        .into(),
+                );
+            }
+            let mut patch = BatchIssuePatch::default();
+            if let Some(raw) = args.opt("--state") {
+                patch.state_id = Some(resolve_state_id(ctx, &raw)?);
+            }
+            if let Some(raw) = args.opt("--priority") {
+                patch.priority = Some(parse_priority(&raw)?);
+            }
+            if let Some(raw) = args.opt("--assignee") {
+                patch.assignee = Some(
+                    if raw.is_empty()
+                        || matches!(raw.as_str(), "none" | "-" | "unassigned")
+                    {
+                        None
+                    } else if raw == "我" || raw.eq_ignore_ascii_case("me") {
+                        Some(ctx.me_id()?)
+                    } else {
+                        Some(find_member(ctx, &raw)?.id)
+                    },
+                );
+            }
+            if let Some(raw) = args.opt("--project") {
+                patch.project_id = Some(
+                    if raw.is_empty()
+                        || matches!(raw.as_str(), "none" | "-" | "0" | "null")
+                    {
+                        None
+                    } else {
+                        Some(backend::find_project(ctx, &raw)?.id)
+                    },
+                );
+            }
+            if let Some(raw) = args.opt("--squad") {
+                patch.squad_id = Some(
+                    if raw.is_empty()
+                        || matches!(raw.as_str(), "none" | "-" | "0" | "null")
+                    {
+                        None
+                    } else {
+                        Some(backend::find_squad(ctx, &raw)?.id)
+                    },
+                );
+            }
+            if let Some(raw) = args.opt("--stage") {
+                patch.stage = Some(parse_stage_flag(&raw)?);
+            }
+            for raw in args.opts("--add-label") {
+                for part in raw.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+                    patch.add_labels.push(backend::find_label(ctx, part)?.id);
+                }
+            }
+            for raw in args.opts("--remove-label") {
+                for part in raw.split(',').map(str::trim).filter(|part| !part.is_empty()) {
+                    patch.remove_labels.push(backend::find_label(ctx, part)?.id);
+                }
+            }
+            if patch.is_empty() {
+                return Err(
+                    "至少给 --state / --priority / --assignee / --project / --squad / --stage / --add-label / --remove-label 之一"
+                        .into(),
+                );
+            }
+            let batch = ctx.batch_update_issues(&ids, &patch)?;
+            println!(
+                "{}  已批量更新 {} 个任务  {}",
+                batch.id, batch.issue_count, batch.summary
+            );
+            Ok(())
+        }
+        "undo" => {
+            let id = match args.pos(0).filter(|raw| !raw.is_empty() && raw != "last") {
+                Some(raw) => raw
+                    .parse::<teamai_core::ids::BatchId>()
+                    .map_err(|_| format!("无法解析的批次编号：{raw}"))?,
+                None => ctx
+                    .latest_issue_batch()?
+                    .ok_or("没有可撤销的批量编辑")?
+                    .id,
+            };
+            let batch = ctx.undo_issue_batch(id)?;
+            println!(
+                "{}  已撤销批量编辑（{} 个任务）",
+                batch.id, batch.issue_count
+            );
+            Ok(())
+        }
+        "batches" => {
+            let limit = match args.opt("--limit") {
+                Some(raw) => raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("limit 必须是正整数：{raw}"))?,
+                None => 20,
+            };
+            for batch in ctx.issue_batches(limit)? {
+                println!(
+                    "{}  {}  {} 个任务  {}",
+                    batch.id,
+                    if batch.undone_at.is_some() {
+                        "已撤销"
+                    } else {
+                        "可撤销"
+                    },
+                    batch.issue_count,
+                    batch.summary
+                );
+            }
             Ok(())
         }
         "ls" | "list" => {
@@ -4103,6 +4222,9 @@ fn print_help() {
   issue ls [--view 视图id|名字|内置视图] [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--property 属性=值] [--sort board|priority|due|created|updated|property:<属性>] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none] [--stage N|none]
+  issue batch <KEY> [<KEY> ...] [--state 列名|类别] [--priority P] [--assignee 名字|我|none] [--project 短码|none] [--squad 小队|none] [--stage N|none] [--add-label 标签] [--remove-label 标签]
+  issue undo [批次id|last]   撤销批量编辑（省略或 last 撤销最近一批）
+  issue batches [--limit N]  查看最近批量编辑记录
   issue move <KEY> <列名|类别|状态id>
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>

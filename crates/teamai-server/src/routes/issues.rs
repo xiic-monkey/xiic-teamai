@@ -200,7 +200,7 @@ impl IssueQuery {
     }
 }
 
-fn resolve_project(team: &teamai_service::Team, raw: &str) -> Result<ProjectId, ApiError> {
+pub(crate) fn resolve_project(team: &teamai_service::Team, raw: &str) -> Result<ProjectId, ApiError> {
     let projects = team.projects()?;
     if let Ok(id) = raw.parse::<ProjectId>()
         && projects.iter().any(|p| p.id == id)
@@ -216,7 +216,7 @@ fn resolve_project(team: &teamai_service::Team, raw: &str) -> Result<ProjectId, 
         .ok_or_else(|| ApiError::bad_request(format!("找不到项目：{raw}")))
 }
 
-fn resolve_issue(team: &teamai_service::Team, raw: &str) -> Result<IssueId, ApiError> {
+pub(crate) fn resolve_issue(team: &teamai_service::Team, raw: &str) -> Result<IssueId, ApiError> {
     if let Ok(id) = raw.parse::<IssueId>()
         && team.issue(id).is_ok()
     {
@@ -239,7 +239,7 @@ fn parse_time_bound(raw: Option<&str>, name: &str) -> Result<Option<i64>, ApiErr
         .ok_or_else(|| ApiError::bad_request(format!("{name} 日期格式应为 YYYY-MM-DD：{raw}")))
 }
 
-fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<StateId, ApiError> {
+pub(crate) fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<StateId, ApiError> {
     let states = team.states()?;
     if let Ok(id) = raw.parse::<StateId>()
         && states.iter().any(|s| s.id == id)
@@ -266,7 +266,7 @@ fn resolve_state(team: &teamai_service::Team, raw: &str) -> Result<StateId, ApiE
         .ok_or_else(|| ApiError::bad_request(format!("找不到状态列：{raw}")))
 }
 
-fn resolve_member(team: &teamai_service::Team, raw: &str) -> Result<MemberId, ApiError> {
+pub(crate) fn resolve_member(team: &teamai_service::Team, raw: &str) -> Result<MemberId, ApiError> {
     if raw == "我" || raw.eq_ignore_ascii_case("me") {
         return Ok(team.me().id);
     }
@@ -283,7 +283,7 @@ fn resolve_member(team: &teamai_service::Team, raw: &str) -> Result<MemberId, Ap
         .ok_or_else(|| ApiError::bad_request(format!("找不到成员：{raw}")))
 }
 
-fn resolve_label(team: &teamai_service::Team, raw: &str) -> Result<LabelId, ApiError> {
+pub(crate) fn resolve_label(team: &teamai_service::Team, raw: &str) -> Result<LabelId, ApiError> {
     let labels = team.labels()?;
     if let Ok(id) = raw.parse::<LabelId>()
         && labels.iter().any(|l| l.id == id)
@@ -297,7 +297,7 @@ fn resolve_label(team: &teamai_service::Team, raw: &str) -> Result<LabelId, ApiE
         .ok_or_else(|| ApiError::bad_request(format!("找不到标签：{raw}")))
 }
 
-fn resolve_squad(team: &teamai_service::Team, raw: &str) -> Result<SquadId, ApiError> {
+pub(crate) fn resolve_squad(team: &teamai_service::Team, raw: &str) -> Result<SquadId, ApiError> {
     let squads = team.squads()?;
     if let Ok(id) = raw.parse::<SquadId>()
         && squads.iter().any(|s| s.id == id)
@@ -466,7 +466,7 @@ pub struct PatchIssue {
 }
 
 /// `stage` 接受正整数、数字字符串、null/none 或空字符串（清除）。
-fn double_option_stage<'de, D>(deserializer: D) -> Result<Option<Option<i32>>, D::Error>
+pub(crate) fn double_option_stage<'de, D>(deserializer: D) -> Result<Option<Option<i32>>, D::Error>
 where
     D: Deserializer<'de>,
 {

@@ -448,7 +448,7 @@ impl Team {
     /// 子任务关闭后检查阶段屏障：最低未完成阶段里的子任务全部进入终态时，
     /// 通知父任务负责人。只有还有更高的已分阶段在等待时才按阶段通知；
     /// 最后一个阶段关闭时先不通知，等全部子任务（包括未分阶段）都结束再汇总通知一次。
-    fn notify_child_barrier(&self, child_id: IssueId) -> ServiceResult<()> {
+    pub(crate) fn notify_child_barrier(&self, child_id: IssueId) -> ServiceResult<()> {
         let child = self.issue(child_id)?;
         let Some(parent_id) = child.parent else {
             return Ok(());

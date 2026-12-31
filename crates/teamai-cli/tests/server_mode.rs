@@ -889,6 +889,33 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["view", "ls"], &mut runs, &mut ids);
+    // 批量编辑与撤销
+    take(
+        backend,
+        &[
+            "issue",
+            "batch",
+            "1",
+            "2",
+            "--state",
+            "done",
+            "--priority",
+            "high",
+            "--assignee",
+            "我",
+            "--stage",
+            "1",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "batches"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "undo", "last"], &mut runs, &mut ids);
+    take(backend, &["issue", "batches"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "1"], &mut runs, &mut ids);
+    take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
 
     (runs, ids)
 }

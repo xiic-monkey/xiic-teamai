@@ -6,8 +6,8 @@
 use crate::error::{CoreError, CoreResult};
 use crate::exec::ReviewVerdict;
 use crate::ids::{
-    ActivityId, AutopilotId, CommentId, IssueId, IssuePropertyId, LabelId, MemberId, ProjectId,
-    ReviewId, RunId, SquadId, StateId, WorkspaceId,
+    ActivityId, AutopilotId, BatchId, CommentId, IssueId, IssuePropertyId, LabelId, MemberId,
+    ProjectId, ReviewId, RunId, SquadId, StateId, WorkspaceId,
 };
 use crate::time::now_ms;
 use crate::workflow::{StateCategory, WorkflowState};
@@ -495,6 +495,15 @@ pub enum ActivityKind {
     AutopilotFired {
         autopilot: AutopilotId,
     },
+    /// 一次批量编辑（每个受影响任务记一条）。
+    BatchEdited {
+        batch: BatchId,
+        summary: String,
+    },
+    /// 撤销一次批量编辑。
+    BatchUndone {
+        batch: BatchId,
+    },
 }
 
 impl ActivityKind {
@@ -543,6 +552,8 @@ impl ActivityKind {
                 ReviewVerdict::Commented => "留下评审意见".into(),
             },
             Self::AutopilotFired { .. } => "由自动驾驶创建".into(),
+            Self::BatchEdited { summary, .. } => summary.clone(),
+            Self::BatchUndone { .. } => "撤销了批量编辑".into(),
         }
     }
 }

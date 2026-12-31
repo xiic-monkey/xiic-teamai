@@ -19,6 +19,7 @@ pub mod schema;
 
 mod agent_repo;
 mod automation_repo;
+mod batch_repo;
 mod collab_repo;
 mod exec_repo;
 mod integration_repo;
@@ -191,6 +192,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(schema::V17)?;
             tx.pragma_update(None, "user_version", 17)?;
+            tx.commit()?;
+        }
+        if version < 18 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V18)?;
+            tx.pragma_update(None, "user_version", 18)?;
             tx.commit()?;
         }
         Ok(())

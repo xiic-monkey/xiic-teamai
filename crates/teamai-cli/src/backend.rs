@@ -17,13 +17,14 @@ use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId, MemberId,
-    ProjectId, PullRequestId, RunId, RuntimeId, SquadId, StateId,
+    AgentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
+    MemberId, ProjectId, PullRequestId, RunId, RuntimeId, SquadId, StateId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
+use teamai_core::issue_batch::IssueBatch;
 use teamai_core::issue_view::{
     IssueView, IssueViewScopeType, builtin_issue_view,
 };
@@ -32,7 +33,7 @@ use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::property::IssueProperty;
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::{NewIssue, Team, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewIssue, Team, ViewPatch};
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
@@ -1288,6 +1289,45 @@ impl Ctx {
         match self {
             Self::Local(t) => Ok(t.issue(id)?),
             Self::Remote(r) => r.issue(id),
+        }
+    }
+
+    pub fn me_id(&self) -> CliResult<MemberId> {
+        match self {
+            Self::Local(t) => Ok(t.me().id),
+            Self::Remote(r) => r.me_id(),
+        }
+    }
+
+    pub fn batch_update_issues(
+        &self,
+        ids: &[IssueId],
+        patch: &BatchIssuePatch,
+    ) -> CliResult<IssueBatch> {
+        match self {
+            Self::Local(t) => Ok(t.batch_update_issues(&t.me(), ids, patch)?),
+            Self::Remote(r) => r.batch_update_issues(ids, patch),
+        }
+    }
+
+    pub fn undo_issue_batch(&self, id: BatchId) -> CliResult<IssueBatch> {
+        match self {
+            Self::Local(t) => Ok(t.undo_issue_batch(&t.me(), id)?),
+            Self::Remote(r) => r.undo_issue_batch(id),
+        }
+    }
+
+    pub fn latest_issue_batch(&self) -> CliResult<Option<IssueBatch>> {
+        match self {
+            Self::Local(t) => Ok(t.latest_issue_batch(&t.me())?),
+            Self::Remote(r) => r.latest_issue_batch(),
+        }
+    }
+
+    pub fn issue_batches(&self, limit: usize) -> CliResult<Vec<IssueBatch>> {
+        match self {
+            Self::Local(t) => Ok(t.issue_batches(&t.me(), limit)?),
+            Self::Remote(r) => r.issue_batches(limit),
         }
     }
 

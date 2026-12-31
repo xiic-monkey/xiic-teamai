@@ -145,6 +145,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Property => "property",
         ManageKind::PropertyValue => "property-value",
         ManageKind::View => "view",
+        ManageKind::BatchIssue => "batch-issue",
         ManageKind::Skill => "skill",
         ManageKind::Squad => "squad",
         ManageKind::Autopilot => "autopilot",
@@ -1687,6 +1688,44 @@ impl Workbench {
         let mut right = div().flex_shrink_0().flex().items_center().gap(px(ui::SP_3));
 
         if self.view == View::Board {
+            if !self.batch_selected.is_empty() {
+                right = right
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.accent)
+                            .child(format!("已选 {} 个", self.batch_selected.len())),
+                    )
+                    .child(
+                        Button::new("btn-batch-edit")
+                            .compact()
+                            .primary()
+                            .label("批量编辑")
+                            .on_click(cx.listener(|this, _e, _w, cx| {
+                                this.open_batch_edit(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("btn-batch-clear")
+                            .compact()
+                            .label("清空选择")
+                            .on_click(cx.listener(|this, _e, _w, cx| {
+                                this.batch_selected.clear();
+                                cx.notify();
+                            })),
+                    );
+            }
+            if let Some(batch) = self.last_batch.clone() {
+                right = right.child(
+                    Button::new("btn-batch-undo")
+                        .compact()
+                        .label(format!("撤销批量（{}）", batch.issue_count))
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            this.undo_last_batch();
+                            cx.notify();
+                        })),
+                );
+            }
             let mut layouts = div().flex().items_center().gap(px(ui::SP_1));
             for layout in IssueLayout::all() {
                 let mut button = Button::new(ElementId::from(format!(
@@ -1722,6 +1761,7 @@ impl Workbench {
                         this.filters.clear();
                         this.view_issue_ids = None;
                         this.active_view_id = None;
+                        this.batch_selected.clear();
                         cx.notify();
                     })),
             );
@@ -2073,6 +2113,39 @@ impl Workbench {
             .into_any_element()
     }
 
+    fn batch_checkbox(
+        &self,
+        p: &Palette,
+        id: IssueId,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let checked = self.batch_selected.contains(&id);
+        let mut box_ = div()
+            .id(ElementId::from(format!("batch-check-{id}")))
+            .size(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if checked { p.accent } else { p.line })
+            .bg(if checked { p.accent } else { p.panel })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.toggle_batch_select(id);
+                cx.notify();
+            }));
+        if checked {
+            box_ = box_.child(icon(
+                IconName::Check,
+                Hsla::from(rgb(0xffffff)),
+                12.,
+            ));
+        }
+        box_.into_any_element()
+    }
+
     fn issue_list_row(
         &self,
         p: &Palette,
@@ -2081,6 +2154,7 @@ impl Workbench {
     ) -> gpui_kit::AnyElement {
         let id = issue.id;
         let selected = self.selected == Some(id);
+        let batch_checked = self.batch_selected.contains(&id);
         let key = self.issue_key(issue);
         let (prio_c, prio_t) = prio_color(issue.priority, p);
         let state = self.state_of(issue.state_id);
@@ -2102,14 +2176,15 @@ impl Workbench {
             .py(px(ui::SP_3))
             .rounded(px(ui::RADIUS))
             .border_1()
-            .border_color(if selected { p.accent_line } else { p.line_soft })
-            .bg(if selected { p.accent_soft } else { p.panel_2 })
+            .border_color(if selected || batch_checked { p.accent_line } else { p.line_soft })
+            .bg(if selected || batch_checked { p.accent_soft } else { p.panel_2 })
             .cursor_pointer()
             .hover(|s| s.border_color(p.line))
             .on_click(cx.listener(move |this, _e, _w, cx| {
                 this.select(id);
                 cx.notify();
             }))
+            .child(self.batch_checkbox(p, id, cx))
             .child(
                 div()
                     .w(px(82.))
@@ -2210,6 +2285,7 @@ impl Workbench {
             .text_xs()
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(p.text_3)
+            .child(div().w(px(16.)))
             .child(div().w(px(82.)).child("编号"))
             .child(div().flex_1().child("标题"))
             .child(div().w(px(90.)).child("状态"))
@@ -2239,6 +2315,7 @@ impl Workbench {
     ) -> gpui_kit::AnyElement {
         let id = issue.id;
         let selected = self.selected == Some(id);
+        let batch_checked = self.batch_selected.contains(&id);
         let key = self.issue_key(issue);
         let state = self.state_of(issue.state_id);
         let state_name = state.map(|s| s.name.clone()).unwrap_or_default();
@@ -2260,13 +2337,14 @@ impl Workbench {
             .py(px(ui::SP_2))
             .border_b_1()
             .border_color(p.line_soft)
-            .bg(if selected { p.accent_soft } else { p.panel })
+            .bg(if selected || batch_checked { p.accent_soft } else { p.panel })
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .on_click(cx.listener(move |this, _e, _w, cx| {
                 this.select(id);
                 cx.notify();
             }))
+            .child(self.batch_checkbox(p, id, cx))
             .child(
                 div()
                     .w(px(82.))
@@ -5473,6 +5551,7 @@ impl Workbench {
                 ManageKind::State => "状态列名",
                 ManageKind::Property => "属性名",
                 ManageKind::View => "视图名",
+                ManageKind::BatchIssue => "状态（留空不改）",
                 ManageKind::PropertyValue => "值",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
@@ -5506,6 +5585,7 @@ impl Workbench {
             ManageKind::Label => ("颜色", ""),
             ManageKind::Property => ("类型", ""),
             ManageKind::View => ("可见范围（private/workspace）", ""),
+            ManageKind::BatchIssue => ("负责人（名字/我/none，留空不改）", ""),
             ManageKind::Relation => ("关系类型", ""),
             ManageKind::PullRequest => ("PR 编号", ""),
             ManageKind::Agent => ("provider", ""),
@@ -5546,6 +5626,7 @@ impl Workbench {
             ManageKind::Project => ("项目描述", ""),
             ManageKind::Property => ("属性说明（可选）", ""),
             ManageKind::View => ("筛选 query JSON（对象）", ""),
+            ManageKind::BatchIssue => ("优先级（none/low/medium/high/urgent，留空不改）", ""),
             _ => ("", ""),
         };
         if !text_label.is_empty()
@@ -5660,6 +5741,32 @@ impl Workbench {
                 ),
                 (
                     "展示 display JSON（对象，viewMode=list/board/table/gantt/swimlane）",
+                    form.extra_d.clone(),
+                ),
+            ] {
+                if let Some(state) = state {
+                    body = body.child(field_label(label, p)).child(
+                        div()
+                            .h(px(ui::INPUT_H))
+                            .flex()
+                            .items_center()
+                            .px(px(ui::SP_3))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.panel_2)
+                            .child(TextInput::new(&state).w_full()),
+                    );
+                }
+            }
+        }
+        if kind == ManageKind::BatchIssue {
+            for (label, state) in [
+                ("项目（短码/名字/none，留空不改）", form.extra_a.clone()),
+                ("小队（名字/none，留空不改）", form.extra_b.clone()),
+                ("阶段（正整数/none，留空不改）", form.extra_c.clone()),
+                (
+                    "标签增减（+标签 添加，-标签 移除，逗号分隔，留空不改）",
                     form.extra_d.clone(),
                 ),
             ] {

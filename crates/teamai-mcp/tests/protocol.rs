@@ -213,6 +213,9 @@ fn 工具清单覆盖读写与排障() {
         "teamai_skill_delete",
         "teamai_skill_sync",
         "teamai_issue_update",
+        "teamai_issue_batch_update",
+        "teamai_issue_batch_undo",
+        "teamai_issue_batch_list",
         "teamai_channel_notify",
         "teamai_issue_delete",
         "teamai_inbox_read",
@@ -520,6 +523,64 @@ fn 项目文档工具能增删改查() {
     )))
     .unwrap();
     assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 批量编辑工具支持更新撤销与列表() {
+    let (team, server) = fixture("issue-batches");
+    team.create_issue(NewIssue::new("批量甲")).unwrap();
+    team.create_issue(NewIssue::new("批量乙")).unwrap();
+    let label = team.create_label("热点", "#ff0000").unwrap();
+
+    let updated = call(
+        &server,
+        "teamai_issue_batch_update",
+        json!({
+            "keys": ["#1", "#2"],
+            "state": "done",
+            "priority": "high",
+            "assignee": "我",
+            "stage": 2,
+            "add_labels": ["热点"]
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let batch: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(batch["issue_count"], 2);
+    assert!(batch["id"].as_str().unwrap().starts_with("bat_"));
+    assert!(batch["undone_at"].is_null());
+
+    for key in ["#1", "#2"] {
+        let detail = call(&server, "teamai_issue_get", json!({"key": key}));
+        let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+        assert_eq!(detail["category"], "done");
+        assert_eq!(detail["priority"], "高");
+        assert_eq!(detail["stage"], 2);
+        assert_eq!(detail["assignee"], "我");
+        assert_eq!(detail["labels"], json!([label.name.clone()]));
+    }
+
+    let undone = call(&server, "teamai_issue_batch_undo", json!({}));
+    assert_eq!(undone["isError"], false, "{}", text_of(&undone));
+    let undone: Value = serde_json::from_str(&text_of(&undone)).unwrap();
+    assert_eq!(undone["id"], batch["id"]);
+    assert!(undone["undone_at"].is_number());
+
+    let detail = call(&server, "teamai_issue_get", json!({"key": "#1"}));
+    let detail: Value = serde_json::from_str(&text_of(&detail)).unwrap();
+    assert_eq!(detail["priority"], "无");
+    assert!(detail["stage"].is_null());
+    assert!(detail["assignee"].is_null());
+    assert_eq!(detail["labels"], json!([]));
+
+    let listed = call(&server, "teamai_issue_batch_list", json!({"limit": 5}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["batches"][0]["id"], batch["id"]);
+    assert!(listed["batches"][0]["undone_at"].is_number());
+
+    let again = call(&server, "teamai_issue_batch_undo", json!({}));
+    assert_eq!(again["isError"], true);
 }
 
 #[test]

@@ -25,6 +25,7 @@ pub mod exec;
 pub mod ids;
 pub mod integration;
 pub mod issue;
+pub mod issue_batch;
 pub mod issue_view;
 pub mod org;
 pub mod project;
@@ -50,6 +51,9 @@ pub use integration::{Channel, ChannelKind, Integration, IntegrationKind, PullRe
 pub use issue::{
     Activity, ActivityKind, Comment, Issue, IssuePriority, IssueRelation, IssueSummary, Label,
     RelationKind,
+};
+pub use issue_batch::{
+    IssueBatch, IssueBatchItem, IssueBatchSnapshot, MAX_BATCH_ISSUES,
 };
 pub use issue_view::{
     BuiltinIssueView, ISSUE_VIEW_MODES, IssueView, IssueViewDisplay, IssueViewQuery,

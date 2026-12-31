@@ -34,6 +34,7 @@
 | 任务看板与状态机 | 五种布局（看板/列表/表格/甘特/泳道）、状态机流转、筛选排序分页、复制克隆、子任务阶段、逾期提醒 |
 | 任务自定义属性 | 11 种类型的自定义字段，可筛选、排序、按值过滤 |
 | 保存视图与多布局 | 把筛选、排序、布局存成视图，私有或共享，带乐观锁 |
+| 批量编辑与撤销 | 一次改多个任务的状态/优先级/负责人/项目/小队/阶段/标签；快照可撤销，后续字段被改则拒绝覆盖 |
 | 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复、父子任务；低阶段子任务自动形成隐式阻塞 |
 | 审计事件流 | 工作区与单任务事件流，可按事件类型过滤 |
 | 管理对象 | 智能体、标签、技能、状态列、Autopilot 在 CLI 与桌面端行为一致 |
@@ -62,7 +63,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | Crate | 职责 |
 |---|---|
 | `teamai-core` | 领域模型与状态机，不依赖存储/UI/进程 |
-| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v17） |
+| `teamai-store` | SQLite（WAL）持久化、事件表与广播，schema 迁移（当前 v18） |
 | `teamai-acp` | ACP v1 客户端封装，启动 agent 进程并归一化事件/权限 |
 | `teamai-runner` | 单次运行：worktree、ACP 会话、日志、权限回调、提示词拼装 |
 | `teamai-service` | 业务编排：任务生命周期、派发、重试、租约、自动认领、Autopilot、用量、成员与集成 |
@@ -164,6 +165,11 @@ teamai view edit "我的高优" --name "我的高优任务" --query '{"priorityF
 teamai issue ls --view "我的高优任务"
 teamai issue ls --view my_work
 teamai view rm "我的高优任务"
+
+# 批量编辑与撤销
+teamai issue batch 1 2 --state done --priority high --assignee 我 --stage 1 --add-label 紧急
+teamai issue batches
+teamai issue undo last
 
 teamai skill new 写码 --body "只用 Rust"
 teamai skill edit 写码 --desc "Rust 约定" --tags rust,backend --disable

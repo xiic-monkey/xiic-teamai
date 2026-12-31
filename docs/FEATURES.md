@@ -27,6 +27,10 @@ Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜
 
 可把筛选、搜索、排序与布局保存为视图（HTTP `GET/POST /api/views`、`GET/PATCH/DELETE /api/views/{id}`、`GET /api/views/{id}/issues`；CLI `view ls/show/new/edit/rm` 与 `issue ls --view`；MCP `teamai_view_list/get/create/update/delete` 与 `teamai_issue_list` 的 `view`；桌面端顶栏「保存视图」与侧栏视图组，`issue ls --view` 当前不能与其他筛选参数同时使用）；范围支持 workspace/my/project，私有或工作区共享；query 支持状态/优先级/负责人/创建人/项目/标签/小队/日期/运行/未指派等筛选，display 支持 viewMode=list/board/table/gantt/swimlane、排序、分组与泳道分组；内置视图 all_issues/my_work/working/overdue/blocked；PATCH 必须带 `expected_revision` 乐观锁，冲突返回 409；每个成员每个工作区最多 100 个保存视图；私有视图仅所有者可见，共享视图所有者或 owner/admin 可改删，viewer 只读；桌面端提供看板/列表/表格/甘特/泳道五种布局切换、视图总数与首条任务预览，并可从当前搜索/筛选/排序/布局预填新建视图
 
+## 批量编辑与撤销
+
+一次最多对 100 个任务批量修改状态列、优先级、负责人、项目、小队、子任务阶段，并支持按标签增减；校验失败或权限不足时整批不落库，修改与撤销快照在同一数据库事务提交，每个任务动态记录「批量编辑：...」。撤销时逐字段核对当前值是否仍是批量编辑后的值：未被后续修改的字段恢复原值，任一字段被后续改过则整批返回 409 拒绝，不做部分撤销；已撤销的批次不能再撤销。HTTP `POST /api/issues/batch`（`issue_ids` 支持任务 id/KEY/编号；字段缺省不改，`assignee`/`project_id`/`squad_id`/`stage` 显式 `null` 或 `none` 清空）、`GET /api/issue-batches?limit=`、`GET /api/issue-batches/latest`、`POST /api/issue-batches/{id}/undo`；CLI `issue batch <KEY>... [--state ...] [--priority ...] [--assignee ...] [--project ...] [--squad ...] [--stage ...] [--add-label ...] [--remove-label ...]`、`issue undo [批次id|last]`、`issue batches [--limit N]`；MCP `teamai_issue_batch_update`、`teamai_issue_batch_undo`、`teamai_issue_batch_list`；桌面端在列表/表格布局勾选任务后使用顶栏「批量编辑」，「撤销批量」撤回当前成员最近一批；发起人或 owner/admin 可撤销，viewer 只读。
+
 ## 任务关系与依赖
 
 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；同一父任务下低阶段子任务自动成为高阶段子任务的隐式阻塞（`open_blockers` 与 `/api/issues/{id}/blockers` 会返回它）；支持父子任务（防跨工作区、自引用与成环）；CLI `issue show` 与 MCP `teamai_issue_get` 展示父/子任务、未完成阻塞与关联任务；桌面端任务详情「添加关联」可创建阻塞/被阻塞/相关/重复关系，关联行可点「解除」
@@ -97,11 +101,11 @@ Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webho
 
 ## MCP
 
-stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/复制/指派负责人/改项目/改阶段/评论/改评论/删评论/派活/评审/取消运行）、聊天（共享会话创建/列表/改名/删除、消息读取/发送/派活；带 `agent` 可创建 1:1 私聊，`teamai_chat_stop` 停止回复）、小队、项目（含创建/修改/删除、文档与仓库文档同步/访问白名单）、智能体（创建/修改/删除/绑定 runtime，支持 model/thinking_level/mcp_config）、Provider（列出 31 个内置预设与自定义 provider 的协议/启动命令/探测可执行文件与模型目录，`teamai_provider_models` 查询模型/thinking）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换/删除）、全局搜索（任务/评论/项目文档/聊天/项目/智能体/技能）与审计事件、用量、运行日志（最近一次或指定运行编号，可按 `kind` 逗号多选过滤）、保存视图（`teamai_view_list/get/create/update/delete`，`teamai_issue_list` 可带 `view` 套用内置/保存视图后再叠加筛选参数）
+stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/复制/指派负责人/改项目/改阶段/评论/改评论/删评论/派活/评审/取消运行）、聊天（共享会话创建/列表/改名/删除、消息读取/发送/派活；带 `agent` 可创建 1:1 私聊，`teamai_chat_stop` 停止回复）、小队、项目（含创建/修改/删除、文档与仓库文档同步/访问白名单）、智能体（创建/修改/删除/绑定 runtime，支持 model/thinking_level/mcp_config）、Provider（列出 31 个内置预设与自定义 provider 的协议/启动命令/探测可执行文件与模型目录，`teamai_provider_models` 查询模型/thinking）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换/删除）、全局搜索（任务/评论/项目文档/聊天/项目/智能体/技能）与审计事件、用量、运行日志（最近一次或指定运行编号，可按 `kind` 逗号多选过滤）、保存视图（`teamai_view_list/get/create/update/delete`，`teamai_issue_list` 可带 `view` 套用内置/保存视图后再叠加筛选参数）、批量编辑（`teamai_issue_batch_update/undo/list`，含快照与后续修改冲突保护）
 
 ## 桌面端
 
-gpui-kit 工作台：看板、收件箱、共享聊天与 1:1 私有 Chat（可按智能体新建私聊，直接触发智能体回复并可停止）、全局搜索、智能体、设置页运行时展示 Provider 目录与已探测状态（含默认模型）、智能体表单支持模型、Thinking 级别与 MCP 配置 JSON、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数/子任务阶段）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；项目文档列表显示本地/仓库同步来源；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息）；详情页父任务与子任务可点击跳转；切换任务会丢弃尚未发送的评论/评审草稿，避免误发到别的任务；切换聊天会话同样会丢弃未发送的消息草稿；设置页可编辑状态列名称/颜色并上下移动顺序（HTTP `PATCH /api/states/{id}`、`POST /api/states/{id}/move`，CLI `state move <列名|id> up|down`，MCP `teamai_state_list/update direction`）；自定义颜色用于看板列与详情状态高亮（支持 #RGB/#RRGGBB），调整顺序后看板状态列顺序同步变化；任务页支持看板/列表/表格/甘特/泳道五种布局切换与「保存视图」，侧栏展示内置/保存视图的总数与首条任务预览并可套用，设置页可管理保存视图
+gpui-kit 工作台：看板、收件箱、共享聊天与 1:1 私有 Chat（可按智能体新建私聊，直接触发智能体回复并可停止）、全局搜索、智能体、设置页运行时展示 Provider 目录与已探测状态（含默认模型）、智能体表单支持模型、Thinking 级别与 MCP 配置 JSON、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数/子任务阶段）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；项目文档列表显示本地/仓库同步来源；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息）；详情页父任务与子任务可点击跳转；切换任务会丢弃尚未发送的评论/评审草稿，避免误发到别的任务；切换聊天会话同样会丢弃未发送的消息草稿；设置页可编辑状态列名称/颜色并上下移动顺序（HTTP `PATCH /api/states/{id}`、`POST /api/states/{id}/move`，CLI `state move <列名|id> up|down`，MCP `teamai_state_list/update direction`）；自定义颜色用于看板列与详情状态高亮（支持 #RGB/#RRGGBB），调整顺序后看板状态列顺序同步变化；任务页支持看板/列表/表格/甘特/泳道五种布局切换与「保存视图」，侧栏展示内置/保存视图的总数与首条任务预览并可套用，设置页可管理保存视图；列表/表格布局可勾选任务批量编辑，并可从顶栏「撤销批量」撤回最近一批
 
 ## 自托管
 

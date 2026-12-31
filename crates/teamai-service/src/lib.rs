@@ -33,6 +33,7 @@ mod admin;
 mod agent_access;
 mod audit;
 mod autopilot;
+mod batch;
 mod chat;
 mod detect;
 mod dingtalk;
@@ -71,6 +72,8 @@ pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;
+pub use batch::BatchIssuePatch;
+pub use teamai_core::issue_batch::MAX_BATCH_ISSUES;
 pub use view::{ViewHandle, ViewPatch};
 pub use permission::{PermissionBroker, PendingPermission};
 pub use property::{

@@ -4306,3 +4306,96 @@ fn 内置视图套用与保存当前设置(cx: &mut TestAppContext) {
     assert_eq!(view.display["sortBy"], "priority");
     assert_eq!(view.display["sortDirection"], "desc");
 }
+
+#[gpui_kit::test]
+fn 列表和表格可勾选批量编辑并撤销(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    team.create_issue(NewIssue::new("批量编辑目标")).expect("建第二个任务");
+    let issues = team
+        .issues(&teamai_store::IssueFilter::default())
+        .expect("读任务");
+    let first = issues.iter().find(|i| i.title == "写一个测试用例").unwrap().id;
+    let second = issues.iter().find(|i| i.title == "批量编辑目标").unwrap().id;
+    let me = team.me().id;
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            this.toggle_batch_select(first);
+            this.toggle_batch_select(second);
+        });
+    });
+    for layout in [IssueLayout::List, IssueLayout::Table] {
+        let selected = vcx.update(|_, cx| {
+            wb.update(cx, |this, cx| {
+                this.issue_layout = layout;
+                cx.notify();
+                this.batch_selected.len()
+            })
+        });
+        assert_eq!(selected, 2, "{layout:?} 布局应保留勾选");
+        重画(&mut vcx);
+    }
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.open_batch_edit(cx));
+    });
+    重画(&mut vcx);
+    let kind = vcx.update(|_, cx| wb.read(cx).manage.as_ref().unwrap().kind);
+    assert!(matches!(kind, ManageKind::BatchIssue));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            let form = this.manage.as_mut().expect("批量编辑表单");
+            form.prefill.name = "done".into();
+            form.prefill.sub = "我".into();
+            form.prefill.text = "high".into();
+            form.prefill.extra_c = "2".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+
+    for id in [first, second] {
+        let issue = team.issue(id).unwrap();
+        assert_eq!(issue.priority, teamai_core::issue::IssuePriority::High);
+        assert_eq!(issue.assignee, Some(me));
+        assert_eq!(issue.stage, Some(2));
+        let state = team
+            .states()
+            .unwrap()
+            .into_iter()
+            .find(|state| state.id == issue.state_id)
+            .unwrap();
+        assert_eq!(state.category, StateCategory::Done);
+    }
+    let (selected, last_batch) = vcx.update(|_, cx| {
+        let wb = wb.read(cx);
+        (wb.batch_selected.len(), wb.last_batch.clone())
+    });
+    assert_eq!(selected, 0, "提交后应清空勾选");
+    assert!(last_batch.is_some(), "提交后应留下可撤销的批次");
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| this.undo_last_batch());
+    });
+    重画(&mut vcx);
+    for id in [first, second] {
+        let issue = team.issue(id).unwrap();
+        assert_eq!(issue.priority, teamai_core::issue::IssuePriority::None);
+        assert_eq!(issue.assignee, None);
+        assert_eq!(issue.stage, None);
+        let state = team
+            .states()
+            .unwrap()
+            .into_iter()
+            .find(|state| state.id == issue.state_id)
+            .unwrap();
+        assert_eq!(state.category, StateCategory::Todo);
+    }
+    assert!(vcx.update(|_, cx| wb.read(cx).last_batch.is_none()));
+}

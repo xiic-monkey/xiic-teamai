@@ -28,7 +28,7 @@ use teamai_core::property::{
 };
 use teamai_core::ids::ChatThreadId;
 use teamai_core::workflow::StateCategory;
-use teamai_service::{NewIssue, Team, ViewHandle, ViewPatch};
+use teamai_service::{BatchIssuePatch, NewIssue, Team, ViewHandle, ViewPatch};
 use teamai_store::IssueFilter;
 
 /// 说话用的协议版本。MCP 客户端会拿这个跟自己的版本对一下。
@@ -126,6 +126,9 @@ impl McpServer {
             "teamai_comment_delete" => self.comment_delete(args),
             "teamai_comment_update" => self.comment_update(args),
             "teamai_issue_update" => self.issue_update(args),
+            "teamai_issue_batch_update" => self.issue_batch_update(args),
+            "teamai_issue_batch_undo" => self.issue_batch_undo(args),
+            "teamai_issue_batch_list" => self.issue_batch_list(args),
             "teamai_issue_delete" => self.issue_delete(args),
             "teamai_issue_dispatch" => self.issue_dispatch(args),
             "teamai_issue_review" => self.issue_review(args),
@@ -4094,6 +4097,145 @@ impl McpServer {
         }))
     }
 
+    fn issue_batch_update(&self, args: &Value) -> Result<Value, String> {
+        let raw_keys = args
+            .get("keys")
+            .or_else(|| args.get("issue_ids"))
+            .ok_or("必须给 keys（任务 KEY/编号数组）")?;
+        let keys = string_list_arg(raw_keys, "keys")?;
+        if keys.is_empty() {
+            return Err("keys 不能为空".into());
+        }
+        let mut ids = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let issue = self
+                .team
+                .issue_by_key(key)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("找不到任务 {key}"))?;
+            ids.push(issue.id);
+        }
+
+        let mut patch = BatchIssuePatch::default();
+        if let Some(raw) = args.get("state").and_then(Value::as_str) {
+            patch.state_id = Some(self.resolve_state(raw)?.id);
+        }
+        if let Some(raw) = args.get("priority").and_then(Value::as_str) {
+            patch.priority = Some(parse_priority(raw)?);
+        }
+        if let Some(value) = args.get("assignee") {
+            patch.assignee = Some(match value {
+                Value::Null => None,
+                Value::String(raw) => {
+                    let raw = raw.trim();
+                    if raw.is_empty()
+                        || matches!(raw, "none" | "-" | "unassigned")
+                    {
+                        None
+                    } else if raw == "我" || raw.eq_ignore_ascii_case("me") {
+                        Some(self.team.me().id)
+                    } else {
+                        Some(self.find_member(raw)?.id)
+                    }
+                }
+                _ => return Err("assignee 必须是成员名字/编号、我、none 或 null".into()),
+            });
+        }
+        if let Some(value) = args.get("project") {
+            patch.project_id = Some(match value {
+                Value::Null => None,
+                Value::String(raw) => {
+                    let raw = raw.trim();
+                    if raw.is_empty() || matches!(raw, "none" | "-" | "0") {
+                        None
+                    } else {
+                        Some(self.find_project(raw)?.id)
+                    }
+                }
+                _ => return Err("project 必须是项目短码/名字/编号、none 或 null".into()),
+            });
+        }
+        if let Some(value) = args.get("squad") {
+            patch.squad_id = Some(match value {
+                Value::Null => None,
+                Value::String(raw) => {
+                    let raw = raw.trim();
+                    if raw.is_empty() || matches!(raw, "none" | "-" | "0") {
+                        None
+                    } else {
+                        Some(self.find_squad(raw)?.id)
+                    }
+                }
+                _ => return Err("squad 必须是小队名、none 或 null".into()),
+            });
+        }
+        if let Some(value) = args.get("stage") {
+            patch.stage = Some(parse_stage_arg(value)?);
+        }
+        if let Some(value) = args.get("add_labels") {
+            for raw in string_list_arg(value, "add_labels")? {
+                patch.add_labels.push(self.find_label(&raw)?.id);
+            }
+        }
+        if let Some(value) = args.get("remove_labels") {
+            for raw in string_list_arg(value, "remove_labels")? {
+                patch.remove_labels.push(self.find_label(&raw)?.id);
+            }
+        }
+        if patch.is_empty() {
+            return Err(
+                "至少给 state / priority / assignee / project / squad / stage / add_labels / remove_labels 之一"
+                    .into(),
+            );
+        }
+        let batch = self
+            .team
+            .batch_update_issues(&self.team.me(), &ids, &patch)
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(&batch).map_err(|e| e.to_string())
+    }
+
+    fn issue_batch_undo(&self, args: &Value) -> Result<Value, String> {
+        let id = match args
+            .get("batch_id")
+            .or_else(|| args.get("id"))
+            .or_else(|| args.get("batch"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+        {
+            Some(raw) => raw
+                .parse::<teamai_core::ids::BatchId>()
+                .map_err(|_| format!("无法解析的批次编号：{raw}"))?,
+            None => self
+                .team
+                .latest_issue_batch(&self.team.me())
+                .map_err(|e| e.to_string())?
+                .ok_or("没有可撤销的批量编辑")?
+                .id,
+        };
+        let batch = self
+            .team
+            .undo_issue_batch(&self.team.me(), id)
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(&batch).map_err(|e| e.to_string())
+    }
+
+    fn issue_batch_list(&self, args: &Value) -> Result<Value, String> {
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(20) as usize;
+        let batches = self
+            .team
+            .issue_batches(&self.team.me(), limit)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "count": batches.len(),
+            "batches": batches,
+        }))
+    }
+
     fn issue_delete(&self, args: &Value) -> Result<Value, String> {
         let issue = self.find_issue(args)?;
         let key = self.key_of(issue.project_id, issue.number);
@@ -4558,6 +4700,28 @@ fn parse_due_bound_arg(args: &Value, key: &str) -> Result<Option<i64>, String> {
 }
 
 /// 解析任务阶段参数：正整数或数字字符串；null / none / 空 / 0 表示清除。
+fn string_list_arg(value: &Value, field: &str) -> Result<Vec<String>, String> {
+    match value {
+        Value::String(raw) => Ok(raw
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect()),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("{field} 的每一项都必须是非空字符串"))
+            })
+            .collect(),
+        _ => Err(format!("{field} 必须是字符串数组或逗号分隔字符串")),
+    }
+}
+
 fn parse_stage_arg(value: &Value) -> Result<Option<i32>, String> {
     let raw = match value {
         Value::Null => return Ok(None),
@@ -5138,6 +5302,45 @@ fn tool_list() -> Value {
                     "stage": {"type": ["integer", "string", "null"], "description": "子任务阶段（从 1 开始）；null/none 清除"}
                 },
                 "required": ["key"]
+            }
+        },
+        {
+            "name": "teamai_issue_batch_update",
+            "description": "批量编辑多个任务：状态/优先级/负责人/项目/小队/阶段/标签。字段缺省不动；assignee、project、squad、stage 传 null 或 none 清空。返回批量记录与批次编号，可用于撤销。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "keys": {"type": ["array", "string"], "items": {"type": "string"}, "description": "任务 KEY/编号数组（最多 100 个），也接受逗号分隔字符串"},
+                    "state": {"type": "string", "description": "状态列名、类别或编号"},
+                    "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
+                    "assignee": {"type": ["string", "null"], "description": "成员名字/编号/我；null 或 none 清空"},
+                    "project": {"type": ["string", "null"], "description": "项目短码/名字/编号；null 或 none 清空"},
+                    "squad": {"type": ["string", "null"], "description": "小队名；null 或 none 清空"},
+                    "stage": {"type": ["integer", "string", "null"], "description": "子任务阶段（从 1 开始）；null/none 清空"},
+                    "add_labels": {"type": ["array", "string"], "items": {"type": "string"}, "description": "要加上的标签名/编号（数组或逗号分隔）"},
+                    "remove_labels": {"type": ["array", "string"], "items": {"type": "string"}, "description": "要移除的标签名/编号（数组或逗号分隔）"}
+                },
+                "required": ["keys"]
+            }
+        },
+        {
+            "name": "teamai_issue_batch_undo",
+            "description": "撤销一次批量编辑。给 batch_id 撤销指定批次；省略则撤销最近一次尚未撤销的批量编辑。任务被后续修改冲突时会拒绝。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "batch_id": {"type": "string", "description": "批次编号（也接受 id/batch 别名）；省略撤销最近一批"}
+                }
+            }
+        },
+        {
+            "name": "teamai_issue_batch_list",
+            "description": "列出当前成员最近的批量编辑记录（含已撤销）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "最多返回多少条，默认 20，最大 200"}
+                }
             }
         },
         {

@@ -570,3 +570,20 @@ CREATE INDEX idx_issue_views_workspace_owner ON issue_views(workspace_id, owner_
 CREATE INDEX idx_issue_views_workspace_visibility ON issue_views(workspace_id, visibility);
 CREATE INDEX idx_issue_views_scope ON issue_views(workspace_id, scope_type, scope_id);
 "#;
+
+/// v18：批量编辑记录与撤销快照。
+pub const V18: &str = r#"
+CREATE TABLE issue_batches (
+    id          TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    actor_id    TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    summary     TEXT NOT NULL,
+    issue_count INTEGER NOT NULL CHECK (issue_count >= 0),
+    items       TEXT NOT NULL DEFAULT '[]',
+    created_at  INTEGER NOT NULL,
+    undone_at   INTEGER,
+    undone_by   TEXT REFERENCES members(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_issue_batches_ws_actor ON issue_batches(workspace_id, actor_id, created_at DESC);
+CREATE INDEX idx_issue_batches_ws_created ON issue_batches(workspace_id, created_at DESC);
+"#;

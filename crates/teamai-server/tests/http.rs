@@ -798,6 +798,164 @@ async fn 小队写接口与任务改挂() {
     assert_eq!(res.status(), 400);
 }
 
+#[tokio::test]
+async fn 批量编辑与撤销保护后续修改() {
+    let s = start("batches").await;
+    let alice = s
+        .team
+        .create_member(
+            "alice",
+            Some("batch-alice@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let label = s.team.create_label("热点", "#ff0000").unwrap();
+    let mut ids = Vec::new();
+    for title in ["批量甲", "批量乙"] {
+        let res = s
+            .post("/api/issues")
+            .json(&json!({"title": title}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+        let created: Value = res.json().await.unwrap();
+        ids.push(created["id"].as_str().unwrap().to_string());
+    }
+
+    let res = s
+        .post("/api/issues/batch")
+        .json(&json!({
+            "issue_ids": ids,
+            "state_id": "done",
+            "priority": "high",
+            "assignee": alice.name,
+            "stage": 2,
+            "add_labels": [label.name],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let batch: Value = res.json().await.unwrap();
+    let batch_id = batch["id"].as_str().unwrap().to_string();
+    assert!(batch_id.starts_with("bat_"));
+    assert_eq!(batch["issue_count"], 2);
+    assert!(batch["undone_at"].is_null());
+
+    for id in &ids {
+        let issue: Value = s.json_get(&format!("/api/issues/{id}")).await;
+        assert_eq!(issue["priority"], "high");
+        assert_eq!(issue["assignee"], alice.id.to_string());
+        assert_eq!(issue["stage"], 2);
+        let labels: Vec<String> = issue["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_string())
+            .collect();
+        assert!(labels.contains(&label.id.to_string()));
+    }
+
+    let latest: Value = s.json_get("/api/issue-batches/latest").await;
+    assert_eq!(latest["id"], batch_id);
+    let listed: Value = s.json_get("/api/issue-batches?limit=10").await;
+    assert!(
+        listed["batches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == batch_id)
+    );
+
+    let undone: Value = s
+        .post(&format!("/api/issue-batches/{batch_id}/undo"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(undone["undone_at"].is_number());
+    assert_eq!(undone["undone_by"], s.team.me().id.to_string());
+
+    for id in &ids {
+        let issue: Value = s.json_get(&format!("/api/issues/{id}")).await;
+        assert_eq!(issue["priority"], "none");
+        assert!(issue["assignee"].is_null());
+        assert!(issue["stage"].is_null());
+        assert!(issue["labels"].as_array().unwrap().is_empty());
+    }
+    assert_eq!(
+        s.post(&format!("/api/issue-batches/{batch_id}/undo"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+
+    // 新批次改优先级后，有人又单独改了这个字段：整批撤销拒绝。
+    let second: Value = s
+        .post("/api/issues/batch")
+        .json(&json!({"issue_ids": [ids[0]], "priority": "high"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let res = s
+        .patch(&format!("/api/issues/{}", ids[0]))
+        .json(&json!({"priority": "low"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success());
+    assert_eq!(
+        s.post(&format!(
+            "/api/issue-batches/{}/undo",
+            second["id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .status(),
+        409
+    );
+    let issue: Value = s.json_get(&format!("/api/issues/{}", ids[0])).await;
+    assert_eq!(issue["priority"], "low");
+
+    // viewer 只读：批量写入被拒。
+    let viewer = s
+        .team
+        .create_member(
+            "viewer",
+            Some("batch-viewer@example.com".into()),
+            teamai_core::org::Role::Viewer,
+        )
+        .unwrap();
+    let token: Value = s
+        .post("/api/tokens")
+        .json(&json!({"member_id": viewer.id.to_string(), "name": "batch"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let member_token = token["token"].as_str().unwrap();
+    let res = s
+        .client
+        .post(format!("{}/api/issues/batch", s.base))
+        .header("Authorization", format!("Bearer {member_token}"))
+        .json(&json!({"issue_ids": ids, "priority": "urgent"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}
+
 // ---------------------------------------------------------------- 错误码
 
 #[tokio::test]

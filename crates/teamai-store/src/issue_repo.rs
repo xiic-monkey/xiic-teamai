@@ -27,6 +27,59 @@ i.created_at,i.updated_at,i.closed_at,i.hidden,i.properties,i.stage";
 const LABEL_COLS: &str = "id,workspace_id,name,color";
 const COMMENT_COLS: &str = "id,issue_id,author,body,created_at,updated_at";
 
+/// 写任务行（不含标签）。批量事务与单条更新共用同一段 SQL，避免字段漂移。
+pub(crate) fn update_issue_row(
+    conn: &rusqlite::Connection,
+    issue: &Issue,
+) -> StoreResult<()> {
+    conn.execute(
+        "UPDATE issues SET project_id=?2, number=?3, title=?4, body=?5, state_id=?6,
+            priority=?7, assignee=?8, parent=?9, squad_id=?10, position=?11, due_at=?12,
+            estimate=?13, updated_at=?14, closed_at=?15, hidden=?16, properties=?17,
+            stage=?18 WHERE id=?1",
+        params![
+            issue.id.to_string(),
+            issue.project_id.map(|p| p.to_string()),
+            issue.number,
+            issue.title,
+            issue.body,
+            issue.state_id.to_string(),
+            enum_str(&issue.priority)?,
+            issue.assignee.map(|m| m.to_string()),
+            issue.parent.map(|i| i.to_string()),
+            issue.squad_id.map(|s| s.to_string()),
+            issue.position,
+            issue.due_at,
+            issue.estimate,
+            issue.updated_at,
+            issue.closed_at,
+            crate::b2i(issue.hidden),
+            write_json(&issue.properties)?,
+            issue.stage,
+        ],
+    )?;
+    Ok(())
+}
+
+/// 用给定标签集合替换任务的标签关系。
+pub(crate) fn replace_issue_labels(
+    conn: &rusqlite::Connection,
+    issue_id: IssueId,
+    labels: &[LabelId],
+) -> StoreResult<()> {
+    conn.execute(
+        "DELETE FROM issue_labels WHERE issue_id=?1",
+        [issue_id.to_string()],
+    )?;
+    for label in labels {
+        conn.execute(
+            "INSERT OR IGNORE INTO issue_labels (issue_id,label_id) VALUES (?1,?2)",
+            params![issue_id.to_string(), label.to_string()],
+        )?;
+    }
+    Ok(())
+}
+
 /// 任务列表排序方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IssueSort {
@@ -267,33 +320,8 @@ impl Store {
     }
 
     pub fn update_issue(&self, issue: &Issue) -> StoreResult<()> {
-        self.db().execute(
-            "UPDATE issues SET project_id=?2, number=?3, title=?4, body=?5, state_id=?6,
-                priority=?7, assignee=?8, parent=?9, squad_id=?10, position=?11, due_at=?12,
-                estimate=?13, updated_at=?14, closed_at=?15, hidden=?16, properties=?17,
-                stage=?18 WHERE id=?1",
-            params![
-                issue.id.to_string(),
-                issue.project_id.map(|p| p.to_string()),
-                issue.number,
-                issue.title,
-                issue.body,
-                issue.state_id.to_string(),
-                enum_str(&issue.priority)?,
-                issue.assignee.map(|m| m.to_string()),
-                issue.parent.map(|i| i.to_string()),
-                issue.squad_id.map(|s| s.to_string()),
-                issue.position,
-                issue.due_at,
-                issue.estimate,
-                issue.updated_at,
-                issue.closed_at,
-                crate::b2i(issue.hidden),
-                write_json(&issue.properties)?,
-                issue.stage,
-            ],
-        )?;
-        Ok(())
+        let conn = self.db();
+        update_issue_row(&conn, issue)
     }
 
     /// 下一个任务编号：按工作区 + 项目分别递增（未挂项目的任务共享一套编号）。
