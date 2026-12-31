@@ -60,3 +60,5 @@ strip = true
 [profile.debugging]
 inherits = "dev"
 debug = true
+# 继承自 dev 的 strip 会剥掉刚开启的调试信息，这里必须显式关闭
+strip = "none"
