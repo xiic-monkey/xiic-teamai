@@ -97,6 +97,8 @@ fn setup(name: &str, provider: ProviderSpec, timeout: Duration) -> Fixture {
         squad: None,
         system_prompt: None,
         provider,
+        model: None,
+        thinking_level: None,
         repo,
         worktree_root: worktrees,
         permission_timeout: timeout,

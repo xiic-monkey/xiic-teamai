@@ -437,7 +437,13 @@ impl ProviderSpec {
             description: self.description.clone(),
             builtin: self.builtin,
             env_key: self.env_key(),
+            models: crate::models::catalog(&self.name),
         }
+    }
+
+    /// 这个 provider 的静态模型目录（含 `TEAMAI_MODELS_<NAME>` 覆盖）。
+    pub fn models(&self) -> Vec<teamai_core::provider::ModelInfo> {
+        crate::models::catalog(&self.name)
     }
 
     pub fn env_key(&self) -> String {

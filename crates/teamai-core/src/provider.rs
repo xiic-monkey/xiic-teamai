@@ -44,6 +44,36 @@ impl ProviderProtocol {
     }
 }
 
+/// 一个可选的思考/推理级别。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThinkingLevelInfo {
+    /// 传给 provider 的原始值，例如 `low`、`medium`、`high`。
+    pub id: String,
+    /// 界面展示名。
+    pub label: String,
+    /// 说明文字（可选）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Provider 的模型目录项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    /// 传给 provider 的模型 ID。
+    pub id: String,
+    /// 界面展示名。
+    pub label: String,
+    /// 是否是目录推荐的默认模型。
+    #[serde(default)]
+    pub is_default: bool,
+    /// 未显式指定 thinking 时该模型使用的默认级别（可选）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_thinking: Option<String>,
+    /// 该模型支持的 thinking 级别；为空表示未知/不支持。
+    #[serde(default)]
+    pub thinking_levels: Vec<ThinkingLevelInfo>,
+}
+
 /// 一个可展示/可解析的 Provider。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderInfo {
@@ -63,6 +93,9 @@ pub struct ProviderInfo {
     pub builtin: bool,
     /// 覆盖启动命令用的环境变量名。
     pub env_key: String,
+    /// 静态模型目录（可能为空，表示需要手工填写模型或运行时动态发现）。
+    #[serde(default)]
+    pub models: Vec<ModelInfo>,
 }
 
 impl ProviderInfo {

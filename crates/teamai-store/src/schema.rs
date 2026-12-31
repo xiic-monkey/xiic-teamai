@@ -496,3 +496,8 @@ CREATE INDEX idx_chat_threads_issue ON chat_threads(issue_id);
 
 ALTER TABLE events ADD COLUMN private_to TEXT REFERENCES members(id) ON DELETE SET NULL;
 "#;
+
+/// v13：智能体思考/推理级别。为空时用 provider 默认值。
+pub const V13: &str = r#"
+ALTER TABLE agents ADD COLUMN thinking_level TEXT;
+"#;

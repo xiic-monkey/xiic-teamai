@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use teamai_acp::{AcpError, AcpEvent, PermissionDecision, ProviderSpec};
+use teamai_acp::{
+    AcpError, AcpEvent, AcpSessionOptions, PermissionDecision, ProviderSpec,
+};
 use teamai_core::event::{DomainEvent, EventKind, PermissionChoice, PermissionChoiceKind, PermissionPrompt};
 use teamai_core::exec::{Run, RunLogKind, RunStatus, ToolCallRecord, ToolCallStatus};
 use teamai_core::ids::{IssueId, RunId, WorkspaceId};
@@ -62,6 +64,10 @@ pub struct RunSpec {
     pub squad: Option<String>,
     pub system_prompt: Option<String>,
     pub provider: ProviderSpec,
+    /// 要切换到的模型；None 表示沿用 provider/CLI 默认。
+    pub model: Option<String>,
+    /// 要切换到的思考/推理级别；None 表示沿用 provider/CLI 默认。
+    pub thinking_level: Option<String>,
     /// 仓库根目录（用于建 worktree）
     pub repo: PathBuf,
     /// worktree 存放目录的父目录
@@ -158,11 +164,15 @@ impl Runner {
             .run_timeout
             .map(|limit| tokio::time::Instant::now() + limit);
 
-        let start = teamai_acp::start_with_session(
+        let start = teamai_acp::start_with_options(
             spec.provider,
             cwd,
             prompt,
             spec.resume_session.clone(),
+            AcpSessionOptions {
+                model: spec.model.clone(),
+                thinking_level: spec.thinking_level.clone(),
+            },
         );
         tokio::pin!(start);
         let mut session = tokio::select! {
@@ -225,6 +235,9 @@ impl Runner {
 
         loop {
             tokio::select! {
+                // 收尾前先把已经到达的事件排空，避免 done 与事件同时就绪时
+                // 随机选中 done，丢掉本轮最后的文本输出。
+                biased;
                 Some(ev) = session.events.recv() => {
                     match ev {
                         AcpEvent::SessionStarted { session_id: sid, resumed } => {
@@ -291,6 +304,20 @@ impl Runner {
                                 DomainEvent::new(spec.workspace_id, EventKind::UsageUpdated { usage })
                                     .with_issue(spec.issue_id)
                                     .with_run(run.id),
+                            )?;
+                        }
+                        AcpEvent::Warning { message } => {
+                            self.flush(&run, &mut buf, false)?;
+                            self.flush(&run, &mut thought_buf, true)?;
+                            self.emit(
+                                DomainEvent::new(
+                                    spec.workspace_id,
+                                    EventKind::System {
+                                        message: format!("⚠ {message}"),
+                                    },
+                                )
+                                .with_issue(spec.issue_id)
+                                .with_run(run.id),
                             )?;
                         }
                         AcpEvent::Finished { stop_reason: r } => {
@@ -772,6 +799,8 @@ mod tests {
             squad: None,
             system_prompt: Some("你是 Rust 工程师".into()),
             provider: ProviderSpec::new("fake", "true"),
+            model: None,
+            thinking_level: None,
             repo: PathBuf::from("/tmp"),
             worktree_root: PathBuf::from("/tmp/wt"),
             permission_timeout: Duration::from_secs(1),

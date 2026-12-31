@@ -15,7 +15,7 @@
 | 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；Agent 运行中再次 `@` 它时消息进入追加队列，不打断当前运行，成功后自动排下一轮并把追加内容带进提示词（失败/取消则放回队列）；评论接口返回 `relayed_to` 与 `queued_to`，CLI/MCP/桌面端提示已排队；评审通过/打回/仅意见；作者本人或管理员可编辑/删除评论（桌面端评论页编辑弹窗/删除二次确认并显示「已编辑」、CLI `issue comment-edit` / `comment-rm`、HTTP `PATCH/DELETE /api/issues/{id}/comments/{comment}`、MCP `teamai_comment_update` / `teamai_comment_delete`） |
 | 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务；项目文档支持从仓库 `.teamai/docs/*.md` 同步（HTTP `POST /api/projects/{id}/docs/sync`、CLI `project doc-sync`、MCP `teamai_project_doc_sync`、桌面端文档页按项目同步），只更新/清理 repo 来源且不覆盖同名本地文档；文档列表可按来源过滤（HTTP `GET /api/projects/{id}/docs?source=local|repo`、CLI `project docs --source`、MCP `teamai_project_doc_list source`、桌面端设置页文档来源筛选） |
 | Agent 上下文注入 | 派发时提示词自动拼接：最近交接评论、启用技能、项目说明/仓库地址/文档，以及父任务详情、父任务下其他子任务、当前子任务列表与关联任务（阻塞/被阻塞/相关/重复） |
-| 智能体与 Provider | 内置 31 个 CLI 预设（Claude Code / OpenAI Codex / Cursor Agent / GitHub Copilot CLI / OpenCode / OpenClaw / Hermes / Pi / Antigravity / CodeBuddy / DevEco Code / Grok / Kimi / Kiro CLI / Qoder CLI / Qoder CN / Qwen Code / QwenPaw / Reasonix / Trae CLI / DeepSeek Harness / Oh-My-Pi / MiniMax Code / Dim / CodeArts / ZeroClaw / Muse Code / Devin CLI / Amp / Factory Droid / ZCode），不原生 ACP 的 CLI 通过 ACP 适配器接入；任意 ACP agent 可用 `TEAMAI_PROVIDER_*` 新增或覆盖启动命令；Provider 目录与协议标记可查（HTTP `GET /api/providers`、CLI `provider ls [--acp]` / `provider show <name>`、MCP `teamai_provider_list`、桌面端设置页运行时「Provider 目录」） |
+| 智能体与 Provider | 内置 31 个 CLI 预设（Claude Code / OpenAI Codex / Cursor Agent / GitHub Copilot CLI / OpenCode / OpenClaw / Hermes / Pi / Antigravity / CodeBuddy / DevEco Code / Grok / Kimi / Kiro CLI / Qoder CLI / Qoder CN / Qwen Code / QwenPaw / Reasonix / Trae CLI / DeepSeek Harness / Oh-My-Pi / MiniMax Code / Dim / CodeArts / ZeroClaw / Muse Code / Devin CLI / Amp / Factory Droid / ZCode），不原生 ACP 的 CLI 通过 ACP 适配器接入；任意 ACP agent 可用 `TEAMAI_PROVIDER_*` 新增或覆盖启动命令；Provider 目录与协议标记可查（HTTP `GET /api/providers`、CLI `provider ls [--acp]` / `provider show <name>`、MCP `teamai_provider_list`、桌面端设置页运行时「Provider 目录」）；模型目录与 thinking 级别：内置静态目录覆盖 claude/codex/cursor/copilot/grok/codebuddy（HTTP `GET /api/providers` 的 `models`、CLI `provider models <name>`、MCP `teamai_provider_models`），其余 provider 可用 `TEAMAI_MODELS_<NAME>`（逗号分隔模型 ID）补充；智能体保存 `model`/`thinking_level`，运行前通过 ACP `config_options` 应用，缺失模型选项时兼容 `session/set_model`；模型设置失败会终止本次运行，thinking 不受支持时只记 warning |
 | 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时按 31 个预设及自定义 provider 探测本机 CLI，并支持手动重新探测（HTTP `/api/runtimes`、`/api/runtimes/detect`，CLI `runtime ls` / `runtime detect`，MCP `teamai_runtime_list` / `teamai_runtime_detect`，桌面端设置页「重新探测本机 CLI」） |
 | 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收；同一任务、同一智能体的后续运行会尽量续接上次 ACP 会话（保存 session ID，Agent 声明 `loadSession` 时调用 `session/load`，失败或不支持则自动新建）；单次运行默认 60 分钟超时（`TEAMAI_RUN_TIMEOUT_SECS` 可调，超时按失败收尾且不自动重试），失败或已取消的运行可手动重试（HTTP `POST /api/runs/{id}/retry`、CLI `issue retry <KEY> [--run 运行id]`、MCP `teamai_run_retry`、桌面端运行日志页「重试这次运行」） |
 | 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
@@ -25,8 +25,8 @@
 | 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合；HTTP/CLI/MCP 可查聚合，桌面端设置页新增「用量」页展示总览、按智能体与按任务（最多 10 条） |
 | 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD（集成与渠道列表支持按启用状态与类型过滤：HTTP `GET /api/integrations|channels?enabled=true|false&kind=...`、CLI `integration/channel ls --enabled|--disabled --kind`、MCP `teamai_integration_list/channel_list` 的 `enabled`/`kind`、桌面端设置页筛选）；PR 回链支持外部 Webhook 主动同步状态（`POST /webhooks/pull-requests/{任务KEY}/{PR编号}`，`X-Teamai-Secret` 或 `?secret=` 对比关联集成的 `config.webhook_secret`/`config.secret`，支持 `{"status":"open|draft|merged|closed"}` 与 GitHub `pull_request` 负载；也支持 GitHub 直接 Webhook 的 `X-Hub-Signature-256`，用 `config.webhook_secret`/`secret` 对原始请求体做 HMAC-SHA256 验签）；渠道出站支持通用 Webhook、Slack、飞书、钉钉、企业微信（`room` 存 `http(s)://` Webhook 地址；Webhook 的 `config.secret` 作为 `X-Teamai-Secret` 头，飞书/钉钉的 `config.secret` 自动加签）与 Telegram（`room` 存 chat_id，`config.token` 存 Bot Token，`config.api_base` 可覆盖 API 地址），并按各平台消息结构发送；渠道可用 `config.events`（数组或逗号分隔字符串）只接收指定事件类型（如 `issue_created`/`comment_added`/`run_finished`/`overdue_reminder`，`*` 表示全部；不配置则接收全部关键事件）；推送失败会自动重试（`config.retry_attempts` 取 1-5，默认 3，退避 100ms 递增）；常驻进程（服务端 / 桌面端 / `teamai mcp`）订阅事件总线，对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；通用 Webhook 渠道支持入站 `POST /webhooks/channels/{id}`（`X-Teamai-Secret` 或 `?secret=` 对比 `config.secret`；`config.project` 指定项目、`config.agent` 指定接手机器人并自动派发；仅启用的 Webhook 渠道；body 可带 `event_id` 去重）；Slack 渠道支持 Events API 入站 `POST /webhooks/channels/{id}/slack`（`config.signing_secret` 验签与 5 分钟时间窗，支持 `url_verification` 与消息事件转任务，忽略机器人/子类型消息）；飞书渠道支持事件订阅入站 `POST /webhooks/channels/{id}/feishu`（`config.verification_token` 校验 token，支持 `url_verification` 与 `im.message.receive_v1` 文本消息转任务，忽略应用/机器人与非文本消息；配置 `config.encrypt_key` 时解密 `{"encrypt": "..."}` 加密事件，并可用 `X-Lark-Signature` + 时间戳/nonce 校验外层请求）；钉钉渠道支持 Outgoing 机器人入站 `POST /webhooks/channels/{id}/dingtalk`（`timestamp`/`sign` 验签与 5 分钟时间窗，签名兼容 URL 编码，`config.signing_secret` 兼容 `app_secret`/`secret`，文本消息转任务）；Telegram 渠道支持 Bot Webhook 入站 `POST /webhooks/channels/{id}/telegram`（`X-Telegram-Bot-Api-Secret-Token` 对比 `config.webhook_secret`/`secret`，文本消息转任务，配置 `room` 时限制 chat_id）；企业微信渠道支持回调入站 `GET/POST /webhooks/channels/{id}/wecom`（`config.token` + `config.encoding_aes_key` 验签与 AES-CBC 解密，URL 校验返回 echostr 明文，文本消息 XML 转任务，可选 `config.corpid` 校验 receive_id）；各平台入站按事件/消息编号去重（通用 Webhook `event_id`、Slack `event_id`/`client_msg_id`、飞书 `header.event_id`/`message_id`、Telegram `update_id`、钉钉 `msgId`、企微 `MsgId`），平台重试不会重复建任务；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；微信个人号无官方群机器人出站接口，PR 状态可在任务详情查看；桌面端任务详情可「添加 PR」、标记合并/关闭并解除关联；CLI `issue show` 与 MCP `teamai_issue_get` 列出关联 PR |
 | CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
-| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/复制/指派负责人/改项目/评论/改评论/删评论/派活/评审/取消运行）、聊天（共享会话创建/列表/改名/删除、消息读取/发送/派活；带 `agent` 可创建 1:1 私聊，`teamai_chat_stop` 停止回复）、小队、项目（含创建/修改/删除、文档与仓库文档同步/访问白名单）、智能体（创建/修改/删除/绑定 runtime）、Provider（列出 31 个内置预设与自定义 provider 的协议/启动命令/探测可执行文件）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换/删除）、全局搜索（任务/评论/项目文档/聊天/项目/智能体/技能）与审计事件、用量、运行日志（最近一次或指定运行编号，可按 `kind` 逗号多选过滤） |
-| 桌面端 | gpui-kit 工作台：看板、收件箱、共享聊天与 1:1 私有 Chat（可按智能体新建私聊，直接触发智能体回复并可停止）、全局搜索、智能体、设置页运行时展示 Provider 目录与已探测状态、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；项目文档列表显示本地/仓库同步来源；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息）；详情页父任务与子任务可点击跳转；切换任务会丢弃尚未发送的评论/评审草稿，避免误发到别的任务；切换聊天会话同样会丢弃未发送的消息草稿；设置页可编辑状态列名称/颜色并上下移动顺序（HTTP `PATCH /api/states/{id}`、`POST /api/states/{id}/move`，CLI `state move <列名|id> up|down`，MCP `teamai_state_list/update direction`）；自定义颜色用于看板列与详情状态高亮（支持 #RGB/#RRGGBB），调整顺序后看板状态列顺序同步变化 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/复制/指派负责人/改项目/评论/改评论/删评论/派活/评审/取消运行）、聊天（共享会话创建/列表/改名/删除、消息读取/发送/派活；带 `agent` 可创建 1:1 私聊，`teamai_chat_stop` 停止回复）、小队、项目（含创建/修改/删除、文档与仓库文档同步/访问白名单）、智能体（创建/修改/删除/绑定 runtime，支持 model/thinking_level）、Provider（列出 31 个内置预设与自定义 provider 的协议/启动命令/探测可执行文件与模型目录，`teamai_provider_models` 查询模型/thinking）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换/删除）、全局搜索（任务/评论/项目文档/聊天/项目/智能体/技能）与审计事件、用量、运行日志（最近一次或指定运行编号，可按 `kind` 逗号多选过滤） |
+| 桌面端 | gpui-kit 工作台：看板、收件箱、共享聊天与 1:1 私有 Chat（可按智能体新建私聊，直接触发智能体回复并可停止）、全局搜索、智能体、设置页运行时展示 Provider 目录与已探测状态（含默认模型）、智能体表单支持模型与 Thinking 级别、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；项目文档列表显示本地/仓库同步来源；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息）；详情页父任务与子任务可点击跳转；切换任务会丢弃尚未发送的评论/评审草稿，避免误发到别的任务；切换聊天会话同样会丢弃未发送的消息草稿；设置页可编辑状态列名称/颜色并上下移动顺序（HTTP `PATCH /api/states/{id}`、`POST /api/states/{id}/move`，CLI `state move <列名|id> up|down`，MCP `teamai_state_list/update direction`）；自定义颜色用于看板列与详情状态高亮（支持 #RGB/#RRGGBB），调整顺序后看板状态列顺序同步变化 |
 | 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
 
 ## 架构
@@ -60,6 +60,7 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
   ```
 - 运行内置预设需要对应 CLI 在 `PATH` 中；Claude Code / Codex / MiniMax Code / OpenClaw / Pi / Antigravity / DeepSeek Harness / Oh-My-Pi / Muse Code / Amp / Factory Droid 等经 `npx` 加载 ACP 适配器时需要网络。
 - 当前运行时直接执行 ACP；`qwen`、`codebuddy`、`deveco`、`codearts`、`zcode` 预设保留探测与目录展示，暂需用 `TEAMAI_PROVIDER_<NAME>` 指定 ACP 适配器后运行。
+- 模型切换优先走 ACP 稳定 `session/set_config_option`，provider 只支持非标准 `session/set_model` 时自动回退；模型明确设置却切换失败会终止本次运行，thinking 失败只记 warning。未内置静态模型目录的 provider 可手工填写模型或用 `TEAMAI_MODELS_<NAME>` 补充（不影响 `TEAMAI_PROVIDER_*` 自定义 provider 的扫描）。
 
 ### 构建与测试
 
@@ -87,13 +88,14 @@ teamai issue assign 1 小王
 teamai issue edit 1 --title "修登录超时" --body "复现步骤..." --priority high --due 2026-12-31 --estimate 3
 
 # 智能体
-teamai agent new 小码 --provider mcode [--model ...] [--concurrency 2] [--runtime <运行时id|local>]
-teamai agent edit 小码 --model gpt-x --concurrency 3 --disable
+teamai agent new 小码 --provider mcode [--model ...] [--thinking low|medium|high] [--concurrency 2] [--runtime <运行时id|local>]
+teamai agent edit 小码 --model gpt-x --thinking high --concurrency 3 --disable
 teamai agent edit 小码 --enable
 
 teamai provider ls                # 查看 31 个内置 CLI 预设及协议
 teamai provider ls --acp          # 只看当前运行时可直接执行的 ACP provider
 teamai provider show claude       # 查看启动命令、探测可执行文件与覆盖环境变量
+teamai provider models claude     # 查看模型目录、默认模型与各模型支持的 thinking 级别
 
 teamai chat direct 小码 --title "和小码的私聊"   # 1:1 私聊（仅自己可见）
 teamai chat send <会话id> "你好"                # 等回复落库后打印
@@ -234,6 +236,9 @@ curl http://127.0.0.1:8787/health
 ```bash
 export TEAMAI_PROVIDER_MYAGENT="my-agent --acp"
 # 环境变量名规则：TEAMAI_PROVIDER_<名字大写，连字符换下划线>
+
+# 给没有内置静态目录的 provider 补充模型选项（逗号分隔；首项为默认）
+export TEAMAI_MODELS_QWEN="qwen3-coder-plus,qwen3-coder-flash"
 ```
 
 创建智能体时 `--provider myagent` 即可。内置预设命令见 [`crates/teamai-acp/src/lib.rs`](crates/teamai-acp/src/lib.rs)。

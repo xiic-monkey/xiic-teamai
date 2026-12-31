@@ -92,6 +92,12 @@ pub struct RunRequest {
     pub system_prompt: Option<String>,
     /// daemon 在本机按这个名字解析 provider
     pub provider: String,
+    /// 要切换到的模型；None 表示沿用 provider 默认。
+    #[serde(default)]
+    pub model: Option<String>,
+    /// 要切换到的思考/推理级别；None 表示沿用 provider 默认。
+    #[serde(default)]
+    pub thinking_level: Option<String>,
     /// 等人工确认的上限（秒）
     pub permission_timeout_secs: u64,
     /// 单次运行的最长时长（秒）。0 表示不限制。

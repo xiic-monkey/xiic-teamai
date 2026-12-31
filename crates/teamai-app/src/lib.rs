@@ -250,6 +250,8 @@ pub(crate) struct ManageForm {
     pub(crate) extra_a: Option<Entity<InputState>>,
     /// 智能体并发数。
     pub(crate) extra_b: Option<Entity<InputState>>,
+    /// 智能体 thinking/推理级别。
+    pub(crate) extra_c: Option<Entity<InputState>>,
     /// Autopilot 交给谁跑。
     pub(crate) agent: Option<AgentId>,
     /// Autopilot 挂的小队。
@@ -288,6 +290,7 @@ pub(crate) struct ManagePrefill {
     pub(crate) text: String,
     pub(crate) extra_a: String,
     pub(crate) extra_b: String,
+    pub(crate) extra_c: String,
 }
 
 /// 拖拽中的卡片。只带最小的几样：要移哪条任务、从哪列来、显示什么标题。
@@ -1047,6 +1050,11 @@ impl Workbench {
         if form.extra_b.is_none() {
             form.extra_b = Some(cx.new(|cx| InputState::new(window, cx).placeholder(extra_b_ph)));
         }
+        if form.kind == ManageKind::Agent && form.extra_c.is_none() {
+            form.extra_c = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("thinking 级别（如 low/medium/high），留空用默认")
+            }));
+        }
 
         // 初值只灌一次，之后就是用户自己输入的
         if form.filled {
@@ -1067,6 +1075,7 @@ impl Workbench {
         set(&form.sub, prefill.sub, window, cx);
         set(&form.extra_a, prefill.extra_a, window, cx);
         set(&form.extra_b, prefill.extra_b, window, cx);
+        set(&form.extra_c, prefill.extra_c, window, cx);
         if let Some(s) = form.text.clone() {
             let value = prefill.text;
             let mut window = window;
@@ -2034,6 +2043,7 @@ impl Workbench {
                         text: a.system_prompt,
                         extra_a: a.model.unwrap_or_default(),
                         extra_b: a.max_concurrency.to_string(),
+                        extra_c: a.thinking_level.unwrap_or_default(),
                     },
                     None => ManagePrefill::default(),
                 }
@@ -2347,6 +2357,7 @@ impl Workbench {
             text: None,
             extra_a: None,
             extra_b: None,
+            extra_c: None,
             agent,
             squad,
             webhook,
@@ -2385,6 +2396,8 @@ impl Workbench {
         let extra_a = extra_a.trim().to_string();
         let extra_b = Self::read_input(&form.extra_b, cx, |s| s.value().to_string());
         let extra_b = extra_b.trim().to_string();
+        let extra_c = Self::read_input(&form.extra_c, cx, |s| s.value().to_string());
+        let extra_c = extra_c.trim().to_string();
 
         if name.is_empty() {
             self.say("名字不能为空");
@@ -2398,7 +2411,9 @@ impl Workbench {
             ManageKind::Relation => self.save_relation(&form, &name, &sub),
             ManageKind::Parent => self.save_parent(&form, &name),
             ManageKind::PullRequest => self.save_pull_request(&form, &name, &sub, &text),
-            ManageKind::Agent => self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &text),
+            ManageKind::Agent => {
+                self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &extra_c, &text)
+            }
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
             ManageKind::Integration => self.save_integration(&form, &name, &sub, &text),
@@ -2598,6 +2613,7 @@ impl Workbench {
         name: &str,
         provider: &str,
         model: &str,
+        thinking_level: &str,
         concurrency: &str,
         prompt: &str,
     ) -> Result<String, String> {
@@ -2609,6 +2625,11 @@ impl Workbench {
             "mcode".to_string()
         } else {
             provider.to_string()
+        };
+        let thinking_level = if thinking_level.is_empty() {
+            None
+        } else {
+            Some(thinking_level.to_string())
         };
         let agent = match &form.target {
             Some(id) => {
@@ -2625,6 +2646,7 @@ impl Workbench {
                 a.name = name.to_string();
                 a.provider = provider;
                 a.model = if model.is_empty() { None } else { Some(model.to_string()) };
+                a.thinking_level = thinking_level;
                 a.system_prompt = prompt.to_string();
                 a.max_concurrency = max_concurrency;
                 a.runtime_id = form.agent_runtime;
@@ -2634,6 +2656,7 @@ impl Workbench {
                 // 新建走 create：它会顺带建一个同名成员
                 let mut a = Agent::new(self.team.workspace().id, name, provider);
                 a.model = if model.is_empty() { None } else { Some(model.to_string()) };
+                a.thinking_level = thinking_level;
                 a.system_prompt = prompt.to_string();
                 a.max_concurrency = max_concurrency;
                 a.runtime_id = form.agent_runtime;

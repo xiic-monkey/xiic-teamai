@@ -10,6 +10,9 @@
 - FAKE_CHAT_PROMPT_OUT：把收到的 prompt 写到这个文件。
 - FAKE_CHAT_LOAD_OUT：记录 session/load 传入的会话编号。
 - FAKE_CHAT_SESSION_OUT：记录 session/prompt 使用的会话编号。
+- FAKE_CHAT_CONFIG_OPTIONS=1：在 session/new、session/load 里声明模型与 thinking 配置项。
+- FAKE_CHAT_CONFIG_OUT：把收到的 session/set_config_option 与 session/set_model 追加写入文件。
+- FAKE_CHAT_REJECT_MODEL=1：拒绝 session/set_model，用于验证模型切换失败会终止运行。
 """
 import json
 import os
@@ -19,6 +22,42 @@ import time
 SESSION_ID = "sess-chat-0001"
 
 
+def default_config_options():
+    return [
+        {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "gpt-default",
+            "options": [
+                {"value": "gpt-default", "name": "GPT Default"},
+                {"value": "gpt-one", "name": "GPT One"},
+                {"value": "gpt-two", "name": "GPT Two"},
+            ],
+        },
+        {
+            "id": "thinking",
+            "name": "Thinking",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "medium",
+            "options": [
+                {"value": "low", "name": "Low"},
+                {"value": "medium", "name": "Medium"},
+                {"value": "high", "name": "High"},
+            ],
+        },
+    ]
+
+
+def record_config(msg):
+    out = os.environ.get("FAKE_CHAT_CONFIG_OUT")
+    if out:
+        with open(out, "a") as f:
+            f.write(json.dumps(msg, ensure_ascii=False) + "\n")
+
+
 def send(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -26,6 +65,8 @@ def send(obj):
 
 def main():
     session_id = SESSION_ID
+    announce_options = bool(os.environ.get("FAKE_CHAT_CONFIG_OPTIONS"))
+    config_options = default_config_options() if announce_options else []
     while True:
         line = sys.stdin.readline()
         if not line:
@@ -51,14 +92,63 @@ def main():
             )
         elif method == "session/new":
             session_id = SESSION_ID
-            send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": session_id}})
+            result = {"sessionId": session_id}
+            if announce_options:
+                result["configOptions"] = config_options
+            send({"jsonrpc": "2.0", "id": mid, "result": result})
         elif method == "session/load":
             session_id = msg.get("params", {}).get("sessionId") or SESSION_ID
             out = os.environ.get("FAKE_CHAT_LOAD_OUT")
             if out:
                 with open(out, "w") as f:
                     f.write(str(session_id))
-            send({"jsonrpc": "2.0", "id": mid, "result": {}})
+            result = {}
+            if announce_options:
+                result["configOptions"] = config_options
+            send({"jsonrpc": "2.0", "id": mid, "result": result})
+        elif method == "session/set_config_option":
+            params = msg.get("params", {})
+            record_config(
+                {
+                    "method": method,
+                    "sessionId": params.get("sessionId"),
+                    "configId": params.get("configId"),
+                    "value": params.get("value"),
+                }
+            )
+            config_id = params.get("configId")
+            raw_value = params.get("value")
+            if isinstance(raw_value, dict):
+                raw_value = raw_value.get("value")
+            for option in config_options:
+                if option["id"] == config_id:
+                    option["currentValue"] = raw_value
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": mid,
+                    "result": {"configOptions": config_options},
+                }
+            )
+        elif method == "session/set_model":
+            params = msg.get("params", {})
+            record_config(
+                {
+                    "method": method,
+                    "sessionId": params.get("sessionId"),
+                    "modelId": params.get("modelId"),
+                }
+            )
+            if os.environ.get("FAKE_CHAT_REJECT_MODEL"):
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": mid,
+                        "error": {"code": -32601, "message": "session/set_model not supported"},
+                    }
+                )
+            else:
+                send({"jsonrpc": "2.0", "id": mid, "result": {}})
         elif method == "session/prompt":
             params = msg.get("params", {})
             session_out = os.environ.get("FAKE_CHAT_SESSION_OUT")

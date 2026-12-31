@@ -1463,6 +1463,7 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                 &name,
                 &provider,
                 args.opt("--model"),
+                args.opt("--thinking"),
                 args.opt("--prompt"),
                 args.opt("--concurrency").map(|n| n.parse().unwrap_or(1)),
                 runtime_id,
@@ -1494,15 +1495,24 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                     .runtime_id
                     .map(|id| format!("  runtime {id}"))
                     .unwrap_or_default();
+                let settings = match (&a.model, &a.thinking_level) {
+                    (Some(model), Some(level)) => {
+                        format!("  model {model}  thinking {level}")
+                    }
+                    (Some(model), None) => format!("  model {model}"),
+                    (None, Some(level)) => format!("  thinking {level}"),
+                    (None, None) => String::new(),
+                };
                 println!(
-                    "{}  {}  {}  {}/{}  {}{}",
+                    "{}  {}  {}  {}/{}  {}{}{}",
                     a.id,
                     a.status.dot(),
                     a.name,
                     active,
                     a.max_concurrency,
                     a.provider,
-                    runtime
+                    runtime,
+                    settings
                 );
             }
             Ok(())
@@ -1510,7 +1520,7 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
         "edit" => {
             let id = args
                 .pos(0)
-                .ok_or("用法：teamai agent edit <名字|id> [--name 名字] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时id|local] [--enable|--disable]")?;
+                .ok_or("用法：teamai agent edit <名字|id> [--name 名字] [--provider P] [--model M|none] [--thinking 级别|none] [--prompt P] [--concurrency N] [--runtime 运行时id|local] [--enable|--disable]")?;
             let mut agent = backend::find_agent(ctx, &id)?;
             if let Some(name) = args.opt("--name") {
                 agent.name = name;
@@ -1523,6 +1533,13 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                     None
                 } else {
                     Some(model)
+                };
+            }
+            if let Some(level) = args.opt("--thinking") {
+                agent.thinking_level = if level.is_empty() || level == "none" || level == "-" {
+                    None
+                } else {
+                    Some(level)
                 };
             }
             if let Some(prompt) = args.opt("--prompt") {
@@ -1618,12 +1635,48 @@ fn cmd_provider(ctx: &Ctx, raw: &[String]) -> CliResult {
             println!("探测：{}", p.executable);
             println!("覆盖：{}", p.env_key);
             println!("可运行：{}", if p.protocol.is_acp() { "是" } else { "否，需 ACP 适配器" });
+            println!("模型目录：{} 个", p.models.len());
+            if let Some(default) = p.models.iter().find(|m| m.is_default) {
+                println!("默认模型：{}", default.id);
+            }
             if !p.description.trim().is_empty() {
                 println!("说明：{}", p.description);
             }
             Ok(())
         }
-        other => Err(format!("未知 provider 子命令：{other}（用法：provider ls [--acp] | provider show <name>）").into()),
+        "models" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai provider models <name>")?;
+            let p = providers
+                .into_iter()
+                .find(|p| p.name == name || p.display_name == name)
+                .ok_or_else(|| format!("找不到 provider：{name}"))?;
+            if p.models.is_empty() {
+                println!(
+                    "{} 没有内置模型目录；可用 --model 手工填写，或设置环境变量 TEAMAI_MODELS_{} 补充",
+                    p.name,
+                    p.name.to_uppercase().replace('-', "_")
+                );
+                return Ok(());
+            }
+            for m in &p.models {
+                let mut line = format!("{}  {}", m.id, m.label);
+                if m.is_default {
+                    line.push_str("  [默认]");
+                }
+                if let Some(default) = &m.default_thinking {
+                    line.push_str(&format!("  默认 thinking: {default}"));
+                }
+                if !m.thinking_levels.is_empty() {
+                    let levels: Vec<&str> = m.thinking_levels.iter().map(|l| l.id.as_str()).collect();
+                    line.push_str(&format!("  thinking: {}", levels.join("/")));
+                }
+                println!("{line}");
+            }
+            Ok(())
+        }
+        other => Err(format!("未知 provider 子命令：{other}（用法：provider ls [--acp] | provider show <name> | provider models <name>）").into()),
     }
 }
 
@@ -3305,11 +3358,11 @@ fn print_help() {
   issue project <KEY> <项目短码|名字|编号|none>
   search <关键词> [--kind issues,docs,chat,comments,projects,agents,skills] [--limit N]   全局搜索
 
-  agent new <名字> [--provider <provider>]   用 provider ls 查看 31 个内置 CLI 预设
+  agent new <名字> [--provider <provider>] [--model M] [--thinking 级别]   用 provider ls 查看 31 个内置 CLI 预设
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
-  agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
+  agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--thinking 级别|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls [--enabled|--disabled]
-  provider ls [--acp] | provider show <name>   查看 provider 目录、协议与启动命令
+  provider ls [--acp] | provider show <name> | provider models <name>   查看 provider 目录、协议、启动命令与模型/thinking
   runtime ls                      查看本机与远程运行时
   state ls | state edit <列名|id> [--name 名字] [--color #hex] | state move <列名|id> up|down   查看/编辑/调整状态列顺序
   runtime detect                  重新探测本机 provider CLI

@@ -4,6 +4,8 @@
 //! - 只负责「把一个 Agent 进程跑起来，喂一个 prompt，收回事件流」。
 //! - 不关心任务、存储、UI；这些由上层（teamai-runner / teamai-app）负责。
 //! - 只使用 ACP v1 稳定协议，不开任何 `unstable_*` feature。
+//! - 模型/思考配置优先走稳定的 `session/set_config_option`；个别 provider
+//!   只支持非标准 `session/set_model` 时作为兼容兜底。
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
@@ -11,9 +13,13 @@ use agent_client_protocol::v1::schema::{
     ContentBlock, InitializeRequest, LoadSessionRequest, NewSessionRequest,
     PermissionOptionKind as AcpPermissionKind, PromptRequest, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
-    SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallStatus, UsageUpdate,
+    SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory, SessionConfigOptionValue,
+    SessionConfigSelect, SessionConfigSelectOption, SessionConfigSelectOptions, SessionNotification,
+    SessionUpdate, SetSessionConfigOptionRequest, StopReason, TextContent, ToolCallStatus,
+    UsageUpdate,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -22,6 +28,7 @@ use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
 mod providers;
+pub mod models;
 
 pub use providers::ProviderSpec;
 
@@ -63,8 +70,29 @@ pub enum AcpEvent {
         /// 累计成本（USD）。只有 currency=USD 时才给出。
         cost_usd: Option<f64>,
     },
+    /// 非致命配置提示（例如 provider 不支持所选的 thinking 级别）。
+    Warning { message: String },
     /// 一轮结束
     Finished { stop_reason: String },
+}
+
+/// 会话建立后要应用的模型与思考配置。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpSessionOptions {
+    /// 要切换到的模型 ID；None 表示沿用 provider 默认。
+    pub model: Option<String>,
+    /// 要切换到的思考/推理级别；None 表示沿用 provider 默认。
+    pub thinking_level: Option<String>,
+}
+
+/// 非标准 `session/set_model` 兼容请求（部分 provider 只支持它切换模型）。
+#[derive(Debug, Clone, Serialize, Deserialize, agent_client_protocol::JsonRpcRequest)]
+#[request(method = "session/set_model", response = serde_json::Value)]
+struct SetSessionModelRequest {
+    #[serde(rename = "sessionId")]
+    session_id: String,
+    #[serde(rename = "modelId")]
+    model_id: String,
 }
 
 /// 权限选项（本地语义，不暴露 ACP 类型）。
@@ -231,6 +259,27 @@ pub async fn start_with_session(
     prompt: String,
     resume_session: Option<String>,
 ) -> AcpResult<AcpSession> {
+    start_with_options(
+        spec,
+        cwd,
+        prompt,
+        resume_session,
+        AcpSessionOptions::default(),
+    )
+    .await
+}
+
+/// 与 [`start_with_session`] 相同，并在发送 prompt 前应用模型/思考配置。
+///
+/// 模型设置失败会让本次运行失败（避免用户以为选了模型却实际用了默认模型）；
+/// thinking 设置失败只产生一条 [`AcpEvent::Warning`]，不阻断任务。
+pub async fn start_with_options(
+    spec: ProviderSpec,
+    cwd: PathBuf,
+    prompt: String,
+    resume_session: Option<String>,
+    options: AcpSessionOptions,
+) -> AcpResult<AcpSession> {
     if let Err(reason) = spec.require_acp() {
         return Err(AcpError::Spawn(reason));
     }
@@ -337,28 +386,57 @@ pub async fn start_with_session(
                     .map_err(agent_client_protocol::Error::into_internal_error)?;
 
                 let mut resumed = false;
+                let mut config_options: Vec<SessionConfigOption>;
                 let session_id = 'session: {
-                    if let Some(loaded) = resume_session.as_deref()
-                        && init.agent_capabilities.load_session
-                        && connection
-                            .send_request(LoadSessionRequest::new(
-                                loaded.to_string(),
-                                cwd.clone(),
-                            ))
-                            .block_task()
-                            .await
-                            .is_ok()
-                    {
-                        resumed = true;
-                        break 'session loaded.to_string();
+                    if let Some(loaded) = resume_session.as_deref() {
+                        if init.agent_capabilities.load_session
+                            && let Ok(response) = connection
+                                .send_request(LoadSessionRequest::new(
+                                    loaded.to_string(),
+                                    cwd.clone(),
+                                ))
+                                .block_task()
+                                .await
+                        {
+                            config_options = response.config_options.unwrap_or_default();
+                            resumed = true;
+                            break 'session loaded.to_string();
+                        }
                     }
                     let session = connection
                         .send_request(NewSessionRequest::new(cwd))
                         .block_task()
                         .await
                         .map_err(agent_client_protocol::Error::into_internal_error)?;
+                    config_options = session.config_options.unwrap_or_default();
                     session.session_id.to_string()
                 };
+
+                if let Some(model) = options
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    apply_model(&connection, &session_id, model, &mut config_options)
+                        .await
+                        .map_err(config_error)?;
+                }
+                let warnings = apply_thinking(
+                    &connection,
+                    &session_id,
+                    options
+                        .thinking_level
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    &mut config_options,
+                )
+                .await;
+                for message in warnings {
+                    let _ = tx_events.send(AcpEvent::Warning { message });
+                }
+
                 let _ = tx_events.send(AcpEvent::SessionStarted {
                     session_id: session_id.clone(),
                     resumed,
@@ -397,6 +475,168 @@ pub async fn start_with_session(
         done,
         closed: closed_rx,
     })
+}
+
+fn config_error(message: String) -> agent_client_protocol::Error {
+    agent_client_protocol::Error::internal_error().data(Some(serde_json::Value::String(message)))
+}
+
+fn is_model_option(option: &SessionConfigOption) -> bool {
+    if matches!(
+        option.category,
+        Some(SessionConfigOptionCategory::ThoughtLevel)
+    ) {
+        return false;
+    }
+    matches!(option.category, Some(SessionConfigOptionCategory::Model))
+        || option.id.to_string().eq_ignore_ascii_case("model")
+        || option.name.trim().eq_ignore_ascii_case("model")
+        || option.name.contains("模型")
+}
+
+fn is_thinking_option(option: &SessionConfigOption) -> bool {
+    if is_model_option(option) {
+        return false;
+    }
+    if matches!(
+        option.category,
+        Some(SessionConfigOptionCategory::ThoughtLevel)
+    ) {
+        return true;
+    }
+    let id = option.id.to_string().to_ascii_lowercase();
+    let name = option.name.to_ascii_lowercase();
+    id.contains("thinking")
+        || id.contains("reasoning")
+        || id.contains("effort")
+        || name.contains("thinking")
+        || name.contains("reasoning")
+        || name.contains("effort")
+        || name.contains("思考")
+        || name.contains("推理")
+}
+
+fn select_options(select: &SessionConfigSelect) -> Vec<&SessionConfigSelectOption> {
+    match &select.options {
+        SessionConfigSelectOptions::Ungrouped(items) => items.iter().collect(),
+        SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|group| group.options.iter())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn select_value(option: &SessionConfigOption, requested: &str) -> Result<String, String> {
+    let SessionConfigKind::Select(select) = &option.kind else {
+        return Err(format!(
+            "provider 的配置项「{}」不是可选项，无法设置为「{requested}」",
+            option.name
+        ));
+    };
+    let items = select_options(select);
+    let found = items
+        .iter()
+        .find(|item| item.value.to_string() == requested)
+        .or_else(|| {
+            items
+                .iter()
+                .find(|item| item.value.to_string().eq_ignore_ascii_case(requested))
+        })
+        .or_else(|| {
+            items
+                .iter()
+                .find(|item| item.name.eq_ignore_ascii_case(requested))
+        });
+    match found {
+        Some(item) => Ok(item.value.to_string()),
+        None => {
+            let available: Vec<String> = items.iter().map(|item| item.value.to_string()).collect();
+            Err(format!(
+                "provider 的「{}」不支持「{requested}」；可选值：{}",
+                option.name,
+                if available.is_empty() {
+                    "（无）".to_string()
+                } else {
+                    available.join(", ")
+                }
+            ))
+        }
+    }
+}
+
+async fn set_select_option(
+    connection: &ConnectionTo<Agent>,
+    session_id: &str,
+    option: &SessionConfigOption,
+    requested: &str,
+    config_options: &mut Vec<SessionConfigOption>,
+) -> Result<(), String> {
+    let value = select_value(option, requested)?;
+    let option_id = option.id.clone();
+    let response = connection
+        .send_request(SetSessionConfigOptionRequest::new(
+            session_id.to_string(),
+            option_id.clone(),
+            SessionConfigOptionValue::value_id(value.clone()),
+        ))
+        .block_task()
+        .await
+        .map_err(|e| format!("设置「{}」为「{requested}」失败：{e}", option.name))?;
+    *config_options = response.config_options;
+    if let Some(updated) = config_options.iter().find(|item| item.id == option_id)
+        && let SessionConfigKind::Select(select) = &updated.kind
+        && select.current_value.to_string() != value
+    {
+        return Err(format!(
+            "provider 没有确认「{}」已切换到「{requested}」（当前为「{}」）",
+            option.name, select.current_value
+        ));
+    }
+    Ok(())
+}
+
+async fn apply_model(
+    connection: &ConnectionTo<Agent>,
+    session_id: &str,
+    requested: &str,
+    config_options: &mut Vec<SessionConfigOption>,
+) -> Result<(), String> {
+    if let Some(index) = config_options.iter().position(is_model_option) {
+        let option = config_options[index].clone();
+        set_select_option(connection, session_id, &option, requested, config_options).await
+    } else {
+        connection
+            .send_request(SetSessionModelRequest {
+                session_id: session_id.to_string(),
+                model_id: requested.to_string(),
+            })
+            .block_task()
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("provider 无法切换到模型「{requested}」：{e}"))
+    }
+}
+
+async fn apply_thinking(
+    connection: &ConnectionTo<Agent>,
+    session_id: &str,
+    requested: Option<&str>,
+    config_options: &mut Vec<SessionConfigOption>,
+) -> Vec<String> {
+    let Some(requested) = requested else {
+        return Vec::new();
+    };
+    let Some(index) = config_options.iter().position(is_thinking_option) else {
+        return vec![format!(
+            "provider 未提供 thinking 配置，已忽略「{requested}」"
+        )];
+    };
+    let option = config_options[index].clone();
+    match set_select_option(connection, session_id, &option, requested, config_options).await {
+        Ok(()) => Vec::new(),
+        Err(message) => vec![format!("{message}，已继续使用 provider 默认值")],
+    }
 }
 
 fn build_agent(spec: &ProviderSpec) -> AcpResult<AcpAgent> {

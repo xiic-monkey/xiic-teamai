@@ -504,6 +504,8 @@ impl Team {
             squad: self.squad_context(&issue),
             system_prompt: Some(agent.system_prompt.clone()).filter(|s| !s.trim().is_empty()),
             provider,
+            model: agent.model.clone(),
+            thinking_level: agent.thinking_level.clone(),
             repo: self.repo().to_path_buf(),
             worktree_root: self.worktree_root().to_path_buf(),
             permission_timeout: self.permission_timeout(),

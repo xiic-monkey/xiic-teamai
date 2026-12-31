@@ -181,6 +181,7 @@ fn 工具清单覆盖读写与排障() {
         "teamai_agent_update",
         "teamai_agent_delete",
         "teamai_provider_list",
+        "teamai_provider_models",
         "teamai_member_update",
         "teamai_member_delete",
         "teamai_invitation_list",
@@ -1279,6 +1280,7 @@ fn 智能体管理工具() {
             "name": "小码",
             "provider": "mcode",
             "model": "gpt-test",
+            "thinking_level": "high",
             "system_prompt": "认真检查",
             "max_concurrency": 3
         }),
@@ -1288,6 +1290,7 @@ fn 智能体管理工具() {
     let id = created["id"].as_str().unwrap().to_string();
     assert_eq!(created["max_concurrency"], 3);
     assert_eq!(created["model"], "gpt-test");
+    assert_eq!(created["thinking_level"], "high");
     assert_eq!(created["runtime_id"], Value::Null);
 
     let listed = call(&server, "teamai_agent_list", json!({}));
@@ -1302,6 +1305,7 @@ fn 智能体管理工具() {
             "agent": "小码",
             "name": "小码改",
             "model": null,
+            "thinking_level": null,
             "max_concurrency": 5,
             "enabled": false
         }),
@@ -1310,6 +1314,7 @@ fn 智能体管理工具() {
     let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
     assert_eq!(updated["name"], "小码改");
     assert_eq!(updated["model"], Value::Null);
+    assert_eq!(updated["thinking_level"], Value::Null);
     assert_eq!(updated["max_concurrency"], 5);
     let disabled = call(&server, "teamai_agent_list", json!({"enabled": false}));
     let disabled: Value = serde_json::from_str(&text_of(&disabled)).unwrap();
@@ -2072,6 +2077,28 @@ fn provider目录包含31个内置预设() {
     let qwen = providers.iter().find(|p| p["name"] == "qwen").unwrap();
     assert_eq!(qwen["acp"], false);
     assert_eq!(qwen["env_key"], "TEAMAI_PROVIDER_QWEN");
+
+    let claude = providers.iter().find(|p| p["name"] == "claude").unwrap();
+    assert_eq!(claude["models"].as_array().unwrap().len(), 11);
+
+    let models = call(&server, "teamai_provider_models", json!({"provider": "grok"}));
+    assert_eq!(models["isError"], false, "{}", text_of(&models));
+    let models: Value = serde_json::from_str(&text_of(&models)).unwrap();
+    assert_eq!(models["provider"], "grok");
+    assert_eq!(models["default"], "grok-4.6");
+    let grok = models["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "grok-4.6")
+        .unwrap();
+    assert!(
+        grok["thinking_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["id"] == "xhigh")
+    );
 }
 
 #[test]

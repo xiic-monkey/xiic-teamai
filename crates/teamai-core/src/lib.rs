@@ -51,5 +51,5 @@ pub use issue::{
 };
 pub use org::{Invitation, Member, MemberKind, Role, Skill, Squad, Workspace};
 pub use project::{Project, ProjectDoc, VcsProvider};
-pub use provider::{ProviderInfo, ProviderProtocol};
+pub use provider::{ModelInfo, ProviderInfo, ProviderProtocol, ThinkingLevelInfo};
 pub use workflow::{StateCategory, WorkflowState};

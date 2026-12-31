@@ -196,12 +196,29 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["inbox", "--count"], &mut runs, &mut ids);
     take(backend, &["usage"], &mut runs, &mut ids);
     // 管理对象：两种后端都应可用
-    take(backend, &["agent", "new", "小码", "--provider", "mcode", "--concurrency", "5"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "agent",
+            "new",
+            "小码",
+            "--provider",
+            "mcode",
+            "--model",
+            "demo",
+            "--thinking",
+            "high",
+            "--concurrency",
+            "5",
+        ],
+        &mut runs,
+        &mut ids,
+    );
     take(backend, &["agent", "ls"], &mut runs, &mut ids);
     take(backend, &["agent", "new", "临时码", "--provider", "mcode"], &mut runs, &mut ids);
     take(
         backend,
-        &["agent", "edit", "临时码", "--name", "临时改", "--model", "demo", "--concurrency", "2", "--disable"],
+        &["agent", "edit", "临时码", "--name", "临时改", "--model", "demo", "--thinking", "low", "--concurrency", "2", "--disable"],
         &mut runs,
         &mut ids,
     );
@@ -209,13 +226,15 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["agent", "ls", "--disabled"], &mut runs, &mut ids);
     take(
         backend,
-        &["agent", "edit", "临时改", "--enable", "--model", "none", "--concurrency", "4"],
+        &["agent", "edit", "临时改", "--enable", "--model", "none", "--thinking", "none", "--concurrency", "4"],
         &mut runs,
         &mut ids,
     );
     take(backend, &["agent", "ls", "--enabled"], &mut runs, &mut ids);
     take(backend, &["agent", "ls"], &mut runs, &mut ids);
     take(backend, &["agent", "rm", "临时改"], &mut runs, &mut ids);
+    take(backend, &["provider", "ls"], &mut runs, &mut ids);
+    take(backend, &["provider", "models", "claude"], &mut runs, &mut ids);
     take(backend, &["project", "new", "项目甲", "PJ"], &mut runs, &mut ids);
     take(backend, &["project", "ls"], &mut runs, &mut ids);
     take(

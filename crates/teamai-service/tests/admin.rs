@@ -59,6 +59,7 @@ fn 智能体改名改并发会落库() {
     edited.name = "小码改名".into();
     edited.max_concurrency = 3;
     edited.model = Some("some-model".into());
+    edited.thinking_level = Some(" high ".into());
     team.update_agent(edited).unwrap();
 
     let after = team
@@ -70,6 +71,7 @@ fn 智能体改名改并发会落库() {
     assert_eq!(after.name, "小码改名");
     assert_eq!(after.max_concurrency, 3);
     assert_eq!(after.model.as_deref(), Some("some-model"));
+    assert_eq!(after.thinking_level.as_deref(), Some("high"));
 }
 
 #[test]

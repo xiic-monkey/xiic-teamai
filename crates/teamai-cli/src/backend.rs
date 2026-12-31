@@ -454,6 +454,7 @@ impl Ctx {
         name: &str,
         provider: &str,
         model: Option<String>,
+        thinking_level: Option<String>,
         system_prompt: Option<String>,
         max_concurrency: Option<u32>,
         runtime_id: Option<RuntimeId>,
@@ -462,6 +463,7 @@ impl Ctx {
             Self::Local(t) => {
                 let mut agent = Agent::new(t.workspace().id, name, provider);
                 agent.model = model;
+                agent.thinking_level = thinking_level;
                 if let Some(prompt) = system_prompt {
                     agent.system_prompt = prompt;
                 }
@@ -475,6 +477,7 @@ impl Ctx {
                 name,
                 provider,
                 model,
+                thinking_level,
                 system_prompt,
                 max_concurrency,
                 runtime_id,

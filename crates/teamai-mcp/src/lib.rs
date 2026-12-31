@@ -119,6 +119,7 @@ impl McpServer {
             "teamai_issue_review" => self.issue_review(args),
             "teamai_agent_list" => self.agent_list(args),
             "teamai_provider_list" => self.provider_list(),
+            "teamai_provider_models" => self.provider_models(args),
             "teamai_runtime_list" => self.runtime_list(),
             "teamai_state_list" => self.state_list(),
             "teamai_state_update" => self.state_update(args),
@@ -736,10 +737,35 @@ impl McpServer {
                     "description": p.description,
                     "builtin": p.builtin,
                     "env_key": p.env_key,
+                    "models": p.models,
                 })
             })
             .collect();
         Ok(json!({ "count": rows.len(), "providers": rows }))
+    }
+
+    fn provider_models(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("provider")
+            .and_then(Value::as_str)
+            .ok_or("必须给 provider")?;
+        let provider = self
+            .team
+            .providers()
+            .into_iter()
+            .find(|p| p.name == name || p.display_name == name)
+            .ok_or_else(|| format!("找不到 provider：{name}"))?;
+        let default = provider
+            .models
+            .iter()
+            .find(|m| m.is_default)
+            .map(|m| m.id.clone());
+        Ok(json!({
+            "provider": provider.name,
+            "count": provider.models.len(),
+            "default": default,
+            "models": provider.models,
+        }))
     }
 
     fn state_list(&self) -> Result<Value, String> {
@@ -845,6 +871,7 @@ impl McpServer {
             "name": a.name,
             "provider": a.provider,
             "model": a.model,
+            "thinking_level": a.thinking_level,
             "system_prompt": a.system_prompt,
             "status": a.status.label(),
             "disabled": a.status == AgentStatus::Disabled,
@@ -886,6 +913,17 @@ impl McpServer {
                 Some(model.trim().to_string())
             };
         }
+        if let Some(level) = args
+            .get("thinking_level")
+            .or_else(|| args.get("thinking"))
+            .and_then(Value::as_str)
+        {
+            agent.thinking_level = if level.trim().is_empty() {
+                None
+            } else {
+                Some(level.trim().to_string())
+            };
+        }
         if let Some(prompt) = args.get("system_prompt").and_then(Value::as_str) {
             agent.system_prompt = prompt.to_string();
         }
@@ -921,6 +959,17 @@ impl McpServer {
                 Value::String(s) if s.trim().is_empty() => None,
                 Value::String(s) => Some(s.trim().to_string()),
                 _ => return Err("model 必须是字符串或 null".into()),
+            };
+        }
+        if let Some(value) = args
+            .get("thinking_level")
+            .or_else(|| args.get("thinking"))
+        {
+            agent.thinking_level = match value {
+                Value::Null => None,
+                Value::String(s) if s.trim().is_empty() => None,
+                Value::String(s) => Some(s.trim().to_string()),
+                _ => return Err("thinking_level 必须是字符串或 null".into()),
             };
         }
         if let Some(prompt) = args.get("system_prompt").and_then(Value::as_str) {
@@ -4318,8 +4367,19 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_provider_list",
-            "description": "列出 31 个内置 Provider CLI 预设与通过环境变量接入的自定义 provider：展示名、协议、启动命令、探测可执行文件与覆盖环境变量。",
+            "description": "列出 31 个内置 Provider CLI 预设与通过环境变量接入的自定义 provider：展示名、协议、启动命令、探测可执行文件、覆盖环境变量与静态模型/thinking 目录。",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "teamai_provider_models",
+            "description": "查看某个 provider 的模型目录与每个模型支持的 thinking 级别；没有内置目录时可用环境变量 TEAMAI_MODELS_<NAME> 补充。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "provider": {"type": "string", "description": "provider 名字，如 claude/codex/grok"}
+                },
+                "required": ["provider"]
+            }
         },
         {
             "name": "teamai_runtime_list",
@@ -4352,13 +4412,14 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_agent_create",
-            "description": "新建智能体；可指定 provider/model/system_prompt/并发/绑定 runtime。",
+            "description": "新建智能体；可指定 provider/model/thinking_level/system_prompt/并发/绑定 runtime。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
                     "provider": {"type": "string", "description": "默认 mcode"},
                     "model": {"type": "string"},
+                    "thinking_level": {"type": "string", "description": "思考/推理级别，如 low/medium/high；留空用 provider 默认"},
                     "system_prompt": {"type": "string"},
                     "max_concurrency": {"type": "integer"},
                     "runtime": {"type": "string", "description": "运行时编号或 local"}
@@ -4368,7 +4429,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_agent_update",
-            "description": "修改智能体：名字/provider/模型/提示词/并发/启停/绑定 runtime。",
+            "description": "修改智能体：名字/provider/模型/thinking_level/提示词/并发/启停/绑定 runtime。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4376,6 +4437,7 @@ fn tool_list() -> Value {
                     "name": {"type": "string"},
                     "provider": {"type": "string"},
                     "model": {"type": ["string", "null"]},
+                    "thinking_level": {"type": ["string", "null"]},
                     "system_prompt": {"type": "string"},
                     "max_concurrency": {"type": "integer"},
                     "enabled": {"type": "boolean"},

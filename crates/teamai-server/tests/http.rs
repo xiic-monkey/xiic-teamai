@@ -874,7 +874,13 @@ async fn 管理对象写接口() {
     // 智能体：建、改（含状态）、删
     let res = s
         .post("/api/agents")
-        .json(&json!({"name": "远程小码", "provider": "mcode", "max_concurrency": 2}))
+        .json(&json!({
+            "name": "远程小码",
+            "provider": "mcode",
+            "model": "demo",
+            "thinking_level": " high ",
+            "max_concurrency": 2
+        }))
         .send()
         .await
         .unwrap();
@@ -883,8 +889,10 @@ async fn 管理对象写接口() {
     let aid = agent["id"].as_str().unwrap().to_string();
     assert_eq!(agent["name"], "远程小码");
     assert_eq!(agent["max_concurrency"], 2);
+    assert_eq!(agent["model"], "demo");
+    assert_eq!(agent["thinking_level"], "high");
     let res = patch(format!("/api/agents/{aid}"))
-        .json(&json!({"name": "改过", "status": "disabled"}))
+        .json(&json!({"name": "改过", "thinking_level": "low", "status": "disabled"}))
         .send()
         .await
         .unwrap();
@@ -892,6 +900,7 @@ async fn 管理对象写接口() {
     let patched: Value = res.json().await.unwrap();
     assert_eq!(patched["name"], "改过");
     assert_eq!(patched["status"], "disabled");
+    assert_eq!(patched["thinking_level"], "low");
     assert_eq!(del(format!("/api/agents/{aid}")).send().await.unwrap().status(), 204);
 
     // 项目：短码大写、可改可删
@@ -5545,6 +5554,9 @@ async fn provider目录接口返回内置31个与协议标记() {
     assert_eq!(claude["protocol"], "acp");
     assert_eq!(claude["builtin"], true);
     assert_eq!(claude["env_key"], "TEAMAI_PROVIDER_CLAUDE");
+    let models = claude["models"].as_array().unwrap();
+    assert_eq!(models.len(), 11);
+    assert!(models.iter().any(|m| m["id"] == "claude-sonnet-4-6" && m["is_default"] == true));
     let qwen = list.iter().find(|p| p["name"] == "qwen").unwrap();
     assert_eq!(qwen["protocol"], "http");
     assert_eq!(qwen["builtin"], true);

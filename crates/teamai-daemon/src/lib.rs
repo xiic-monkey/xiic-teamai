@@ -333,6 +333,8 @@ async fn execute(ctx: Ctx, req: RunRequest) {
         squad: req.squad.clone(),
         system_prompt: req.system_prompt.clone(),
         provider,
+        model: req.model.clone(),
+        thinking_level: req.thinking_level.clone(),
         repo: ctx.cfg.repo.clone(),
         worktree_root: ctx.cfg.worktree_root.clone(),
         permission_timeout: Duration::from_secs(req.permission_timeout_secs),

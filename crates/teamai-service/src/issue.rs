@@ -657,6 +657,10 @@ impl Team {
         if let Some(runtime_id) = agent.runtime_id {
             self.ensure_runtime(runtime_id)?;
         }
+        agent.thinking_level = agent
+            .thinking_level
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         self.store().insert_agent(&agent)?;
         let member = teamai_core::org::Member::agent(
             self.workspace().id,

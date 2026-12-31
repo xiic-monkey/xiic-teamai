@@ -4483,6 +4483,20 @@ impl Workbench {
                         .child(TextInput::new(&state).w_full()),
                 );
             }
+            if let Some(state) = form.extra_c.clone() {
+                body = body.child(field_label("Thinking 级别（如 low/medium/high，留空用默认）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
             let current = form.agent_runtime;
             let remote_runtimes: Vec<_> = self
                 .runtimes
@@ -6127,13 +6141,21 @@ impl Workbench {
                         } else {
                             "未探测"
                         };
+                        let model_text = match provider.models.iter().find(|m| m.is_default) {
+                            Some(m) => format!(" · 默认模型 {}", m.id),
+                            None if !provider.models.is_empty() => {
+                                format!(" · {} 个模型", provider.models.len())
+                            }
+                            None => String::new(),
+                        };
                         (
                             format!("{} · {}", provider.display_name, provider.name),
                             format!(
-                                "{} · {}{}",
+                                "{} · {}{}{}",
                                 provider.protocol.label(),
                                 installed,
-                                if provider.builtin { "" } else { " · 自定义" }
+                                if provider.builtin { "" } else { " · 自定义" },
+                                model_text
                             ),
                         )
                     })

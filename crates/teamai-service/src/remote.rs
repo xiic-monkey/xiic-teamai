@@ -177,6 +177,8 @@ impl Team {
             squad: self.squad_context(&issue),
             system_prompt: Some(agent.system_prompt.clone()).filter(|s| !s.trim().is_empty()),
             provider: agent.provider.clone(),
+            model: agent.model.clone(),
+            thinking_level: agent.thinking_level.clone(),
             permission_timeout_secs: self.permission_timeout().as_secs(),
             run_timeout_secs: self.run_timeout().as_secs(),
             resume_session,
