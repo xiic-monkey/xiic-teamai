@@ -2,11 +2,9 @@
 
 用 **Rust + gpui-kit** 复刻 Multica 核心体验的团队协作工作台：把人类同事和 AI Agent 放进同一个工作区，任务像分给同事一样交给 Agent，Agent 自己领活、汇报进展、请求权限，跑完交回待评审，人拍板才算完成。
 
-<p align="center">
-  <img src="docs/images/board.png" alt="teamai 桌面端工作台：看板、任务详情与 Agent 实时运行日志" width="900">
-</p>
+![teamai 桌面端工作台：看板、任务详情与 Agent 实时运行日志](docs/images/board.png)
 
-<p align="center"><sub>桌面端工作台：看板 · 任务详情 · Agent 运行日志 —— 人和 Agent 在同一个工作区里干活</sub></p>
+<sub>桌面端工作台：看板 · 任务详情 · Agent 运行日志 —— 人和 Agent 在同一个工作区里干活</sub>
 
 ## 为什么是 teamai
 
@@ -18,28 +16,15 @@
 
 ## 界面一览
 
-<table>
-<tr>
-  <td width="34%"><img src="docs/images/board.png" alt="任务看板"></td>
-  <td width="33%"><img src="docs/images/detail.png" alt="任务详情与评论"></td>
-  <td width="33%"><img src="docs/images/chat.png" alt="与 Agent 的私聊"></td>
-</tr>
-<tr>
-  <td align="center"><sub>看板：拖拽改状态、筛选、排序、保存视图</sub></td>
-  <td align="center"><sub>任务详情：评论里 @智能体 直接派活</sub></td>
-  <td align="center"><sub>1:1 私聊：消息直接触发 Agent 回复</sub></td>
-</tr>
-<tr>
-  <td><img src="docs/images/agents.png" alt="智能体与 Provider 目录"></td>
-  <td><img src="docs/images/cli.png" alt="命令行界面"></td>
-  <td><img src="docs/images/settings.png" alt="设置页"></td>
-</tr>
-<tr>
-  <td align="center"><sub>智能体：模型、Thinking、MCP 配置</sub></td>
-  <td align="center"><sub>CLI：本地与 <code>--server</code> 远程两套后端</sub></td>
-  <td align="center"><sub>设置：工作区、集成渠道、用量与审计</sub></td>
-</tr>
-</table>
+| 看板 | 任务详情 | 与智能体私聊 |
+|:--:|:--:|:--:|
+| ![任务看板](docs/images/board.png) | ![任务详情与评论](docs/images/detail.png) | ![1:1 私聊](docs/images/chat.png) |
+| 拖拽改状态，筛选、排序、保存视图 | 评论里 @智能体 直接派活 | 消息直接触发智能体回复 |
+
+| 智能体与 Provider | 命令行 | 设置 |
+|:--:|:--:|:--:|
+| ![智能体](docs/images/agents.png) | ![命令行](docs/images/cli.png) | ![设置](docs/images/settings.png) |
+| 模型、Thinking、MCP 配置 | 本地与 `--server` 远程两套后端 | 工作区、集成渠道、用量与审计 |
 
 <sub>配图按 `crates/teamai-app` 的真实布局渲染（源码在 `docs/mockups/`）；发布前可用 `scripts/capture-screenshots.sh` 换成产品实拍图。</sub>
 

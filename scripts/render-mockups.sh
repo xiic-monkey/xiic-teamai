@@ -121,7 +121,7 @@ for screen in "${SCREENS[@]}"; do
   case "$screen" in
     detail) crop_detail "$out" ;;
     # 终端只留上面一段，避免大片空白
-    cli) ffmpeg -y -i "$out" -vf "crop=3200:900:0:32" "$out.tmp.png" >/dev/null 2>&1 && mv "$out.tmp.png" "$out" ;;
+    cli) ffmpeg -y -i "$out" -vf "crop=3200:1460:0:32" "$out.tmp.png" >/dev/null 2>&1 && mv "$out.tmp.png" "$out" ;;
   esac
   echo "已生成 docs/images/$screen.png（$(du -h "$out" | cut -f1)）"
 done
