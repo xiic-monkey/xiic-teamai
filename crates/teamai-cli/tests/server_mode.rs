@@ -842,6 +842,53 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["issue", "move", "1", "待验收"], &mut runs, &mut ids);
+    // 保存视图：创建、列表、查看、编辑、套用、内置视图与删除
+    take(
+        backend,
+        &[
+            "view",
+            "new",
+            "巡检视图",
+            "--query",
+            r#"{"search":"任务"}"#,
+            "--display",
+            r#"{"viewMode":"list"}"#,
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["view", "ls"], &mut runs, &mut ids);
+    take(backend, &["view", "show", "巡检视图"], &mut runs, &mut ids);
+    take(
+        backend,
+        &[
+            "view",
+            "edit",
+            "巡检视图",
+            "--name",
+            "巡检视图改",
+            "--visibility",
+            "workspace",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["view", "ls"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "ls", "--view", "巡检视图改"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "ls", "--view", "my_work"], &mut runs, &mut ids);
+    take(backend, &["view", "show", "my_work"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["view", "rm", "巡检视图改"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["view", "ls"], &mut runs, &mut ids);
 
     (runs, ids)
 }

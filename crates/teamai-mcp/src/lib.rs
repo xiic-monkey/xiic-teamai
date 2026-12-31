@@ -17,6 +17,10 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Issue, IssuePriority, Label, RelationKind};
+use teamai_core::issue_view::{
+    BuiltinIssueView, IssueView, IssueViewScopeType, IssueViewScopeVariant, IssueViewVisibility,
+    builtin_issue_views,
+};
 use teamai_core::org::{Role, Skill};
 use teamai_core::project::Project;
 use teamai_core::property::{
@@ -24,7 +28,7 @@ use teamai_core::property::{
 };
 use teamai_core::ids::ChatThreadId;
 use teamai_core::workflow::StateCategory;
-use teamai_service::{NewIssue, Team};
+use teamai_service::{NewIssue, Team, ViewHandle, ViewPatch};
 use teamai_store::IssueFilter;
 
 /// 说话用的协议版本。MCP 客户端会拿这个跟自己的版本对一下。
@@ -107,6 +111,11 @@ impl McpServer {
     fn run_tool(&self, name: &str, args: &Value) -> Result<Value, String> {
         match name {
             "teamai_issue_list" => self.issue_list(args),
+            "teamai_view_list" => self.view_list(args),
+            "teamai_view_get" => self.view_get(args),
+            "teamai_view_create" => self.view_create(args),
+            "teamai_view_update" => self.view_update(args),
+            "teamai_view_delete" => self.view_delete(args),
             "teamai_issue_get" => self.issue_get(args),
             "teamai_issue_create" => self.issue_create(args),
             "teamai_issue_clone" => self.issue_clone(args),
@@ -240,14 +249,18 @@ impl McpServer {
     // ------------------------------------------------------------ 读
 
     fn issue_list(&self, args: &Value) -> Result<Value, String> {
-        let mut filter = IssueFilter {
-            limit: Some(
-                args.get("limit")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(50) as usize,
-            ),
-            ..Default::default()
+        let mut filter = if let Some(raw) = args.get("view").and_then(Value::as_str) {
+            self.team
+                .view_filter(&self.team.me(), raw)
+                .map_err(|e| e.to_string())?
+        } else {
+            IssueFilter::default()
         };
+        filter.limit = Some(
+            args.get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(50) as usize,
+        );
         if let Some(text) = args.get("search").and_then(Value::as_str) {
             filter.search = Some(text.to_string());
         }
@@ -415,6 +428,171 @@ impl McpServer {
             })
             .collect();
         Ok(json!({ "count": rows.len(), "total": total, "issues": rows }))
+    }
+
+    fn view_list(&self, args: &Value) -> Result<Value, String> {
+        let scope_type = match args.get("scope_type").and_then(Value::as_str) {
+            None | Some("") | Some("all") => None,
+            Some(raw) => Some(
+                raw.parse::<IssueViewScopeType>()
+                    .map_err(|e: String| e)?,
+            ),
+        };
+        let scope_id = match args.get("scope_id").and_then(Value::as_str) {
+            Some(raw) if scope_type == Some(IssueViewScopeType::Project) => {
+                Some(self.find_project(raw)?.id)
+            }
+            Some(_) => {
+                return Err("只有 scope_type=project 时才能传 scope_id".into());
+            }
+            None => None,
+        };
+        let views = self
+            .team
+            .list_views(&self.team.me(), scope_type, scope_id)
+            .map_err(|e| e.to_string())?;
+        let include_builtins = args
+            .get("include_builtins")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let builtins: Vec<Value> = if include_builtins {
+            builtin_issue_views().iter().map(builtin_view_json).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(json!({
+            "count": views.len(),
+            "views": views.iter().map(view_json).collect::<Vec<_>>(),
+            "builtins": builtins,
+        }))
+    }
+
+    fn view_get(&self, args: &Value) -> Result<Value, String> {
+        let raw = view_ref_arg(args)?;
+        match self
+            .team
+            .resolve_view(&self.team.me(), &raw)
+            .map_err(|e| e.to_string())?
+        {
+            ViewHandle::Saved(view) => Ok(view_json(&view)),
+            ViewHandle::Builtin(view) => Ok(builtin_view_json(&view)),
+        }
+    }
+
+    fn view_create(&self, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("缺少视图名 name")?;
+        let scope_type = args
+            .get("scope_type")
+            .and_then(Value::as_str)
+            .unwrap_or("workspace")
+            .parse::<IssueViewScopeType>()
+            .map_err(|e: String| e)?;
+        let scope_id = match scope_type {
+            IssueViewScopeType::Project => {
+                let raw = args
+                    .get("scope_id")
+                    .and_then(Value::as_str)
+                    .ok_or("项目视图必须提供 scope_id")?;
+                Some(self.find_project(raw)?.id)
+            }
+            _ => None,
+        };
+        let mut view = IssueView::new(
+            self.team.workspace().id,
+            self.team.me().id,
+            name,
+            scope_type,
+            scope_id,
+        );
+        if let Some(raw) = args.get("scope_variant").and_then(Value::as_str) {
+            view.scope_variant = view_variant_arg(raw)?;
+        }
+        if let Some(raw) = args.get("visibility").and_then(Value::as_str) {
+            view.visibility = raw
+                .parse::<IssueViewVisibility>()
+                .map_err(|e: String| e)?;
+        }
+        if let Some(version) = args.get("definition_version").and_then(Value::as_i64) {
+            view.definition_version = version as i32;
+        }
+        if args.get("query").is_some() && !args["query"].is_null() {
+            view.query = view_object_arg(args, "query")?;
+        }
+        if args.get("display").is_some() && !args["display"].is_null() {
+            view.display = view_object_arg(args, "display")?;
+        }
+        let created = self
+            .team
+            .create_view(&self.team.me(), view)
+            .map_err(|e| e.to_string())?;
+        Ok(view_json(&created))
+    }
+
+    fn view_update(&self, args: &Value) -> Result<Value, String> {
+        let raw = view_ref_arg(args)?;
+        let existing = match self
+            .team
+            .resolve_view(&self.team.me(), &raw)
+            .map_err(|e| e.to_string())?
+        {
+            ViewHandle::Saved(view) => view,
+            ViewHandle::Builtin(_) => return Err("内置视图不能编辑".into()),
+        };
+        let mut patch = ViewPatch {
+            expected_revision: args
+                .get("expected_revision")
+                .and_then(Value::as_i64)
+                .or(Some(existing.revision)),
+            ..Default::default()
+        };
+        if let Some(name) = args.get("name").and_then(Value::as_str) {
+            patch.name = Some(name.to_string());
+        }
+        if let Some(raw) = args.get("visibility").and_then(Value::as_str) {
+            patch.visibility = Some(raw.parse::<IssueViewVisibility>().map_err(|e: String| e)?);
+        }
+        if let Some(value) = args.get("scope_variant") {
+            match value {
+                Value::Null => patch.scope_variant = Some(None),
+                Value::String(text) => patch.scope_variant = Some(view_variant_arg(text)?),
+                _ => return Err("scope_variant 必须是字符串或 null".into()),
+            }
+        }
+        if let Some(version) = args.get("definition_version").and_then(Value::as_i64) {
+            patch.definition_version = Some(version as i32);
+        }
+        if args.get("query").is_some() && !args["query"].is_null() {
+            patch.query = Some(view_object_arg(args, "query")?);
+        }
+        if args.get("display").is_some() && !args["display"].is_null() {
+            patch.display = Some(view_object_arg(args, "display")?);
+        }
+        let updated = self
+            .team
+            .update_view(&self.team.me(), existing.id, patch)
+            .map_err(|e| e.to_string())?;
+        Ok(view_json(&updated))
+    }
+
+    fn view_delete(&self, args: &Value) -> Result<Value, String> {
+        let raw = view_ref_arg(args)?;
+        let view = match self
+            .team
+            .resolve_view(&self.team.me(), &raw)
+            .map_err(|e| e.to_string())?
+        {
+            ViewHandle::Saved(view) => view,
+            ViewHandle::Builtin(_) => return Err("内置视图不能删除".into()),
+        };
+        self.team
+            .delete_view(&self.team.me(), view.id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({"deleted": true, "id": view.id.to_string(), "name": view.name}))
     }
 
     fn issue_get(&self, args: &Value) -> Result<Value, String> {
@@ -4486,6 +4664,54 @@ fn json_object_arg(raw: &Value, field: &str) -> Result<serde_json::Map<String, V
     }
 }
 
+fn view_ref_arg(args: &Value) -> Result<String, String> {
+    args.get("id")
+        .or_else(|| args.get("name"))
+        .or_else(|| args.get("view"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "缺少视图 id/name".to_string())
+}
+
+fn view_object_arg(args: &Value, field: &str) -> Result<Value, String> {
+    let raw = args
+        .get(field)
+        .ok_or_else(|| format!("缺少 {field}"))?;
+    Ok(Value::Object(json_object_arg(raw, field)?))
+}
+
+fn view_variant_arg(raw: &str) -> Result<Option<IssueViewScopeVariant>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() || matches!(raw.to_ascii_lowercase().as_str(), "none" | "null") {
+        return Ok(None);
+    }
+    raw.parse::<IssueViewScopeVariant>()
+        .map(Some)
+        .map_err(|e: String| e)
+}
+
+fn view_json(view: &IssueView) -> Value {
+    serde_json::to_value(view).unwrap_or(Value::Null)
+}
+
+fn builtin_view_json(view: &BuiltinIssueView) -> Value {
+    json!({
+        "id": view.id,
+        "name": view.name,
+        "description": view.description,
+        "scope_type": "workspace",
+        "scope_id": null,
+        "scope_variant": null,
+        "visibility": "private",
+        "definition_version": 1,
+        "query": view.query,
+        "display": view.display,
+        "builtin": true,
+    })
+}
+
 fn property_option_from_value(item: &Value) -> Result<PropertyOption, String> {
     match item {
         Value::String(name) => {
@@ -4691,6 +4917,7 @@ fn tool_list() -> Value {
                     "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
                     "label": {"type": "string", "description": "标签名字或编号；逗号分隔多个时需全部命中"},
                     "search": {"type": "string", "description": "按标题/正文关键词过滤"},
+                    "view": {"type": "string", "description": "套用保存视图或内置视图（id 或名字，如 my_work/overdue）；可再叠加其他筛选参数"},
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
                     "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},
                     "unlabeled": {"type": "boolean", "description": "只看没有任何标签的任务"},
@@ -4709,6 +4936,74 @@ fn tool_list() -> Value {
                     "squad": {"type": "string", "description": "只看某个小队的任务（填小队名）；none 只看未挂小队"},
                     "limit": {"type": "integer", "description": "最多返回多少条，默认 50"}
                 }
+            }
+        },
+        {
+            "name": "teamai_view_list",
+            "description": "列出当前成员可见的保存视图（自己的私有 + 工作区共享）以及内置视图。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope_type": {"type": "string", "description": "workspace/my/project/all"},
+                    "scope_id": {"type": "string", "description": "scope_type=project 时的项目短码/名字/编号"},
+                    "include_builtins": {"type": "boolean", "description": "是否返回内置视图，默认 true"}
+                }
+            }
+        },
+        {
+            "name": "teamai_view_get",
+            "description": "查看一个保存视图或内置视图的 query/display 定义与权限信息。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "视图 id 或名字；内置视图也可用 id"}
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_view_create",
+            "description": "保存一个新视图。query 是筛选 JSON（statusFilters/priorityFilters/assigneeFilters/overdue/blocked/propertyFilters 等），display 是布局 JSON（viewMode 支持 list/board/table/gantt/swimlane）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "视图名（1-80 字）"},
+                    "scope_type": {"type": "string", "description": "workspace/my/project，默认 workspace"},
+                    "scope_id": {"type": "string", "description": "项目视图的项目短码/名字/编号"},
+                    "scope_variant": {"type": "string", "description": "my: assigned/created/involved/any；workspace/project: members/agents"},
+                    "visibility": {"type": "string", "description": "private（默认）或 workspace（共享）"},
+                    "definition_version": {"type": "integer", "description": "定义版本，当前固定 1"},
+                    "query": {"type": ["object", "string"], "description": "筛选 JSON 对象"},
+                    "display": {"type": ["object", "string"], "description": "展示 JSON 对象"}
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "teamai_view_update",
+            "description": "修改保存视图（需要乐观锁：可传 expected_revision，否则按当前 revision 更新）。scope_type/scope_id 不可改。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "视图 id 或名字"},
+                    "name": {"type": "string"},
+                    "scope_variant": {"type": ["string", "null"], "description": "改范围变体；null 或 none 清空"},
+                    "visibility": {"type": "string", "description": "private / workspace"},
+                    "definition_version": {"type": "integer"},
+                    "query": {"type": ["object", "string"]},
+                    "display": {"type": ["object", "string"]},
+                    "expected_revision": {"type": "integer"}
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_view_delete",
+            "description": "删除保存视图（内置视图不可删除）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "视图 id 或名字"}},
+                "required": ["id"]
             }
         },
         {

@@ -8,6 +8,9 @@ use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogKind, RunStatus};
 use teamai_core::ids::*;
 use teamai_core::integration::{Channel, ChannelKind};
 use teamai_core::issue::{Activity, ActivityKind, Comment, Issue, IssuePriority, Label};
+use teamai_core::issue_view::{
+    IssueView, IssueViewScopeType, IssueViewScopeVariant, IssueViewVisibility,
+};
 use teamai_core::org::{Member, Role, Skill, Squad, Workspace};
 use teamai_core::project::{Project, ProjectDoc};
 use teamai_core::usage::Usage;
@@ -513,6 +516,68 @@ fn member_id_and_agent_id_are_distinct_types() {
     assert_ne!(m.id.to_string(), a.id.to_string());
     assert!(m.id.to_string().starts_with("mbr_"));
     assert!(a.id.to_string().starts_with("agt_"));
+}
+
+#[test]
+fn issue_views_round_trip_revision_and_project_cascade() {
+    let store = Store::open_in_memory().unwrap();
+    let (ws, _states) = seed(&store);
+    let owner = Member::human(ws.id, "owner", None, Role::Owner);
+    let other = Member::human(ws.id, "other", None, Role::Member);
+    store.insert_member(&owner).unwrap();
+    store.insert_member(&other).unwrap();
+    let project = Project::new(ws.id, "巡检项目", "VIEW");
+    store.insert_project(&project).unwrap();
+
+    let mut shared = IssueView::new(
+        ws.id,
+        owner.id,
+        "项目视图",
+        IssueViewScopeType::Project,
+        Some(project.id),
+    );
+    shared.scope_variant = Some(IssueViewScopeVariant::Agents);
+    shared.visibility = IssueViewVisibility::Workspace;
+    shared.query = serde_json::json!({"overdue": true});
+    shared.display = serde_json::json!({"viewMode": "gantt"});
+    store.insert_issue_view(&shared).unwrap();
+    let loaded = store.get_issue_view(shared.id).unwrap().unwrap();
+    assert_eq!(loaded.scope_type, IssueViewScopeType::Project);
+    assert_eq!(loaded.scope_id, Some(project.id));
+    assert_eq!(loaded.scope_variant, Some(IssueViewScopeVariant::Agents));
+    assert_eq!(loaded.visibility, IssueViewVisibility::Workspace);
+    assert_eq!(loaded.query["overdue"], true);
+    assert_eq!(loaded.display["viewMode"], "gantt");
+
+    let mut private = IssueView::new(
+        ws.id,
+        owner.id,
+        "私有视图",
+        IssueViewScopeType::Workspace,
+        None,
+    );
+    private.visibility = IssueViewVisibility::Private;
+    store.insert_issue_view(&private).unwrap();
+
+    assert_eq!(store.count_issue_views_by_owner(ws.id, owner.id).unwrap(), 2);
+    assert_eq!(
+        store.list_issue_views_for_user(ws.id, other.id).unwrap().len(),
+        1
+    );
+    assert_eq!(store.list_issue_views(ws.id).unwrap().len(), 2);
+
+    let mut updated = shared.clone();
+    updated.name = "改名后的项目视图".into();
+    updated.revision = 2;
+    updated.updated_at += 1;
+    assert!(store.update_issue_view(&updated, 1).unwrap());
+    assert_eq!(store.get_issue_view(shared.id).unwrap().unwrap().revision, 2);
+    assert!(!store.update_issue_view(&updated, 1).unwrap());
+
+    assert!(store.delete_issue_view(private.id).unwrap());
+    assert!(!store.delete_issue_view(private.id).unwrap());
+    assert!(store.delete_project(project.id).unwrap());
+    assert!(store.get_issue_view(shared.id).unwrap().is_none());
 }
 
 #[test]

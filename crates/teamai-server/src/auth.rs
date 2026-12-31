@@ -7,7 +7,7 @@ use axum::extract::{Request, State};
 use axum::http::{Method, header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use teamai_core::ids::{IssueId, ProjectId};
+use teamai_core::ids::{IssueId, IssueViewId, ProjectId};
 use teamai_core::org::Member;
 use teamai_core::project::AccessLevel;
 
@@ -114,6 +114,16 @@ fn project_gate(
         let run_id = seg.parse::<teamai_core::ids::RunId>().ok()?;
         let run = state.team.store().get_run(run_id).ok().flatten()?;
         state.team.store().get_issue(run.issue_id).ok().flatten()?.project_id?
+    } else if let Some(rest) = path.strip_prefix("/views/") {
+        let seg = rest.split('/').next()?;
+        let view_id = seg.parse::<IssueViewId>().ok()?;
+        state
+            .team
+            .store()
+            .get_issue_view(view_id)
+            .ok()
+            .flatten()?
+            .scope_id?
     } else {
         return None;
     };

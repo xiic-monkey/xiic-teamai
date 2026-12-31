@@ -28,6 +28,10 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest,
 };
 use teamai_core::issue::{Comment, Issue, IssuePriority, IssueRelation, Label};
+use teamai_core::issue_view::{
+    BuiltinIssueView, IssueView, IssueViewDisplay, IssueViewQuery, IssueViewScopeType,
+    IssueViewScopeVariant, IssueViewVisibility,
+};
 use teamai_core::org::{
     AgentAccess, Invitation, Member, MemberToken, Role, Skill, SkillSource, Squad, Workspace,
 };
@@ -80,6 +84,66 @@ impl View {
     }
 }
 
+/// 任务页的布局。保存视图的 display.viewMode 落在这里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueLayout {
+    Board,
+    List,
+    Table,
+    Gantt,
+    Swimlane,
+}
+
+impl IssueLayout {
+    pub fn all() -> [Self; 5] {
+        [
+            Self::Board,
+            Self::List,
+            Self::Table,
+            Self::Gantt,
+            Self::Swimlane,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Board => "看板",
+            Self::List => "列表",
+            Self::Table => "表格",
+            Self::Gantt => "甘特",
+            Self::Swimlane => "泳道",
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Board => "board",
+            Self::List => "list",
+            Self::Table => "table",
+            Self::Gantt => "gantt",
+            Self::Swimlane => "swimlane",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "board" | "kanban" => Some(Self::Board),
+            "list" => Some(Self::List),
+            "table" => Some(Self::Table),
+            "gantt" | "timeline" => Some(Self::Gantt),
+            "swimlane" | "swimlanes" => Some(Self::Swimlane),
+            _ => None,
+        }
+    }
+}
+
+/// 侧栏视图预览：部分任务数 + 前几条标题。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ViewPreview {
+    pub(crate) total: i64,
+    pub(crate) titles: Vec<String>,
+}
+
 /// 详情面板的四个标签页。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailTab {
@@ -110,6 +174,7 @@ pub enum SettingsTab {
     Docs,
     Labels,
     Properties,
+    Views,
     Skills,
     Squads,
     Autopilots,
@@ -128,6 +193,7 @@ impl SettingsTab {
             Self::Docs => "项目文档",
             Self::Labels => "标签",
             Self::Properties => "属性",
+            Self::Views => "视图",
             Self::Skills => "技能",
             Self::Squads => "小队",
             Self::Autopilots => "Autopilot",
@@ -138,7 +204,7 @@ impl SettingsTab {
     }
 
     /// 侧边栏里按这个顺序排。
-    pub(crate) fn all() -> [SettingsTab; 13] {
+    pub(crate) fn all() -> [SettingsTab; 14] {
         [
             Self::General,
             Self::Usage,
@@ -147,6 +213,7 @@ impl SettingsTab {
             Self::Docs,
             Self::Labels,
             Self::Properties,
+            Self::Views,
             Self::Skills,
             Self::Squads,
             Self::Autopilots,
@@ -175,6 +242,7 @@ pub enum ManageKind {
     State,
     Label,
     Property,
+    View,
     PropertyValue,
     Skill,
     Squad,
@@ -203,6 +271,7 @@ impl ManageKind {
             Self::State => "状态列",
             Self::Label => "标签",
             Self::Property => "自定义属性",
+            Self::View => "保存视图",
             Self::PropertyValue => "属性值",
             Self::Skill => "技能",
             Self::Squad => "小队",
@@ -232,6 +301,7 @@ impl ManageKind {
             Self::State => "编辑状态列",
             Self::Label => "新建标签",
             Self::Property => "新建属性",
+            Self::View => "新建视图",
             Self::PropertyValue => "设置属性值",
             Self::Skill => "新建技能",
             Self::Squad => "新建小队",
@@ -308,6 +378,16 @@ pub(crate) struct ManagePrefill {
     pub(crate) extra_d: String,
 }
 
+fn default_view_prefill() -> ManagePrefill {
+    ManagePrefill {
+        sub: "private".into(),
+        text: "{}".into(),
+        extra_a: "workspace".into(),
+        extra_d: "{}".into(),
+        ..Default::default()
+    }
+}
+
 /// 拖拽中的卡片。只带最小的几样：要移哪条任务、从哪列来、显示什么标题。
 #[derive(Clone)]
 pub(crate) struct CardDrag {
@@ -370,6 +450,27 @@ pub struct Workbench {
     pub(crate) filters: std::collections::HashSet<String>,
     /// 看板列表排序方式。
     pub(crate) issue_sort: teamai_store::IssueSort,
+    /// 任务页当前布局（看板/列表/表格/甘特/泳道）。
+    pub(crate) issue_layout: IssueLayout,
+    /// 反转排序方向（保存视图 display.sortDirection 用）。
+    pub(crate) issue_sort_desc: bool,
+    /// 当前成员可见的保存视图。
+    pub(crate) saved_views: Vec<IssueView>,
+    /// 内置视图。
+    pub(crate) builtin_views: Vec<BuiltinIssueView>,
+    /// 视图预览，键是内置视图 id 或 `viw_...`。
+    pub(crate) view_previews: std::collections::HashMap<String, ViewPreview>,
+    /// 当前套用的视图 id（内置视图是 its key）。
+    pub(crate) active_view_id: Option<String>,
+    /// 视图的分组方式（status/priority/assignee/project）。
+    pub(crate) view_grouping: Option<String>,
+    /// 套用视图时后端给出的完整匹配 id 集合，保证日期/运行/属性等
+    /// 桌面筛选不能表达的字段也准确生效；手动改筛选后清空。
+    pub(crate) view_issue_ids: Option<std::collections::HashSet<IssueId>>,
+    /// 套用视图后下一帧写进搜索框的文字。
+    pub(crate) pending_search: Option<String>,
+    /// 打开“保存当前为视图”模态时预填的表单值。
+    pub(crate) view_manage_prefill: Option<ManagePrefill>,
 
     // ---- 工作区配置（设置页要展示与修改的对象）
     pub(crate) members: Vec<Member>,
@@ -553,6 +654,16 @@ impl Workbench {
             detail_tab: DetailTab::Detail,
             filters: std::collections::HashSet::new(),
             issue_sort: teamai_store::IssueSort::Board,
+            issue_layout: IssueLayout::Board,
+            issue_sort_desc: false,
+            saved_views: Vec::new(),
+            builtin_views: Vec::new(),
+            view_previews: std::collections::HashMap::new(),
+            active_view_id: None,
+            view_grouping: None,
+            view_issue_ids: None,
+            pending_search: None,
+            view_manage_prefill: None,
             search_box: None,
             global_search_box: None,
             global_search_results: None,
@@ -619,6 +730,17 @@ impl Workbench {
         self.states = self.team.states().unwrap_or_default();
         self.projects = self.team.projects().unwrap_or_default();
         self.issues = self.team.issues(&teamai_store::IssueFilter::default()).unwrap_or_default();
+        self.saved_views = self.team.my_views().unwrap_or_default();
+        self.builtin_views = teamai_core::issue_view::builtin_issue_views();
+        self.refresh_view_previews();
+        if let Some(active) = &self.active_view_id {
+            let exists = self.saved_views.iter().any(|v| v.id.to_string() == *active)
+                || self.builtin_views.iter().any(|v| v.id == active.as_str());
+            if !exists {
+                self.active_view_id = None;
+                self.view_issue_ids = None;
+            }
+        }
         self.agents = self.team.agents().unwrap_or_default();
         self.inbox = self.team.inbox(false, 100).unwrap_or_default();
         self.unread = self.team.unread_count().unwrap_or(0);
@@ -708,6 +830,30 @@ impl Workbench {
         }
 
         self.reload_detail();
+    }
+
+    /// 为侧栏的每个视图计算「总数 + 前几条任务」。视图最多 100 个且本地库，
+    /// 这个量级足够轻；失败时保留旧预览，不让整个刷新失败。
+    fn refresh_view_previews(&mut self) {
+        let me = self.team.me();
+        let mut previews = std::collections::HashMap::new();
+        for id in self
+            .builtin_views
+            .iter()
+            .map(|view| view.id.to_string())
+            .chain(self.saved_views.iter().map(|view| view.id.to_string()))
+        {
+            if let Ok((total, issues)) = self.team.view_preview(&me, &id, 2) {
+                previews.insert(
+                    id,
+                    ViewPreview {
+                        total,
+                        titles: issues.into_iter().map(|issue| issue.title).collect(),
+                    },
+                );
+            }
+        }
+        self.view_previews = previews;
     }
 
     pub(crate) fn set_audit_kind(&mut self, kind: Option<&str>, cx: &mut Context<Self>) {
@@ -858,6 +1004,10 @@ impl Workbench {
 
     /// 切换侧栏筛选；点「全部 / all」时清空所有筛选。
     pub(crate) fn toggle_filter(&mut self, key: &str) {
+        // 手动改筛选就脱离已套用的视图，否则隐藏的日期/运行等约束
+        // 会继续生效而界面上看不到。
+        self.view_issue_ids = None;
+        self.active_view_id = None;
         if key == "all" {
             self.filters.clear();
             return;
@@ -1064,6 +1214,13 @@ impl Workbench {
             ManageKind::Token => ("成员名字/编号", "令牌说明（可选）", "", "", ""),
             ManageKind::ProjectAccess => ("成员名字/编号", "项目短码", "", "", ""),
             ManageKind::Workspace => ("工作区名字", "短名（slug）", "", "", ""),
+            ManageKind::View => (
+                "视图名",
+                "可见范围 private（仅自己）/ workspace（共享）",
+                "筛选 query JSON（留空/{} 为全部）",
+                "范围 workspace / my / project",
+                "项目（项目视图用短码、名字或编号）",
+            ),
         };
         let _ = &form;
         if form.name.is_none() {
@@ -1090,7 +1247,7 @@ impl Workbench {
                 InputState::new(window, cx).placeholder("thinking 级别（如 low/medium/high），留空用默认")
             }));
         }
-        if form.kind == ManageKind::Issue && form.extra_c.is_none() {
+        if matches!(form.kind, ManageKind::Issue | ManageKind::View) && form.extra_c.is_none() {
             form.extra_c = Some(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("子任务阶段 stage（正整数，留空为未分组）")
@@ -1101,6 +1258,12 @@ impl Workbench {
                 InputState::new(window, cx).placeholder(
                     "MCP 配置 JSON（可选，如 {\"mcpServers\":{\"local\":{\"command\":\"npx\"}}}）",
                 )
+            }));
+        }
+        if form.kind == ManageKind::View && form.extra_d.is_none() {
+            form.extra_d = Some(cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("展示 display JSON（viewMode=list/board/table/gantt/swimlane）")
             }));
         }
 
@@ -2120,7 +2283,13 @@ impl Workbench {
     /// 打开管理模态。`target` 为空表示新建。
     fn open_manage(&mut self, kind: ManageKind, target: Option<String>, cx: &mut Context<Self>) {
         // 编辑已有对象时把当前值带进表单
-        let prefill = match (&kind, &target) {
+        let prefill = if kind == ManageKind::View
+            && target.is_none()
+            && self.view_manage_prefill.is_some()
+        {
+            self.view_manage_prefill.take().unwrap()
+        } else {
+            match (&kind, &target) {
             (ManageKind::Issue, Some(id)) => {
                 let issue = self.issues.iter().find(|i| i.id.to_string() == *id).cloned();
                 match issue {
@@ -2408,7 +2577,31 @@ impl Workbench {
                     ..Default::default()
                 }
             }
+            (ManageKind::View, Some(id)) => {
+                match self
+                    .saved_views
+                    .iter()
+                    .find(|view| view.id.to_string() == *id)
+                {
+                    Some(view) => ManagePrefill {
+                        name: view.name.clone(),
+                        sub: view.visibility.as_str().to_string(),
+                        text: serde_json::to_string_pretty(&view.query).unwrap_or_default(),
+                        extra_a: view.scope_type.as_str().to_string(),
+                        extra_b: view.scope_id.map(|id| id.to_string()).unwrap_or_default(),
+                        extra_c: view
+                            .scope_variant
+                            .map(|variant| variant.as_str().to_string())
+                            .unwrap_or_default(),
+                        extra_d: serde_json::to_string_pretty(&view.display)
+                            .unwrap_or_default(),
+                    },
+                    None => default_view_prefill(),
+                }
+            }
+            (ManageKind::View, None) => default_view_prefill(),
             _ => ManagePrefill::default(),
+            }
         };
         // 小队额外带出队长与成员
         let mut leader = None;
@@ -2596,6 +2789,9 @@ impl Workbench {
                 self.save_property(&form, &name, &sub, &text, &extra_a, &extra_b)
             }
             ManageKind::PropertyValue => self.save_property_value(&form, &name),
+            ManageKind::View => {
+                self.save_view(&form, &name, &sub, &text, &extra_a, &extra_b, &extra_c, &extra_d)
+            }
             ManageKind::Skill => self.save_skill(&form, &name, &text),
             ManageKind::Squad => self.save_squad(&form, &name, &sub),
             ManageKind::Autopilot => {
@@ -3424,6 +3620,441 @@ impl Workbench {
         ))
     }
 
+    fn save_view(
+        &self,
+        form: &ManageForm,
+        name: &str,
+        visibility_raw: &str,
+        query_raw: &str,
+        scope_raw: &str,
+        project_raw: &str,
+        variant_raw: &str,
+        display_raw: &str,
+    ) -> Result<String, String> {
+        let existing = form
+            .target
+            .as_deref()
+            .map(|raw| {
+                raw.parse::<teamai_core::ids::IssueViewId>()
+                    .map_err(|_| "视图编号无效".to_string())
+            })
+            .transpose()?
+            .map(|id| {
+                self.saved_views
+                    .iter()
+                    .find(|view| view.id == id)
+                    .cloned()
+                    .ok_or_else(|| "找不到这个保存视图".to_string())
+            })
+            .transpose()?;
+        let scope_type = if scope_raw.trim().is_empty() {
+            existing
+                .as_ref()
+                .map(|view| view.scope_type)
+                .unwrap_or(IssueViewScopeType::Workspace)
+        } else {
+            scope_raw
+                .parse::<IssueViewScopeType>()
+                .map_err(|e| e)?
+        };
+        if let Some(view) = &existing
+            && view.scope_type != scope_type
+        {
+            return Err("视图范围（workspace/my/project）不可修改".into());
+        }
+        let project_id = if scope_type == IssueViewScopeType::Project {
+            let candidate = if project_raw.trim().is_empty() {
+                None
+            } else {
+                let projects = self.team.projects().map_err(|e| e.to_string())?;
+                Some(
+                    projects
+                        .into_iter()
+                        .find(|p| {
+                            p.id.to_string() == project_raw
+                                || p.key.eq_ignore_ascii_case(project_raw)
+                                || p.name.eq_ignore_ascii_case(project_raw)
+                        })
+                        .ok_or_else(|| format!("找不到项目：{project_raw}"))?
+                        .id,
+                )
+            };
+            Some(match (&existing, candidate) {
+                (Some(view), Some(pid)) if view.scope_id != Some(pid) => {
+                    return Err("项目视图不能修改所属项目".into());
+                }
+                (Some(view), _) => view
+                    .scope_id
+                    .ok_or_else(|| "项目视图缺少所属项目".to_string())?,
+                (None, Some(pid)) => pid,
+                (None, None) => return Err("项目视图必须指定项目".into()),
+            })
+        } else {
+            None
+        };
+        let visibility = if visibility_raw.trim().is_empty() {
+            IssueViewVisibility::Private
+        } else {
+            visibility_raw
+                .parse::<IssueViewVisibility>()
+                .map_err(|e| e)?
+        };
+        let scope_variant = if variant_raw.trim().is_empty()
+            || matches!(variant_raw.trim().to_ascii_lowercase().as_str(), "none" | "null")
+        {
+            None
+        } else {
+            Some(
+                variant_raw
+                    .parse::<IssueViewScopeVariant>()
+                    .map_err(|e| e)?,
+            )
+        };
+        let query = if query_raw.trim().is_empty() {
+            existing
+                .as_ref()
+                .map(|view| view.query.clone())
+                .unwrap_or_else(|| serde_json::json!({}))
+        } else {
+            serde_json::from_str::<serde_json::Value>(query_raw)
+                .map_err(|e| format!("筛选 query 不是合法 JSON：{e}"))?
+        };
+        if !query.is_object() {
+            return Err("筛选 query 必须是 JSON 对象".into());
+        }
+        let display = if display_raw.trim().is_empty() {
+            existing
+                .as_ref()
+                .map(|view| view.display.clone())
+                .unwrap_or_else(|| serde_json::json!({}))
+        } else {
+            serde_json::from_str::<serde_json::Value>(display_raw)
+                .map_err(|e| format!("展示 display 不是合法 JSON：{e}"))?
+        };
+        if !display.is_object() {
+            return Err("展示 display 必须是 JSON 对象".into());
+        }
+
+        if let Some(mut view) = existing {
+            view.name = name.to_string();
+            view.visibility = visibility;
+            view.scope_variant = scope_variant;
+            view.query = query;
+            view.display = display;
+            let updated = self
+                .team
+                .update_view(
+                    &self.team.me(),
+                    view.id,
+                    teamai_service::ViewPatch {
+                        name: Some(view.name.clone()),
+                        scope_variant: Some(view.scope_variant),
+                        visibility: Some(view.visibility),
+                        query: Some(view.query.clone()),
+                        display: Some(view.display.clone()),
+                        expected_revision: Some(view.revision),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| format!("保存视图失败：{e}"))?;
+            Ok(format!("视图已更新：{}", updated.name))
+        } else {
+            let mut view = IssueView::new(
+                self.team.workspace().id,
+                self.team.me().id,
+                name,
+                scope_type,
+                project_id,
+            );
+            view.visibility = visibility;
+            view.scope_variant = scope_variant;
+            view.query = query;
+            view.display = display;
+            let created = self
+                .team
+                .create_view(&self.team.me(), view)
+                .map_err(|e| format!("保存视图失败：{e}"))?;
+            Ok(format!("视图已保存：{}", created.name))
+        }
+    }
+
+    /// 把当前侧栏筛选/搜索/排序/布局收集成保存视图的 query。
+    pub(crate) fn current_view_query(&self, cx: &Context<Self>) -> IssueViewQuery {
+        // 套用视图后用户只改了搜索/布局时，沿用原视图的 query，避免
+        // 桌面筛选表达不了的字段（运行中、日期、复杂属性）被悄悄丢掉。
+        let active = self.active_view_id.as_deref().and_then(|id| {
+            self.team
+                .resolve_view(&self.team.me(), id)
+                .ok()
+                .and_then(|handle| match handle {
+                    teamai_service::ViewHandle::Saved(view) => view.query_struct().ok(),
+                    teamai_service::ViewHandle::Builtin(view) => view.query_struct().ok(),
+                })
+        });
+        let mut query = active.unwrap_or_default();
+        if self.active_view_id.is_none() {
+            for filter in &self.filters {
+                if let Some(sid) = filter.strip_prefix("st:") {
+                    query.status_filters.push(sid.to_string());
+                } else if filter == "mine" {
+                    query.assignee_filters.push("me".into());
+                } else if let Some(mid) = filter.strip_prefix("as:") {
+                    query.assignee_filters.push(mid.to_string());
+                } else if let Some(mid) = filter.strip_prefix("cr:") {
+                    query.creator_filters.push(mid.to_string());
+                } else if let Some(aid) = filter.strip_prefix("ag:") {
+                    if let Ok(agent_id) = aid.parse::<teamai_core::ids::AgentId>()
+                        && let Some(member) =
+                            self.members.iter().find(|m| m.agent_id == Some(agent_id))
+                    {
+                        query.assignee_filters.push(member.id.to_string());
+                    }
+                } else if let Some(sid) = filter.strip_prefix("sq:") {
+                    query.squad_filters.push(sid.to_string());
+                } else if let Some(lid) = filter.strip_prefix("lb:") {
+                    query.label_filters.push(lid.to_string());
+                } else if let Some(priority) = filter.strip_prefix("pr:") {
+                    query.priority_filters.push(priority.to_string());
+                } else if let Some(pid) = filter.strip_prefix("pj:") {
+                    query.project_filters.push(pid.to_string());
+                } else if let Some(rest) = filter.strip_prefix("prop:") {
+                    if let Some((pid, token)) = rest.split_once(':') {
+                        let values = query
+                            .property_filters
+                            .entry(pid.to_string())
+                            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                        if let Some(items) = values.as_array_mut() {
+                            items.push(serde_json::Value::String(token.to_string()));
+                        }
+                    }
+                } else {
+                    match filter.as_str() {
+                        "overdue" => query.overdue = true,
+                        "blocked" => query.blocked = true,
+                        "unassigned" => query.unassigned = true,
+                        "unlabeled" => query.unlabeled = true,
+                        "unparented" => query.unparented = true,
+                        "unsquaded" => query.unsquaded = true,
+                        "unprojected" => query.unprojected = true,
+                        "no_due" => query.no_due = true,
+                        "no_estimate" => query.no_estimate = true,
+                        _ => {}
+                    }
+                }
+            }
+            for list in [
+                &mut query.status_filters,
+                &mut query.priority_filters,
+                &mut query.assignee_filters,
+                &mut query.creator_filters,
+                &mut query.project_filters,
+                &mut query.label_filters,
+                &mut query.squad_filters,
+            ] {
+                list.sort();
+                list.dedup();
+            }
+        }
+        let search = Self::read_input(&self.search_box, cx, |s| s.value().to_string());
+        let search = search.trim();
+        query.search = (!search.is_empty()).then(|| search.to_string());
+        query
+    }
+
+    pub(crate) fn current_view_display(&self) -> IssueViewDisplay {
+        let direction = if self.issue_sort_desc { "desc" } else { "asc" };
+        let (sort_by, sort_direction) = match self.issue_sort {
+            teamai_store::IssueSort::Board => ("position".to_string(), direction),
+            teamai_store::IssueSort::Priority => ("priority".to_string(), direction),
+            teamai_store::IssueSort::Due => ("due_date".to_string(), direction),
+            teamai_store::IssueSort::Created => (
+                "created_at".to_string(),
+                if self.issue_sort_desc { "asc" } else { "desc" },
+            ),
+            teamai_store::IssueSort::Updated => (
+                "updated_at".to_string(),
+                if self.issue_sort_desc { "asc" } else { "desc" },
+            ),
+            teamai_store::IssueSort::Property(id) => {
+                (format!("property:{id}"), direction)
+            }
+        };
+        IssueViewDisplay {
+            view_mode: Some(self.issue_layout.as_str().to_string()),
+            sort_by: Some(sort_by),
+            sort_direction: Some(sort_direction.to_string()),
+            grouping: self.view_grouping.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// 顶栏「保存视图」：把当前筛选/搜索/排序/布局带进新建视图表单。
+    pub(crate) fn open_save_view(&mut self, cx: &mut Context<Self>) {
+        let query = self.current_view_query(cx);
+        let display = self.current_view_display();
+        let query_json = serde_json::to_string_pretty(
+            &serde_json::to_value(&query).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        let display_json = serde_json::to_string_pretty(
+            &serde_json::to_value(&display).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        self.view_manage_prefill = Some(ManagePrefill {
+            name: String::new(),
+            sub: "private".into(),
+            text: query_json,
+            extra_a: "workspace".into(),
+            extra_b: String::new(),
+            extra_c: String::new(),
+            extra_d: display_json,
+        });
+        self.open_manage(ManageKind::View, None, cx);
+    }
+
+    /// 套用保存视图或内置视图：同步筛选、搜索、排序、布局，并记录后端
+    /// 精确匹配的任务 id，保证桌面筛选表达不了的字段也生效。
+    pub(crate) fn apply_view(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let me = self.team.me();
+        let handle = match self.team.resolve_view(&me, raw) {
+            Ok(handle) => handle,
+            Err(e) => {
+                self.say(format!("应用视图失败：{e}"));
+                cx.notify();
+                return;
+            }
+        };
+        let id = handle.id();
+        let name = handle.name().to_string();
+        let display_value = match &handle {
+            teamai_service::ViewHandle::Saved(view) => view.display.clone(),
+            teamai_service::ViewHandle::Builtin(view) => view.display.clone(),
+        };
+        let filter = match self.team.view_filter(&me, &id) {
+            Ok(filter) => filter,
+            Err(e) => {
+                self.say(format!("应用视图失败：{e}"));
+                cx.notify();
+                return;
+            }
+        };
+        let ids = self
+            .team
+            .issues(&filter)
+            .ok()
+            .map(|issues| issues.into_iter().map(|issue| issue.id).collect());
+        self.filters = self.desktop_filters_from_filter(&filter);
+        self.view_issue_ids = ids;
+        self.active_view_id = Some(id);
+        self.issue_sort = filter.sort;
+        self.issue_sort_desc = filter.sort_desc;
+        self.pending_search = Some(filter.search.clone().unwrap_or_default());
+        let display: IssueViewDisplay =
+            serde_json::from_value(display_value).unwrap_or_default();
+        self.issue_layout =
+            IssueLayout::parse(display.mode_or_default()).unwrap_or(IssueLayout::Board);
+        self.view_grouping = display
+            .grouping
+            .clone()
+            .or_else(|| display.swimlane_grouping.clone());
+        self.say(format!("已应用视图：{name}"));
+        cx.notify();
+    }
+
+    fn desktop_filters_from_filter(
+        &self,
+        filter: &teamai_store::IssueFilter,
+    ) -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        for state in &filter.state_ids {
+            out.insert(format!("st:{state}"));
+        }
+        if let Some(priority) = filter.priority {
+            out.insert(format!("pr:{}", priority.as_str()));
+        }
+        for priority in &filter.priorities {
+            out.insert(format!("pr:{}", priority.as_str()));
+        }
+        if filter.unassigned {
+            out.insert("unassigned".into());
+        }
+        if let Some(assignee) = filter.assignee {
+            out.insert(format!("as:{assignee}"));
+        }
+        for assignee in &filter.assignees {
+            out.insert(format!("as:{assignee}"));
+        }
+        if let Some(creator) = filter.creator {
+            out.insert(format!("cr:{creator}"));
+        }
+        for creator in &filter.creators {
+            out.insert(format!("cr:{creator}"));
+        }
+        if let Some(parent) = filter.parent {
+            out.insert(format!("parent:{parent}"));
+        }
+        if filter.unparented {
+            out.insert("unparented".into());
+        }
+        if let Some(project) = filter.project_id {
+            out.insert(format!("pj:{project}"));
+        }
+        for project in &filter.projects {
+            out.insert(format!("pj:{project}"));
+        }
+        if filter.unprojected {
+            out.insert("unprojected".into());
+        }
+        if let Some(squad) = filter.squad_id {
+            out.insert(format!("sq:{squad}"));
+        }
+        for squad in &filter.squads {
+            out.insert(format!("sq:{squad}"));
+        }
+        if filter.unsquaded {
+            out.insert("unsquaded".into());
+        }
+        for label in &filter.label_ids {
+            out.insert(format!("lb:{label}"));
+        }
+        if filter.unlabeled {
+            out.insert("unlabeled".into());
+        }
+        if filter.overdue {
+            out.insert("overdue".into());
+        }
+        if filter.blocked {
+            out.insert("blocked".into());
+        }
+        if filter.no_due {
+            out.insert("no_due".into());
+        }
+        if filter.no_estimate {
+            out.insert("no_estimate".into());
+        }
+        for prop_filter in &filter.property_filters {
+            let Some(prop) = self
+                .properties
+                .iter()
+                .find(|prop| prop.id == prop_filter.property_id)
+            else {
+                continue;
+            };
+            if !matches!(
+                prop.property_type,
+                PropertyType::Select | PropertyType::MultiSelect | PropertyType::Checkbox
+            ) {
+                continue;
+            }
+            for alt in &prop_filter.alternatives {
+                if let teamai_core::property::PropertyFilterValue::Equals(value) = alt {
+                    out.insert(format!("prop:{}:{}", prop.id, value));
+                }
+            }
+        }
+        out
+    }
+
     fn save_skill(&self, form: &ManageForm, name: &str, body: &str) -> Result<String, String> {
         match &form.target {
             Some(id) => {
@@ -3681,6 +4312,13 @@ impl Workbench {
             },
             ManageKind::Property => Err("自定义属性只能在设置页归档或取消归档".into()),
             ManageKind::PropertyValue => Err("属性值请在任务详情中清除".into()),
+            ManageKind::View => match id.parse::<teamai_core::ids::IssueViewId>() {
+                Ok(id) => self
+                    .team
+                    .delete_view(&self.team.me(), id)
+                    .map_err(|e| e.to_string()),
+                Err(_) => Err("id 无效".into()),
+            },
             ManageKind::Skill => match id.parse::<teamai_core::ids::SkillId>() {
                 Ok(id) => self.team.delete_skill(id).map_err(|e| e.to_string()),
                 Err(_) => Err("id 无效".into()),
@@ -3740,12 +4378,18 @@ impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_inputs(window, cx);
         self.ensure_manage_inputs(window, cx);
+        if let Some(text) = self.pending_search.take()
+            && let Some(input) = self.search_box.clone()
+        {
+            input.update(cx, |state, cx| {
+                state.set_value(&text, &mut *window, cx);
+            });
+        }
         if let Some(key) = self.pending_parent_key.take()
             && let Some(input) = self.new_parent.clone()
         {
-            let mut window = window;
             input.update(cx, |state, cx| {
-                state.set_value(&key, &mut window, cx);
+                state.set_value(&key, &mut *window, cx);
             });
         }
         self.render_shell(cx)
@@ -3830,6 +4474,11 @@ impl Workbench {
 
     /// 卡片是否在当前筛选条件下可见。
     pub(crate) fn is_visible(&self, issue: &Issue, cx: &Context<Self>) -> bool {
+        if let Some(ids) = &self.view_issue_ids
+            && !ids.contains(&issue.id)
+        {
+            return false;
+        }
         if let Some(box_) = &self.search_box {
             let q = box_.read(cx).value().trim().to_lowercase();
             if !q.is_empty() {
@@ -3883,6 +4532,86 @@ impl Workbench {
         {
             return false;
         }
+        let assignee = issue.assignee.map(|id| id.to_string());
+        let want_assignees: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("as:"))
+            .collect();
+        if !want_assignees.is_empty()
+            && !want_assignees
+                .iter()
+                .any(|want| assignee.as_deref() == Some(*want))
+        {
+            return false;
+        }
+        let creator = issue.creator.map(|id| id.to_string());
+        let want_creators: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("cr:"))
+            .collect();
+        if !want_creators.is_empty()
+            && !want_creators
+                .iter()
+                .any(|want| creator.as_deref() == Some(*want))
+        {
+            return false;
+        }
+        let agent = issue
+            .assignee
+            .and_then(|member| self.agent_of_member(member))
+            .map(|agent| agent.to_string());
+        let want_agents: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("ag:"))
+            .collect();
+        if !want_agents.is_empty()
+            && !want_agents
+                .iter()
+                .any(|want| agent.as_deref() == Some(*want))
+        {
+            return false;
+        }
+        let squad = issue.squad_id.map(|id| id.to_string());
+        let want_squads: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("sq:"))
+            .collect();
+        if !want_squads.is_empty()
+            && !want_squads
+                .iter()
+                .any(|want| squad.as_deref() == Some(*want))
+        {
+            return false;
+        }
+        let want_priorities: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("pr:"))
+            .collect();
+        if !want_priorities.is_empty()
+            && !want_priorities
+                .iter()
+                .any(|want| issue.priority.as_str() == *want)
+        {
+            return false;
+        }
+        let project = issue.project_id.map(|id| id.to_string());
+        let want_projects: Vec<&str> = self
+            .filters
+            .iter()
+            .filter_map(|f| f.strip_prefix("pj:"))
+            .collect();
+        if !want_projects.is_empty()
+            && !want_projects
+                .iter()
+                .any(|want| project.as_deref() == Some(*want))
+        {
+            return false;
+        }
         for f in &self.filters {
             if f == "mine" {
                 if issue.assignee != Some(self.team.me().id) {
@@ -3892,38 +4621,17 @@ impl Workbench {
                 if !self.pending.iter().any(|p| p.issue_id == issue.id) {
                     return false;
                 }
-            } else if let Some(mid) = f.strip_prefix("as:") {
-                match issue.assignee {
-                    Some(a) if a.to_string() == mid => {}
-                    _ => return false,
-                }
-            } else if let Some(mid) = f.strip_prefix("cr:") {
-                match issue.creator {
-                    Some(c) if c.to_string() == mid => {}
-                    _ => return false,
-                }
-            } else if let Some(aid) = f.strip_prefix("ag:") {
-                match issue.assignee.and_then(|m| self.agent_of_member(m)) {
-                    Some(a) if a.to_string() == aid => {}
-                    _ => return false,
-                }
-            } else if let Some(sq) = f.strip_prefix("sq:") {
-                match issue.squad_id {
-                    Some(s) if s.to_string() == sq => {}
-                    _ => return false,
-                }
+            } else if f.starts_with("as:")
+                || f.starts_with("cr:")
+                || f.starts_with("ag:")
+                || f.starts_with("sq:")
+                || f.starts_with("pr:")
+                || f.starts_with("pj:")
+            {
+                // 这些维度按同维度 OR 处理，已在上面统一检查。
             } else if let Some(lid) = f.strip_prefix("lb:") {
                 if !issue.labels.iter().any(|l| l.to_string() == lid) {
                     return false;
-                }
-            } else if let Some(want) = f.strip_prefix("pr:") {
-                if issue.priority.as_str() != want {
-                    return false;
-                }
-            } else if let Some(pid) = f.strip_prefix("pj:") {
-                match issue.project_id {
-                    Some(p) if p.to_string() == pid => {}
-                    _ => return false,
                 }
             } else if f == "overdue" {
                 if !self.is_overdue(issue) {
@@ -3939,6 +4647,10 @@ impl Workbench {
                 }
             } else if f == "unparented" {
                 if issue.parent.is_some() {
+                    return false;
+                }
+            } else if let Some(pid) = f.strip_prefix("parent:") {
+                if issue.parent.map(|id| id.to_string()).as_deref() != Some(pid) {
                     return false;
                 }
             } else if f == "unsquaded" {

@@ -59,6 +59,7 @@ mod telegram;
 mod wecom;
 mod token;
 mod usage;
+mod view;
 mod workspace;
 pub use doc_sync::ProjectDocSyncReport;
 pub use dingtalk::dingtalk_signature;
@@ -70,6 +71,7 @@ pub use slack::slack_signature;
 pub use skill_sync::SkillSyncReport;
 
 pub use issue::NewIssue;
+pub use view::{ViewHandle, ViewPatch};
 pub use permission::{PermissionBroker, PendingPermission};
 pub use property::{
     merge_property_cli_filters, parse_property_cli_filter, resolve_property_filters,
@@ -87,6 +89,8 @@ pub enum ServiceError {
     NotFound { kind: &'static str, id: String },
     #[error("{0}")]
     Forbidden(String),
+    #[error("{0}")]
+    Conflict(String),
     #[error("该智能体并发已满")]
     Busy,
 }

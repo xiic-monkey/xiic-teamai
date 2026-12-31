@@ -536,3 +536,37 @@ pub const V16: &str = r#"
 ALTER TABLE issues ADD COLUMN stage INTEGER CHECK (stage IS NULL OR stage >= 1);
 CREATE INDEX idx_issues_parent_stage ON issues(parent, stage);
 "#;
+
+/// v17：保存的任务视图（私有/共享、工作区/我的/项目范围、query/display JSON）。
+pub const V17: &str = r#"
+CREATE TABLE issue_views (
+    id                 TEXT PRIMARY KEY,
+    workspace_id       TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    owner_id           TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    name               TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 80),
+    scope_type         TEXT NOT NULL CHECK (scope_type IN ('workspace', 'my', 'project')),
+    scope_id           TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    scope_variant      TEXT CHECK (scope_variant IS NULL OR scope_variant IN
+                        ('assigned', 'created', 'involved', 'any', 'members', 'agents')),
+    visibility         TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'workspace')),
+    definition_version INTEGER NOT NULL DEFAULT 1 CHECK (definition_version >= 1),
+    query              TEXT NOT NULL DEFAULT '{}',
+    display            TEXT NOT NULL DEFAULT '{}',
+    revision           INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    created_at         INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL,
+    CHECK (
+        (scope_type = 'project' AND scope_id IS NOT NULL)
+        OR (scope_type IN ('workspace', 'my') AND scope_id IS NULL)
+    ),
+    CHECK (
+        (scope_type = 'my' AND scope_variant IN ('assigned', 'created', 'involved', 'any'))
+        OR (scope_type = 'workspace' AND (scope_variant IS NULL OR scope_variant IN ('members', 'agents')))
+        OR (scope_type = 'project' AND (scope_variant IS NULL OR scope_variant IN ('members', 'agents')))
+    ),
+    CHECK (scope_type <> 'my' OR visibility = 'private')
+);
+CREATE INDEX idx_issue_views_workspace_owner ON issue_views(workspace_id, owner_id);
+CREATE INDEX idx_issue_views_workspace_visibility ON issue_views(workspace_id, visibility);
+CREATE INDEX idx_issue_views_scope ON issue_views(workspace_id, scope_type, scope_id);
+"#;

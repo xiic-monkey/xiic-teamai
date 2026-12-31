@@ -15,11 +15,15 @@ use std::time::Duration;
 use teamai_core::exec::{ReviewVerdict, RunLogEntry, RunLogKind, RunStatus};
 use teamai_core::ids::{InboxItemId, IntegrationId, MemberId, RuntimeId};
 use teamai_core::issue::{Issue, IssuePriority, RelationKind};
+use teamai_core::issue_view::{
+    IssueView, IssueViewScopeType, IssueViewScopeVariant, IssueViewVisibility,
+    builtin_issue_view, builtin_issue_views,
+};
 use teamai_core::property::{
     DEFAULT_OPTION_COLOR, IssueProperty, PropertyConfig, PropertyOption, PropertyType,
 };
 use teamai_core::workflow::StateCategory;
-use teamai_service::{NewIssue, Team, TeamConfig};
+use teamai_service::{NewIssue, Team, TeamConfig, ViewPatch};
 use teamai_store::IssueFilter;
 
 use backend::Ctx;
@@ -131,6 +135,7 @@ fn main() -> CliResult {
         "channel" => cmd_channel(&ctx, &rt, args),
         "label" => cmd_label(&ctx, args),
         "property" => cmd_property(&ctx, args),
+        "view" => cmd_view(&ctx, args),
         "skill" => cmd_skill(&ctx, args),
         "squad" => cmd_squad(&ctx, &rt, args),
         "autopilot" => cmd_autopilot(&ctx, &rt, args),
@@ -564,6 +569,208 @@ fn cmd_property(ctx: &Ctx, raw: &[String]) -> CliResult {
     }
 }
 
+fn cmd_view(ctx: &Ctx, raw: &[String]) -> CliResult {
+    let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
+    let args = Args::new(if raw.is_empty() { raw } else { &raw[1..] });
+    match sub {
+        "ls" | "list" => {
+            let project = args.opt("--project");
+            let scope = args
+                .opt("--scope")
+                .or_else(|| project.as_ref().map(|_| "project".to_string()));
+            if let Some(scope) = scope.as_deref()
+                && !matches!(scope, "workspace" | "my" | "project" | "all")
+            {
+                return Err(format!("未知视图范围：{scope}（支持 workspace/my/project/all）").into());
+            }
+            let mut printed = false;
+            if !args.has("--no-builtin") {
+                let builtins = builtin_issue_views();
+                let show_builtin = if project.is_some() {
+                    Vec::new()
+                } else if let Some(scope) = scope.as_deref() {
+                    if scope == "workspace" || scope == "all" {
+                        builtins
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    builtins
+                };
+                for view in show_builtin {
+                    println!("builtin:{}  {}  [内置]", view.id, view.name);
+                    printed = true;
+                }
+            }
+            let views = ctx.saved_views(scope.as_deref(), project.as_deref())?;
+            for view in &views {
+                println!(
+                    "{}  {}  [{} · {}]",
+                    view.id,
+                    view.name,
+                    view.scope_type.as_str(),
+                    view.visibility.as_str()
+                );
+                printed = true;
+            }
+            if !printed {
+                println!("（没有保存视图）");
+            }
+            Ok(())
+        }
+        "show" | "get" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai view show <视图id|名字|内置视图>")?;
+            if let Some(saved) = ctx.saved_view(&key)? {
+                println!("{}  {}", saved.id, saved.name);
+                println!(
+                    "范围 {} · 可见 {} · revision {}",
+                    saved.scope_type.as_str(),
+                    saved.visibility.as_str(),
+                    saved.revision
+                );
+                println!("query {}", serde_json::to_string(&saved.query)?);
+                println!("display {}", serde_json::to_string(&saved.display)?);
+                return Ok(());
+            }
+            let builtin = builtin_issue_view(&key).or_else(|| {
+                builtin_issue_views()
+                    .into_iter()
+                    .find(|view| view.name.eq_ignore_ascii_case(&key))
+            });
+            let Some(builtin) = builtin else {
+                return Err(format!("找不到视图：{key}").into());
+            };
+            println!("builtin:{}  {}", builtin.id, builtin.name);
+            println!("内置视图 · {}", builtin.description);
+            println!("query {}", serde_json::to_string(&builtin.query)?);
+            println!("display {}", serde_json::to_string(&builtin.display)?);
+            Ok(())
+        }
+        "new" | "create" => {
+            let name = args
+                .pos(0)
+                .ok_or("用法：teamai view new <名字> [--scope workspace|my|project] [--project 短码] [--variant assigned|created|involved|any|members|agents] [--visibility private|workspace] [--query JSON] [--display JSON]")?;
+            let project_raw = args.opt("--project");
+            let scope = match args.opt("--scope") {
+                Some(raw) => raw.parse::<IssueViewScopeType>().map_err(|e: String| e)?,
+                None if project_raw.is_some() => IssueViewScopeType::Project,
+                None => IssueViewScopeType::Workspace,
+            };
+            let project_id = match scope {
+                IssueViewScopeType::Project => Some(
+                    backend::find_project(
+                        ctx,
+                        project_raw
+                            .as_deref()
+                            .ok_or("项目视图必须提供 --project")?,
+                    )?
+                    .id,
+                ),
+                _ => None,
+            };
+            let mut view = IssueView::new(
+                teamai_core::ids::WorkspaceId::new(),
+                teamai_core::ids::MemberId::new(),
+                name,
+                scope,
+                project_id,
+            );
+            if let Some(raw) = args.opt("--variant") {
+                view.scope_variant = Some(raw.parse::<IssueViewScopeVariant>().map_err(|e: String| e)?);
+            }
+            if let Some(raw) = args.opt("--visibility") {
+                view.visibility = raw.parse::<IssueViewVisibility>().map_err(|e: String| e)?;
+            }
+            if let Some(raw) = args.opt("--query") {
+                view.query = serde_json::from_str(&raw)
+                    .map_err(|e| format!("--query 必须是 JSON 对象：{e}"))?;
+            }
+            if let Some(raw) = args.opt("--display") {
+                view.display = serde_json::from_str(&raw)
+                    .map_err(|e| format!("--display 必须是 JSON 对象：{e}"))?;
+            }
+            let created = ctx.create_view(view)?;
+            println!("{}  {}", created.id, created.name);
+            Ok(())
+        }
+        "edit" | "update" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai view edit <视图id|名字> [--name 新名字] [--visibility private|workspace] [--variant ...|none] [--query JSON] [--display JSON]")?;
+            if ctx.is_builtin_view(&key) {
+                return Err("内置视图不能编辑".into());
+            }
+            let existing = ctx
+                .saved_view(&key)?
+                .ok_or_else(|| format!("找不到视图：{key}"))?;
+            let mut patch = ViewPatch {
+                expected_revision: Some(existing.revision),
+                ..Default::default()
+            };
+            let mut changed = false;
+            if let Some(name) = args.opt("--name") {
+                patch.name = Some(name);
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--visibility") {
+                patch.visibility = Some(raw.parse::<IssueViewVisibility>().map_err(|e: String| e)?);
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--variant") {
+                patch.scope_variant = if raw == "none" || raw.is_empty() {
+                    Some(None)
+                } else {
+                    Some(Some(
+                        raw.parse::<IssueViewScopeVariant>()
+                            .map_err(|e: String| e)?,
+                    ))
+                };
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--query") {
+                patch.query = Some(
+                    serde_json::from_str(&raw)
+                        .map_err(|e| format!("--query 必须是 JSON 对象：{e}"))?,
+                );
+                changed = true;
+            }
+            if let Some(raw) = args.opt("--display") {
+                patch.display = Some(
+                    serde_json::from_str(&raw)
+                        .map_err(|e| format!("--display 必须是 JSON 对象：{e}"))?,
+                );
+                changed = true;
+            }
+            if !changed {
+                return Err("至少提供 --name / --visibility / --variant / --query / --display 之一".into());
+            }
+            let updated = ctx.update_view(existing.id, patch)?;
+            println!("{}  {}", updated.id, updated.name);
+            Ok(())
+        }
+        "rm" | "delete" => {
+            let key = args
+                .pos(0)
+                .ok_or("用法：teamai view rm <视图id|名字>")?;
+            if ctx.is_builtin_view(&key) {
+                return Err("内置视图不能删除".into());
+            }
+            let view = ctx
+                .saved_view(&key)?
+                .ok_or_else(|| format!("找不到视图：{key}"))?;
+            ctx.delete_view(view.id)?;
+            println!("已删除视图 {}", view.name);
+            Ok(())
+        }
+        other => Err(format!(
+            "未知子命令：view {other}（ls/show/new/edit/rm）"
+        )
+        .into()),
+    }
+}
+
 // ---------------------------------------------------------------- 工作区
 
 fn cmd_workspace(ctx: &Ctx, raw: &[String]) -> CliResult {
@@ -811,6 +1018,25 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             Ok(())
         }
         "ls" | "list" => {
+            if let Some(view) = args.opt("--view") {
+                if args
+                    .raw
+                    .iter()
+                    .any(|arg| arg.starts_with("--") && arg != "--view")
+                {
+                    return Err("--view 不能与其他筛选参数同时使用".into());
+                }
+                let (_, issues) = ctx.view_issues(&view, None, 0)?;
+                if issues.is_empty() {
+                    println!("（没有任务）");
+                    return Ok(());
+                }
+                let lookup = ctx.lookup()?;
+                for issue in &issues {
+                    println!("{}", issue_line(issue, &lookup));
+                }
+                return Ok(());
+            }
             let (assignee, unassigned) = match args.opt("--assignee") {
                 Some(raw) if raw.is_empty() || raw == "none" || raw == "-" || raw == "unassigned" => {
                     (None, true)
@@ -3874,7 +4100,7 @@ fn print_help() {
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
   issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
-  issue ls [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--property 属性=值] [--sort board|priority|due|created|updated|property:<属性>] [--limit N] [--offset N]
+  issue ls [--view 视图id|名字|内置视图] [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--property 属性=值] [--sort board|priority|due|created|updated|property:<属性>] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none] [--stage N|none]
   issue move <KEY> <列名|类别|状态id>
@@ -3939,6 +4165,11 @@ fn print_help() {
   property new <名字> --type <类型> [--desc 说明] [--icon 图标] [--option Name[#color] ...]
   property edit <名字|id> [--name N] [--desc 说明] [--icon 图标] [--option Name[#color] ...]
   property archive|unarchive <名字|id>   归档不删除历史值；单选/多选选项按名字保留编号
+  view ls [--scope workspace|my|project|all] [--project 短码] [--no-builtin]
+  view show <视图id|名字|内置视图>
+  view new <名字> [--scope workspace|my|project] [--project 短码] [--variant assigned|created|involved|any|members|agents] [--visibility private|workspace] [--query JSON] [--display JSON]
+  view edit <视图id|名字> [--name N] [--visibility private|workspace] [--variant ...|none] [--query JSON] [--display JSON]
+  view rm <视图id|名字>              内置视图不可改删；--view 可套用内置/保存视图
   skill new <名字> --body <正文> | skill ls [--source local|repo] [--enabled|--disabled] | skill edit <名字|id> [--name N] [--desc D] [--body B] [--tags a,b] [--enable|--disable]
   skill enable|disable <名字|id> | skill rm <名字|id> | skill sync
   squad new <名字> [--desc 描述] [--leader 成员]

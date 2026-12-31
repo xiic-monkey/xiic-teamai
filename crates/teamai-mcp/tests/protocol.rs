@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use teamai_mcp::McpServer;
-use teamai_service::{Team, TeamConfig};
+use teamai_service::{NewIssue, Team, TeamConfig};
 
 fn register_chat_provider() {
     static ONCE: OnceLock<()> = OnceLock::new();
@@ -3452,4 +3452,94 @@ fn 自定义属性工具与任务筛选排序() {
     assert_eq!(unarchived["isError"], false, "{}", text_of(&unarchived));
     let unarchived: Value = serde_json::from_str(&text_of(&unarchived)).unwrap();
     assert_eq!(unarchived["archived"], false);
+}
+
+#[test]
+fn 保存视图工具支持创建列表套用更新删除() {
+    let (team, server) = fixture("issue-views");
+    let mut mine = NewIssue::new("我的任务");
+    mine.assignee = Some(team.me().id);
+    team.create_issue(mine).unwrap();
+    team.create_issue(NewIssue::new("别人的任务")).unwrap();
+
+    let created = call(
+        &server,
+        "teamai_view_create",
+        json!({
+            "name": "我的列表",
+            "scope_type": "workspace",
+            "visibility": "private",
+            "query": {"assigneeFilters": ["me"]},
+            "display": {"viewMode": "list"}
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["owner_id"], team.me().id.to_string());
+    assert_eq!(created["revision"], 1);
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let listed = call(&server, "teamai_view_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["builtins"].as_array().unwrap().len(), 5);
+
+    let fetched = call(&server, "teamai_view_get", json!({"id": "我的列表"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["id"], id);
+    assert_eq!(fetched["query"]["assigneeFilters"][0], "me");
+
+    let applied = call(&server, "teamai_issue_list", json!({"view": id}));
+    assert_eq!(applied["isError"], false, "{}", text_of(&applied));
+    let applied: Value = serde_json::from_str(&text_of(&applied)).unwrap();
+    assert_eq!(applied["total"], 1);
+    assert_eq!(applied["issues"][0]["title"], "我的任务");
+
+    let builtin = call(&server, "teamai_issue_list", json!({"view": "my_work"}));
+    let builtin: Value = serde_json::from_str(&text_of(&builtin)).unwrap();
+    assert_eq!(builtin["total"], 1);
+
+    let updated = call(
+        &server,
+        "teamai_view_update",
+        json!({
+            "id": id,
+            "name": "共享列表",
+            "visibility": "workspace",
+            "expected_revision": 1
+        }),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["revision"], 2);
+    assert_eq!(updated["visibility"], "workspace");
+
+    let stale = call(
+        &server,
+        "teamai_view_update",
+        json!({"id": id, "name": "旧版本", "expected_revision": 1}),
+    );
+    assert_eq!(stale["isError"], true, "{}", text_of(&stale));
+
+    let builtin_edit = call(
+        &server,
+        "teamai_view_update",
+        json!({"id": "my_work", "name": "不该能改"}),
+    );
+    assert_eq!(builtin_edit["isError"], true);
+
+    let bad = call(
+        &server,
+        "teamai_view_create",
+        json!({"name": "坏视图", "scope_type": "workspace", "query": []}),
+    );
+    assert_eq!(bad["isError"], true);
+    let bad_delete = call(&server, "teamai_view_delete", json!({"id": "all_issues"}));
+    assert_eq!(bad_delete["isError"], true);
+
+    let deleted = call(&server, "teamai_view_delete", json!({"id": id}));
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let listed = call(&server, "teamai_view_list", json!({}));
+    let listed: Value = serde_json::from_str(&text_of(&listed)).unwrap();
+    assert_eq!(listed["count"], 0);
 }

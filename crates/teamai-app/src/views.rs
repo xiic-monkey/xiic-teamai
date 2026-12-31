@@ -32,7 +32,8 @@ use teamai_service::PendingPermission;
 
 use crate::ui::{self, Palette};
 use crate::{
-    CardDrag, DetailTab, DragGhost, ManageKind, SettingsTab, View, Workbench,
+    CardDrag, DetailTab, DragGhost, IssueLayout, ManageKind, SettingsTab, View, ViewPreview,
+    Workbench,
     property_filter_matches,
 };
 
@@ -143,6 +144,7 @@ fn kind_key(kind: ManageKind) -> &'static str {
         ManageKind::Label => "label",
         ManageKind::Property => "property",
         ManageKind::PropertyValue => "property-value",
+        ManageKind::View => "view",
         ManageKind::Skill => "skill",
         ManageKind::Squad => "squad",
         ManageKind::Autopilot => "autopilot",
@@ -226,7 +228,7 @@ impl Workbench {
         let topbar = self.render_topbar(&p, cx);
 
         let content = match self.view {
-            View::Board => self.render_board(&p, cx),
+            View::Board => self.render_issue_layout(&p, cx),
             View::Inbox => self.render_inbox(&p, cx),
             View::Chat => self.render_chat(&p, cx),
             View::Search => self.render_search(&p, cx),
@@ -766,6 +768,32 @@ impl Workbench {
         let mut groups: Vec<gpui_kit::AnyElement> = Vec::new();
         match self.view {
             View::Board => {
+                let mut saved_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+                for view in &self.builtin_views {
+                    let preview = self.view_previews.get(view.id);
+                    saved_rows.push(self.view_row(p, view.name, view.id, preview, cx));
+                }
+                for view in &self.saved_views {
+                    let id = view.id.to_string();
+                    let preview = self.view_previews.get(&id);
+                    saved_rows.push(self.view_row(p, &view.name, &id, preview, cx));
+                }
+                saved_rows.push(
+                    div()
+                        .px(px(ui::SP_2))
+                        .pt(px(ui::SP_1))
+                        .child(
+                            Button::new("btn-save-view-sidebar")
+                                .compact()
+                                .label("保存当前为视图")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.open_save_view(cx);
+                                })),
+                        )
+                        .into_any_element(),
+                );
+                groups.push(self.side_group(p, "视图", saved_rows, cx));
+
                 let mut view_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 view_rows.push(self.side_filter_row(p, "全部任务", false, "all", self.issues.len() as i64, cx));
                 view_rows.push(self.side_filter_row(p, "待我确认", false, "pending", self.pending.len() as i64, cx));
@@ -876,7 +904,7 @@ impl Workbench {
                     no_estimate,
                     cx,
                 ));
-                groups.push(self.side_group(p, "视图", view_rows, cx));
+                groups.push(self.side_group(p, "筛选", view_rows, cx));
 
                 let mut sort_rows: Vec<gpui_kit::AnyElement> = Vec::new();
                 let mut sort_choices: Vec<(String, teamai_store::IssueSort)> = vec![
@@ -1327,6 +1355,70 @@ impl Workbench {
     }
 
     /// 可勾选的筛选行。
+    fn view_row(
+        &self,
+        p: &Palette,
+        name: &str,
+        id: &str,
+        preview: Option<&ViewPreview>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let on = self.active_view_id.as_deref() == Some(id);
+        let id_owned = id.to_string();
+        let total = preview.map(|preview| preview.total).unwrap_or(0);
+        let preview_text = preview
+            .and_then(|preview| preview.titles.first())
+            .cloned()
+            .unwrap_or_else(|| "（没有匹配任务）".to_string());
+        div()
+            .id(ElementId::from(format!("view-{id}")))
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(ui::SP_2))
+            .py(px(6.))
+            .rounded(px(ui::RADIUS - 4.))
+            .bg(if on { p.accent_soft } else { p.panel })
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.apply_view(&id_owned, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .child(icon(
+                        IconName::LayoutDashboard,
+                        if on { p.accent } else { p.text_3 },
+                        13.,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(if on { p.accent } else { p.text })
+                            .child(name.to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(total.to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(preview_text),
+            )
+            .into_any_element()
+    }
+
+    /// 可勾选的筛选行。
     fn side_filter_row(
         &self,
         p: &Palette,
@@ -1595,11 +1687,41 @@ impl Workbench {
         let mut right = div().flex_shrink_0().flex().items_center().gap(px(ui::SP_3));
 
         if self.view == View::Board {
+            let mut layouts = div().flex().items_center().gap(px(ui::SP_1));
+            for layout in IssueLayout::all() {
+                let mut button = Button::new(ElementId::from(format!(
+                    "layout-{}",
+                    layout.as_str()
+                )))
+                .compact()
+                .label(layout.label());
+                if self.issue_layout == layout {
+                    button = button.primary();
+                }
+                layouts = layouts.child(button.on_click(cx.listener(
+                    move |this, _e, _w, cx| {
+                        this.issue_layout = layout;
+                        cx.notify();
+                    },
+                )));
+            }
+            right = right
+                .child(layouts)
+                .child(
+                    Button::new("btn-save-view")
+                        .compact()
+                        .label("保存视图")
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            this.open_save_view(cx);
+                        })),
+                );
             right = right.child(
                 Button::new("btn-filter")
                     .label("筛选")
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.filters.clear();
+                        this.view_issue_ids = None;
+                        this.active_view_id = None;
                         cx.notify();
                     })),
             );
@@ -1739,7 +1861,689 @@ impl Workbench {
                 }
             }
         }
+        if self.issue_sort_desc {
+            items.reverse();
+        }
         items
+    }
+
+    fn render_issue_layout(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        match self.issue_layout {
+            IssueLayout::Board => self.render_board(p, cx),
+            IssueLayout::List => self.render_list(p, cx),
+            IssueLayout::Table => self.render_table(p, cx),
+            IssueLayout::Gantt => self.render_gantt(p, cx),
+            IssueLayout::Swimlane => self.render_swimlane(p, cx),
+        }
+    }
+
+    /// 非看板布局共用：过滤 + 排序。
+    fn sorted_visible_issues(&self, cx: &mut Context<Self>) -> Vec<Issue> {
+        let mut items: Vec<Issue> = self
+            .issues
+            .iter()
+            .filter(|issue| self.is_visible(issue, cx))
+            .cloned()
+            .collect();
+        self.sort_layout_items(&mut items);
+        items
+    }
+
+    fn sort_layout_items(&self, items: &mut Vec<Issue>) {
+        match self.issue_sort {
+            teamai_store::IssueSort::Board => {}
+            teamai_store::IssueSort::Priority => items.sort_by(|a, b| {
+                let rank = |p: IssuePriority| match p {
+                    IssuePriority::Urgent => 0,
+                    IssuePriority::High => 1,
+                    IssuePriority::Medium => 2,
+                    IssuePriority::Low => 3,
+                    IssuePriority::None => 4,
+                };
+                rank(a.priority)
+                    .cmp(&rank(b.priority))
+                    .then_with(|| {
+                        a.position
+                            .partial_cmp(&b.position)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .then_with(|| a.number.cmp(&b.number))
+            }),
+            teamai_store::IssueSort::Due => items.sort_by(|a, b| {
+                (a.due_at.is_none(), a.due_at.unwrap_or(i64::MAX))
+                    .cmp(&(b.due_at.is_none(), b.due_at.unwrap_or(i64::MAX)))
+                    .then_with(|| {
+                        a.position
+                            .partial_cmp(&b.position)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .then_with(|| a.number.cmp(&b.number))
+            }),
+            teamai_store::IssueSort::Created => items.sort_by(|a, b| {
+                b.created_at
+                    .cmp(&a.created_at)
+                    .then_with(|| b.number.cmp(&a.number))
+            }),
+            teamai_store::IssueSort::Updated => items.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| b.number.cmp(&a.number))
+            }),
+            teamai_store::IssueSort::Property(prop_id) => {
+                if let Some(prop) = self.properties.iter().find(|prop| prop.id == prop_id) {
+                    match prop.property_type {
+                        PropertyType::Number => items.sort_by(|a, b| {
+                            let left = a
+                                .properties
+                                .get(&prop_id)
+                                .and_then(serde_json::Value::as_f64);
+                            let right = b
+                                .properties
+                                .get(&prop_id)
+                                .and_then(serde_json::Value::as_f64);
+                            match (left, right) {
+                                (Some(x), Some(y)) => x
+                                    .partial_cmp(&y)
+                                    .unwrap_or(std::cmp::Ordering::Equal),
+                                (Some(_), None) => std::cmp::Ordering::Less,
+                                (None, Some(_)) => std::cmp::Ordering::Greater,
+                                (None, None) => std::cmp::Ordering::Equal,
+                            }
+                        }),
+                        PropertyType::Select => items.sort_by(|a, b| {
+                            let rank = |issue: &Issue| {
+                                issue
+                                    .properties
+                                    .get(&prop_id)
+                                    .and_then(serde_json::Value::as_str)
+                                    .and_then(|id| prop.config.option_index(id))
+                            };
+                            match (rank(a), rank(b)) {
+                                (Some(x), Some(y)) => x.cmp(&y),
+                                (Some(_), None) => std::cmp::Ordering::Less,
+                                (None, Some(_)) => std::cmp::Ordering::Greater,
+                                (None, None) => std::cmp::Ordering::Equal,
+                            }
+                        }),
+                        PropertyType::Date | PropertyType::Text | PropertyType::Url => {
+                            items.sort_by(|a, b| {
+                                let left = a
+                                    .properties
+                                    .get(&prop_id)
+                                    .and_then(serde_json::Value::as_str);
+                                let right = b
+                                    .properties
+                                    .get(&prop_id)
+                                    .and_then(serde_json::Value::as_str);
+                                match (left, right) {
+                                    (Some(x), Some(y)) => x.cmp(y),
+                                    (Some(_), None) => std::cmp::Ordering::Less,
+                                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                                    (None, None) => std::cmp::Ordering::Equal,
+                                }
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if self.issue_sort_desc {
+            items.reverse();
+        }
+    }
+
+    fn grouped_issues(&self, items: Vec<Issue>, grouping: &str) -> Vec<(String, Vec<Issue>)> {
+        let grouping = grouping.trim().to_ascii_lowercase();
+        let mut groups: Vec<(String, Vec<Issue>)> = Vec::new();
+        if matches!(grouping.as_str(), "status" | "state" | "") {
+            for state in &self.states {
+                let group: Vec<Issue> = items
+                    .iter()
+                    .filter(|issue| issue.state_id == state.id)
+                    .cloned()
+                    .collect();
+                if !group.is_empty() {
+                    groups.push((state.name.clone(), group));
+                }
+            }
+            let unknown: Vec<Issue> = items
+                .iter()
+                .filter(|issue| self.states.iter().all(|state| state.id != issue.state_id))
+                .cloned()
+                .collect();
+            if !unknown.is_empty() {
+                groups.push(("未知状态".to_string(), unknown));
+            }
+            return groups;
+        }
+        if grouping == "priority" {
+            for priority in [
+                IssuePriority::Urgent,
+                IssuePriority::High,
+                IssuePriority::Medium,
+                IssuePriority::Low,
+                IssuePriority::None,
+            ] {
+                let group: Vec<Issue> = items
+                    .iter()
+                    .filter(|issue| issue.priority == priority)
+                    .cloned()
+                    .collect();
+                if !group.is_empty() {
+                    groups.push((priority.label().to_string(), group));
+                }
+            }
+            return groups;
+        }
+        for issue in items {
+            let label = match grouping.as_str() {
+                "assignee" => self
+                    .assignee_name(&issue)
+                    .unwrap_or_else(|| "未指派".to_string()),
+                "project" => issue
+                    .project_id
+                    .and_then(|id| self.projects.iter().find(|project| project.id == id))
+                    .map(|project| format!("{} {}", project.key, project.name))
+                    .unwrap_or_else(|| "未归属项目".to_string()),
+                _ => self
+                    .state_of(issue.state_id)
+                    .map(|state| state.name.clone())
+                    .unwrap_or_else(|| "未知状态".to_string()),
+            };
+            if let Some((_, group)) = groups.iter_mut().find(|(name, _)| *name == label) {
+                group.push(issue);
+            } else {
+                groups.push((label, vec![issue]));
+            }
+        }
+        groups
+    }
+
+    fn layout_empty(&self, p: &Palette, text: &str) -> gpui_kit::AnyElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(p.text_3)
+            .child(text.to_string())
+            .into_any_element()
+    }
+
+    fn issue_list_row(
+        &self,
+        p: &Palette,
+        issue: &Issue,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let id = issue.id;
+        let selected = self.selected == Some(id);
+        let key = self.issue_key(issue);
+        let (prio_c, prio_t) = prio_color(issue.priority, p);
+        let state = self.state_of(issue.state_id);
+        let state_name = state.map(|s| s.name.clone()).unwrap_or_default();
+        let state_c = state.map(|s| state_color(s, p)).unwrap_or(p.neutral);
+        let assignee = self
+            .assignee_name(issue)
+            .unwrap_or_else(|| "未指派".to_string());
+        let due = due_badge_text(issue, &self.states, teamai_core::time::now_ms())
+            .map(|(text, _)| text)
+            .unwrap_or_default();
+        div()
+            .id(ElementId::from(format!("row-{}", id)))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_3))
+            .px(px(ui::PAD_ROW_X))
+            .py(px(ui::SP_3))
+            .rounded(px(ui::RADIUS))
+            .border_1()
+            .border_color(if selected { p.accent_line } else { p.line_soft })
+            .bg(if selected { p.accent_soft } else { p.panel_2 })
+            .cursor_pointer()
+            .hover(|s| s.border_color(p.line))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.select(id);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(82.))
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(p.text_3)
+                    .child(key),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(p.text)
+                    .child(issue.title.clone()),
+            )
+            .child(chip(&state_name, state_c, None, p))
+            .child(chip(prio_t, prio_c, None, p))
+            .child(
+                div()
+                    .w(px(96.))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(assignee),
+            )
+            .child(
+                div()
+                    .w(px(92.))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(due),
+            )
+            .into_any_element()
+    }
+
+    fn render_list(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let items = self.sorted_visible_issues(cx);
+        if items.is_empty() {
+            return self.layout_empty(p, "没有匹配的任务");
+        }
+        let grouping = self
+            .view_grouping
+            .clone()
+            .unwrap_or_else(|| "status".to_string());
+        let groups = self.grouped_issues(items, &grouping);
+        let mut sections: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (label, group) in groups {
+            let rows: Vec<gpui_kit::AnyElement> = group
+                .iter()
+                .map(|issue| self.issue_list_row(p, issue, cx))
+                .collect();
+            sections.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ui::SP_2))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .px(px(ui::SP_2))
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.text_3)
+                            .child(label)
+                            .child(div().text_color(p.text_3).child(group.len().to_string())),
+                    )
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_5))
+            .p(px(ui::SP_5))
+            .children(sections)
+            .into_any_element()
+    }
+
+    fn render_table(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let items = self.sorted_visible_issues(cx);
+        if items.is_empty() {
+            return self.layout_empty(p, "没有匹配的任务");
+        }
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_3))
+            .px(px(ui::PAD_ROW_X))
+            .py(px(ui::SP_2))
+            .border_b_1()
+            .border_color(p.line)
+            .text_xs()
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .text_color(p.text_3)
+            .child(div().w(px(82.)).child("编号"))
+            .child(div().flex_1().child("标题"))
+            .child(div().w(px(90.)).child("状态"))
+            .child(div().w(px(54.)).child("优先级"))
+            .child(div().w(px(96.)).child("负责人"))
+            .child(div().w(px(92.)).child("截止"));
+        let rows: Vec<gpui_kit::AnyElement> = items
+            .iter()
+            .map(|issue| self.table_row(p, issue, cx))
+            .collect();
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .child(header)
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn table_row(
+        &self,
+        p: &Palette,
+        issue: &Issue,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let id = issue.id;
+        let selected = self.selected == Some(id);
+        let key = self.issue_key(issue);
+        let state = self.state_of(issue.state_id);
+        let state_name = state.map(|s| s.name.clone()).unwrap_or_default();
+        let state_c = state.map(|s| state_color(s, p)).unwrap_or(p.neutral);
+        let (prio_c, prio_t) = prio_color(issue.priority, p);
+        let assignee = self
+            .assignee_name(issue)
+            .unwrap_or_else(|| "未指派".to_string());
+        let due = due_badge_text(issue, &self.states, teamai_core::time::now_ms())
+            .map(|(text, _)| text)
+            .unwrap_or_default();
+        div()
+            .id(ElementId::from(format!("table-{}", id)))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(ui::SP_3))
+            .px(px(ui::PAD_ROW_X))
+            .py(px(ui::SP_2))
+            .border_b_1()
+            .border_color(p.line_soft)
+            .bg(if selected { p.accent_soft } else { p.panel })
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.select(id);
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(82.))
+                    .text_xs()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(p.text_3)
+                    .child(key),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(p.text)
+                    .child(issue.title.clone()),
+            )
+            .child(
+                div()
+                    .w(px(90.))
+                    .child(chip(&state_name, state_c, None, p)),
+            )
+            .child(
+                div()
+                    .w(px(54.))
+                    .text_xs()
+                    .text_color(prio_c)
+                    .child(prio_t.to_string()),
+            )
+            .child(
+                div()
+                    .w(px(96.))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(assignee),
+            )
+            .child(
+                div()
+                    .w(px(92.))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(due),
+            )
+            .into_any_element()
+    }
+
+    fn render_gantt(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut items = self.sorted_visible_issues(cx);
+        items.sort_by(|a, b| {
+            (a.due_at.is_none(), a.due_at.unwrap_or(i64::MAX))
+                .cmp(&(b.due_at.is_none(), b.due_at.unwrap_or(i64::MAX)))
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
+        if items.is_empty() {
+            return self.layout_empty(p, "没有匹配的任务");
+        }
+        const DAY: i64 = 86_400_000;
+        const TRACK: f32 = 620.0;
+        let start_of = |issue: &Issue| issue.created_at.min(issue.due_at.unwrap_or(issue.created_at));
+        let end_of = |issue: &Issue| {
+            issue
+                .due_at
+                .unwrap_or(issue.created_at + DAY)
+                .max(issue.created_at + DAY)
+        };
+        let min_start = items.iter().map(start_of).min().unwrap_or(0);
+        let max_end = items.iter().map(end_of).max().unwrap_or(DAY);
+        let span = (max_end - min_start).max(DAY);
+        let build_row = |issue: &Issue| {
+            let id = issue.id;
+            let selected = self.selected == Some(id);
+            let key = self.issue_key(issue);
+            let state = self.state_of(issue.state_id);
+            let color = state.map(|s| state_color(s, p)).unwrap_or(p.neutral);
+            let left = (((start_of(issue) - min_start) as f64 / span as f64) * TRACK as f64)
+                .clamp(0.0, TRACK as f64) as f32;
+            let width = ((((end_of(issue) - start_of(issue)) as f64 / span as f64)
+                * TRACK as f64)
+                .clamp(8.0, TRACK as f64)) as f32;
+            let due = issue
+                .due_at
+                .map(teamai_core::time::format_date)
+                .unwrap_or_else(|| "无截止".to_string());
+            div()
+                .id(ElementId::from(format!("gantt-{}", id)))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(ui::SP_4))
+                .px(px(ui::SP_3))
+                .py(px(6.))
+                .rounded(px(ui::RADIUS))
+                .bg(if selected { p.accent_soft } else { p.panel })
+                .cursor_pointer()
+                .hover(|s| s.bg(p.hover))
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.select(id);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w(px(230.))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_color(p.text_3)
+                                .child(key),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(p.text)
+                                .child(issue.title.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(TRACK))
+                        .h(px(18.))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .ml(px(left))
+                                .w(px(width))
+                                .h(px(10.))
+                                .rounded(px(3.))
+                                .bg(color),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(84.))
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child(due),
+                )
+                .into_any_element()
+        };
+        let rows: Vec<gpui_kit::AnyElement> = items.iter().map(build_row).collect();
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_2))
+            .p(px(ui::SP_4))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .px(px(ui::SP_3))
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child(format!(
+                        "甘特图 · {} → {}（条带按创建到截止日期）",
+                        teamai_core::time::format_date(min_start),
+                        teamai_core::time::format_date(max_end)
+                    )),
+            )
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_swimlane(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let items = self.sorted_visible_issues(cx);
+        if items.is_empty() {
+            return self.layout_empty(p, "没有匹配的任务");
+        }
+        let lane_grouping = match self.view_grouping.as_deref() {
+            Some("priority") => "priority",
+            Some("project") => "project",
+            Some("assignee") => "assignee",
+            _ => "assignee",
+        };
+        let groups = self.grouped_issues(items, lane_grouping);
+        let states = self.states.clone();
+        let mut lanes: Vec<gpui_kit::AnyElement> = Vec::new();
+        for (lane, issues) in groups {
+            let mut columns: Vec<gpui_kit::AnyElement> = Vec::new();
+            for state in &states {
+                let state_issues: Vec<&Issue> = issues
+                    .iter()
+                    .filter(|issue| issue.state_id == state.id)
+                    .collect();
+                let mut cards: Vec<gpui_kit::AnyElement> = Vec::new();
+                for issue in &state_issues {
+                    cards.push(self.render_card(p, issue, cx));
+                }
+                let color = state_color(state, p);
+                columns.push(
+                    div()
+                        .w(px(210.))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(ui::SP_2))
+                        .rounded(px(ui::RADIUS))
+                        .bg(p.panel)
+                        .border_1()
+                        .border_color(p.line_soft)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(ui::SP_2))
+                                .px(px(ui::SP_3))
+                                .py(px(ui::SP_2))
+                                .child(div().size(px(ui::DOT)).rounded_full().bg(color))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .child(state.name.clone()),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.text_3)
+                                        .child(state_issues.len().to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(ui::SP_2))
+                                .px(px(8.))
+                                .pb(px(8.))
+                                .children(cards),
+                        )
+                        .into_any_element(),
+                );
+            }
+            lanes.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ui::SP_2))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(ui::SP_2))
+                            .px(px(ui::SP_2))
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(p.text_3)
+                            .child(lane)
+                            .child(issues.len().to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(ui::SP_3))
+                            .overflow_x_scrollbar()
+                            .children(columns),
+                    )
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_5))
+            .p(px(ui::SP_4))
+            .children(lanes)
+            .into_any_element()
     }
 
     fn render_board(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -4668,6 +5472,7 @@ impl Workbench {
                 ManageKind::Doc => "标题",
                 ManageKind::State => "状态列名",
                 ManageKind::Property => "属性名",
+                ManageKind::View => "视图名",
                 ManageKind::PropertyValue => "值",
                 ManageKind::Invite => "邮箱",
                 ManageKind::AgentAccess => "成员",
@@ -4700,6 +5505,7 @@ impl Workbench {
             ManageKind::State => ("颜色（#RRGGBB）", ""),
             ManageKind::Label => ("颜色", ""),
             ManageKind::Property => ("类型", ""),
+            ManageKind::View => ("可见范围（private/workspace）", ""),
             ManageKind::Relation => ("关系类型", ""),
             ManageKind::PullRequest => ("PR 编号", ""),
             ManageKind::Agent => ("provider", ""),
@@ -4739,6 +5545,7 @@ impl Workbench {
             ManageKind::Agent => ("系统提示词", ""),
             ManageKind::Project => ("项目描述", ""),
             ManageKind::Property => ("属性说明（可选）", ""),
+            ManageKind::View => ("筛选 query JSON（对象）", ""),
             _ => ("", ""),
         };
         if !text_label.is_empty()
@@ -4839,6 +5646,38 @@ impl Workbench {
                         .text_color(p.text_3)
                         .child("多值用逗号分隔（或 JSON 数组），复选框 true/false，日期 YYYY-MM-DD；选项和成员可填名字"),
                 );
+        }
+        if kind == ManageKind::View {
+            for (label, state) in [
+                ("范围（workspace/my/project）", form.extra_a.clone()),
+                (
+                    "项目（项目视图用短码/名字/编号）",
+                    form.extra_b.clone(),
+                ),
+                (
+                    "范围变体（assigned/created/involved/any/members/agents，none 清空）",
+                    form.extra_c.clone(),
+                ),
+                (
+                    "展示 display JSON（对象，viewMode=list/board/table/gantt/swimlane）",
+                    form.extra_d.clone(),
+                ),
+            ] {
+                if let Some(state) = state {
+                    body = body.child(field_label(label, p)).child(
+                        div()
+                            .h(px(ui::INPUT_H))
+                            .flex()
+                            .items_center()
+                            .px(px(ui::SP_3))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.panel_2)
+                            .child(TextInput::new(&state).w_full()),
+                    );
+                }
+            }
         }
 
         if kind == ManageKind::Project {
@@ -6210,6 +7049,37 @@ impl Workbench {
                         .collect(),
                     cx,
                 ));
+            }
+            SettingsTab::Views => {
+                blocks.push(self.manage_list(
+                    p,
+                    ManageKind::View,
+                    self.saved_views
+                        .iter()
+                        .map(|view| {
+                            (
+                                view.id.to_string(),
+                                view.name.clone(),
+                                format!(
+                                    "{} · {} · revision {}",
+                                    view.scope_type.as_str(),
+                                    view.visibility.as_str(),
+                                    view.revision
+                                ),
+                            )
+                        })
+                        .collect(),
+                    cx,
+                ));
+                blocks.push(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child(
+                            "保存视图可保存筛选、搜索、排序与布局（list/board/table/gantt/swimlane）；workspace 可见范围会共享给工作区成员，my 范围只能私有。内置视图不落库、不可删改。",
+                        )
+                        .into_any_element(),
+                );
             }
             SettingsTab::Skills => {
                 let skills = self.visible_skills();

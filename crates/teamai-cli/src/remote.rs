@@ -25,12 +25,15 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
+use teamai_core::issue_view::{
+    IssueView, builtin_issue_view,
+};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::property::{IssueProperty, property_filters_json};
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::NewIssue;
+use teamai_service::{NewIssue, ViewPatch};
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
@@ -415,6 +418,147 @@ impl Remote {
         self.block(self.delete(&format!(
             "/api/issues/{issue}/properties/{property}"
         )))
+    }
+
+    pub fn saved_views(
+        &self,
+        scope_type: Option<&str>,
+        project: Option<&str>,
+    ) -> CliResult<Vec<IssueView>> {
+        let fut = async {
+            let mut pairs: Vec<(&str, &str)> = Vec::new();
+            if let Some(scope) = scope_type {
+                pairs.push(("scope_type", scope));
+            }
+            if let Some(project) = project {
+                pairs.push(("scope_id", project));
+            }
+            let mut rb = self.auth(self.client.get(self.url("/api/views")));
+            if !pairs.is_empty() {
+                rb = rb.query(&pairs);
+            }
+            let payload: Value = Self::decode(rb.send().await?).await?;
+            Ok(serde_json::from_value(payload["views"].clone())?)
+        };
+        self.block(fut)
+    }
+
+    pub fn saved_view(&self, raw: &str) -> CliResult<Option<IssueView>> {
+        let views = self.saved_views(None, None)?;
+        if let Some(view) = views.iter().find(|view| {
+            view.id.to_string() == raw || view.name.eq_ignore_ascii_case(raw)
+        }) {
+            return Ok(Some(view.clone()));
+        }
+        Ok(None)
+    }
+
+    pub fn create_view(&self, view: &IssueView) -> CliResult<IssueView> {
+        let body = json!({
+            "name": view.name,
+            "scope_type": view.scope_type.as_str(),
+            "scope_id": view.scope_id.map(|id| id.to_string()),
+            "scope_variant": view.scope_variant.map(|v| v.as_str()),
+            "visibility": view.visibility.as_str(),
+            "definition_version": view.definition_version,
+            "query": view.query,
+            "display": view.display,
+        });
+        self.block(self.post("/api/views", body))
+    }
+
+    pub fn update_view(
+        &self,
+        id: teamai_core::ids::IssueViewId,
+        patch: ViewPatch,
+    ) -> CliResult<IssueView> {
+        let expected = match patch.expected_revision {
+            Some(revision) => revision,
+            None => self
+                .saved_view(&id.to_string())?
+                .map(|view| view.revision)
+                .ok_or_else(|| format!("找不到视图：{id}"))?,
+        };
+        let mut body = serde_json::Map::new();
+        if let Some(name) = patch.name {
+            body.insert("name".into(), json!(name));
+        }
+        if let Some(variant) = patch.scope_variant {
+            body.insert(
+                "scope_variant".into(),
+                match variant {
+                    Some(variant) => json!(variant.as_str()),
+                    None => Value::Null,
+                },
+            );
+        }
+        if let Some(visibility) = patch.visibility {
+            body.insert("visibility".into(), json!(visibility.as_str()));
+        }
+        if let Some(version) = patch.definition_version {
+            body.insert("definition_version".into(), json!(version));
+        }
+        if let Some(query) = patch.query {
+            body.insert("query".into(), query);
+        }
+        if let Some(display) = patch.display {
+            body.insert("display".into(), display);
+        }
+        body.insert("expected_revision".into(), json!(expected));
+        self.block(self.patch(
+            &format!("/api/views/{id}"),
+            Value::Object(body),
+        ))
+    }
+
+    pub fn delete_view(&self, id: teamai_core::ids::IssueViewId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!("/api/views/{id}"))))
+                .send()
+                .await?;
+            Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn view_issues(
+        &self,
+        view: &str,
+        limit: Option<usize>,
+        offset: usize,
+    ) -> CliResult<(i64, Vec<Issue>)> {
+        let id = if builtin_issue_view(view).is_some()
+            || view.parse::<teamai_core::ids::IssueViewId>().is_ok()
+        {
+            view.to_string()
+        } else if let Some(saved) = self.saved_view(view)? {
+            saved.id.to_string()
+        } else {
+            return Err(format!("找不到视图：{view}").into());
+        };
+        let fut = async {
+            let mut pairs: Vec<(&str, String)> = Vec::new();
+            if let Some(limit) = limit {
+                pairs.push(("limit", limit.to_string()));
+            }
+            if offset > 0 {
+                pairs.push(("offset", offset.to_string()));
+            }
+            let mut rb = self.auth(
+                self.client
+                    .get(self.url(&format!("/api/views/{id}/issues"))),
+            );
+            if !pairs.is_empty() {
+                rb = rb.query(&pairs);
+            }
+            let payload: Value = Self::decode(rb.send().await?).await?;
+            let total = payload["total"].as_i64().unwrap_or(0);
+            let issues: Vec<Issue> = serde_json::from_value(payload["issues"].clone())?;
+            Ok((total, issues))
+        };
+        self.block(fut)
     }
 
     pub fn add_issue_label(

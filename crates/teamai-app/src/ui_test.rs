@@ -4,7 +4,7 @@
 //!
 //! 这样测的是「界面能不能用」，而不是「某个函数返回了什么」。
 
-use crate::{ManageKind, SettingsTab, View, Workbench};
+use crate::{IssueLayout, ManageKind, SettingsTab, View, Workbench};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, Modifiers, Render, TestAppContext,
@@ -17,6 +17,7 @@ use teamai_acp::PermissionDecision;
 use teamai_core::agent::Agent;
 use teamai_core::event::{PermissionChoice, PermissionChoiceKind, PermissionPrompt};
 use teamai_core::ids::{IssueId, RunId};
+use teamai_core::issue_view::{IssueView, IssueViewScopeType};
 use teamai_core::org::Squad;
 use teamai_core::workflow::StateCategory;
 use teamai_service::{NewIssue, Team, TeamConfig};
@@ -4116,4 +4117,192 @@ fn 任务编辑模态能带出并修改阶段(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(team.issue(child.id).unwrap().stage, None);
+}
+
+#[gpui_kit::test]
+fn 保存视图能套用并渲染所有布局(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let me = team.me();
+    let mut view = IssueView::new(
+        team.workspace().id,
+        me.id,
+        "测试视图",
+        IssueViewScopeType::Workspace,
+        None,
+    );
+    view.query = serde_json::json!({"search": "测试", "openOnly": true});
+    view.display = serde_json::json!({
+        "viewMode": "list",
+        "sortBy": "priority",
+        "sortDirection": "desc",
+        "grouping": "priority"
+    });
+    let saved = team.create_view(&me, view).expect("保存视图");
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.apply_view(&saved.id.to_string(), cx);
+        });
+    });
+    重画(&mut vcx);
+    let (active, layout, sort, desc, grouping, visible) = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            let visible = this
+                .issues
+                .iter()
+                .filter(|issue| this.is_visible(issue, cx))
+                .map(|issue| issue.title.clone())
+                .collect::<Vec<_>>();
+            (
+                this.active_view_id.clone(),
+                this.issue_layout,
+                this.issue_sort,
+                this.issue_sort_desc,
+                this.view_grouping.clone(),
+                visible,
+            )
+        })
+    });
+    assert_eq!(active.as_deref(), Some(saved.id.to_string().as_str()));
+    assert_eq!(layout, IssueLayout::List);
+    assert_eq!(sort, teamai_store::IssueSort::Priority);
+    assert!(desc, "sortDirection=desc 应反转排序");
+    assert_eq!(grouping.as_deref(), Some("priority"));
+    assert_eq!(visible, vec!["写一个测试用例".to_string()]);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            this.reload();
+        });
+    });
+    let (saved_count, preview_count, my_work_total) = vcx.update(|_, cx| {
+        let wb = wb.read(cx);
+        (
+            wb.saved_views.len(),
+            wb.view_previews.len(),
+            wb.view_previews
+                .get("my_work")
+                .map(|preview| preview.total)
+                .unwrap_or(-1),
+        )
+    });
+    assert_eq!(saved_count, 1, "刷新应带出保存视图");
+    assert_eq!(preview_count, 6, "5 个内置视图 + 1 个保存视图都应有预览");
+    assert_eq!(my_work_total, 0, "未指派任务不应出现在我的任务预览里");
+
+    for layout in IssueLayout::all() {
+        vcx.update(|_, cx| {
+            wb.update(cx, |this, _| {
+                this.issue_layout = layout;
+            });
+        });
+        重画(&mut vcx);
+    }
+}
+
+#[gpui_kit::test]
+fn 内置视图套用与保存当前设置(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let me = team.me().id;
+    let mut mine = NewIssue::new("我的高优任务");
+    mine.assignee = Some(me);
+    team.create_issue(mine).expect("建指派给我的任务");
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.apply_view("my_work", cx);
+        });
+    });
+    重画(&mut vcx);
+    let (active, visible, assigned_filter, preview_total) = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            let visible = this
+                .issues
+                .iter()
+                .filter(|issue| this.is_visible(issue, cx))
+                .map(|issue| issue.title.clone())
+                .collect::<Vec<_>>();
+            (
+                this.active_view_id.clone(),
+                visible,
+                this.filters.contains(&format!("as:{me}")),
+                this.view_previews
+                    .get("my_work")
+                    .map(|preview| preview.total)
+                    .unwrap_or(-1),
+            )
+        })
+    });
+    assert_eq!(active.as_deref(), Some("my_work"));
+    assert_eq!(visible, vec!["我的高优任务".to_string()]);
+    assert!(assigned_filter, "我的任务应翻译成负责人筛选");
+    assert_eq!(preview_total, 1);
+
+    // 套用视图后改手动筛选会脱离视图；搜索、筛选、排序、布局都应被
+    // 「保存当前为视图」预填进去。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            this.pending_search = Some("高优".into());
+            this.issue_layout = IssueLayout::Table;
+            this.issue_sort = teamai_store::IssueSort::Priority;
+            this.issue_sort_desc = true;
+            this.toggle_filter("pr:high");
+        });
+    });
+    重画(&mut vcx);
+    let (kind, prefill, active, ids) = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_save_view(cx);
+            let form = this.manage.as_ref().expect("保存视图表单");
+            (
+                form.kind,
+                form.prefill.clone(),
+                this.active_view_id.clone(),
+                this.view_issue_ids.clone(),
+            )
+        })
+    });
+    assert!(matches!(kind, ManageKind::View));
+    assert!(active.is_none(), "手动改筛选应脱离活跃视图");
+    assert!(ids.is_none(), "手动改筛选应清掉精确匹配集合");
+    let query: serde_json::Value = serde_json::from_str(&prefill.text).expect("query JSON");
+    assert_eq!(query["search"], "高优");
+    assert_eq!(query["assigneeFilters"][0], me.to_string());
+    assert_eq!(query["priorityFilters"][0], "high");
+    let display: serde_json::Value =
+        serde_json::from_str(&prefill.extra_d).expect("display JSON");
+    assert_eq!(display["viewMode"], "table");
+    assert_eq!(display["sortBy"], "priority");
+    assert_eq!(display["sortDirection"], "desc");
+
+    // 真正提交表单，确认桌面端创建的视图落库并且保留刚才捕获的条件。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| {
+            let form = this.manage.as_mut().expect("保存视图表单");
+            form.prefill.name = "我的表格视图".into();
+            form.filled = false;
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _| this.reload());
+    });
+    let saved = vcx.update(|_, cx| wb.read(cx).saved_views.clone());
+    let view = saved
+        .iter()
+        .find(|view| view.name == "我的表格视图")
+        .expect("桌面端保存的视图应出现在列表里");
+    assert_eq!(view.query["search"], "高优");
+    assert_eq!(view.query["priorityFilters"][0], "high");
+    assert_eq!(view.query["assigneeFilters"][0], me.to_string());
+    assert_eq!(view.display["viewMode"], "table");
+    assert_eq!(view.display["sortBy"], "priority");
+    assert_eq!(view.display["sortDirection"], "desc");
 }

@@ -1652,6 +1652,240 @@ async fn 子任务阶段接口支持创建修改分组与隐式阻塞() {
 }
 
 #[tokio::test]
+async fn 保存视图接口支持共享权限乐观锁与套用视图() {
+    let s = start("views").await;
+    let viewer = s
+        .team
+        .create_member(
+            "访客",
+            Some("viewer@example.com".into()),
+            teamai_core::org::Role::Viewer,
+        )
+        .unwrap();
+    let member = s
+        .team
+        .create_member(
+            "成员",
+            Some("member@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    let admin = s
+        .team
+        .create_member(
+            "管理员",
+            Some("admin@example.com".into()),
+            teamai_core::org::Role::Admin,
+        )
+        .unwrap();
+    let mut tokens = Vec::new();
+    for m in [&viewer, &member, &admin] {
+        let res = s
+            .post("/api/tokens")
+            .json(&json!({"member_id": m.id.to_string(), "name": "view-test"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201);
+        let payload: Value = res.json().await.unwrap();
+        tokens.push(payload["token"].as_str().unwrap().to_string());
+    }
+    let viewer_token = &tokens[0];
+    let member_token = &tokens[1];
+    let admin_token = &tokens[2];
+    let req = |method: reqwest::Method, path: &str, token: &str| {
+        s.client
+            .request(method, format!("{}{path}", s.base))
+            .header("Authorization", format!("Bearer {token}"))
+    };
+
+    let mine: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "成员的任务", "assignee": member.id.to_string()}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    s.post("/api/issues")
+        .json(&json!({"title": "其他人的任务"}))
+        .send()
+        .await
+        .unwrap();
+
+    // 成员可以创建私有视图，query 里的 me 按请求者身份解析。
+    let res = req(reqwest::Method::POST, "/api/views", member_token)
+        .json(&json!({
+            "name": "我的视图",
+            "scope_type": "workspace",
+            "visibility": "private",
+            "query": {"assigneeFilters": ["me"]},
+            "display": {"viewMode": "list"}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let view: Value = res.json().await.unwrap();
+    let view_id = view["id"].as_str().unwrap().to_string();
+    assert_eq!(view["owner_id"], member.id.to_string());
+    assert_eq!(view["visibility"], "private");
+
+    // 私有视图对其他人 404。
+    let res = req(
+        reqwest::Method::GET,
+        &format!("/api/views/{view_id}"),
+        TOKEN,
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 404);
+
+    // 套用保存视图只返回指派给当前成员的任务。
+    let applied: Value = req(
+        reqwest::Method::GET,
+        &format!("/api/views/{view_id}/issues"),
+        member_token,
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(applied["total"], 1);
+    assert_eq!(applied["issues"][0]["id"], mine["id"]);
+
+    // 内置视图可见、可按 id 套用。
+    let builtin: Value = req(
+        reqwest::Method::GET,
+        "/api/views/my_work",
+        member_token,
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(builtin["builtin"], true);
+    let builtin_issues: Value = req(
+        reqwest::Method::GET,
+        "/api/views/my_work/issues",
+        member_token,
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(builtin_issues["total"], 1);
+    assert_eq!(builtin_issues["issues"][0]["id"], mine["id"]);
+
+    // 改成共享后所有者和其他管理员可见/可改，但需要正确的 expected_revision。
+    let res = req(
+        reqwest::Method::PATCH,
+        &format!("/api/views/{view_id}"),
+        member_token,
+    )
+    .json(&json!({"visibility": "workspace", "expected_revision": 1}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 200);
+    let shared: Value = res.json().await.unwrap();
+    assert_eq!(shared["revision"], 2);
+    let res = req(
+        reqwest::Method::GET,
+        &format!("/api/views/{view_id}"),
+        TOKEN,
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let res = req(
+        reqwest::Method::PATCH,
+        &format!("/api/views/{view_id}"),
+        admin_token,
+    )
+    .json(&json!({"name": "管理员改名", "expected_revision": 2}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 200);
+    let res = req(
+        reqwest::Method::PATCH,
+        &format!("/api/views/{view_id}"),
+        member_token,
+    )
+    .json(&json!({"name": "旧版本", "expected_revision": 2}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 409);
+
+    // 参数校验与只读角色。
+    let res = req(
+        reqwest::Method::PATCH,
+        &format!("/api/views/{view_id}"),
+        member_token,
+    )
+    .json(&json!({"name": "缺 version"}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 400);
+    let res = req(reqwest::Method::POST, "/api/views", member_token)
+        .json(&json!({"name": "坏 query", "scope_type": "workspace", "query": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    let res = req(reqwest::Method::POST, "/api/views", viewer_token)
+        .json(&json!({"name": "只读", "scope_type": "workspace"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+
+    // 列表返回保存视图 + 内置视图。
+    let list: Value = req(reqwest::Method::GET, "/api/views", member_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list["views"].as_array().unwrap().len(), 1);
+    assert_eq!(list["builtins"].as_array().unwrap().len(), 5);
+
+    // 所有者删除后不可再读。
+    let res = req(
+        reqwest::Method::DELETE,
+        &format!("/api/views/{view_id}"),
+        member_token,
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 204);
+    let res = req(
+        reqwest::Method::GET,
+        &format!("/api/views/{view_id}"),
+        member_token,
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(res.status(), 404);
+}
+
+#[tokio::test]
 async fn 成员令牌与角色权限() {
     let s = start("tokens").await;
     let viewer = s

@@ -12,6 +12,7 @@ use teamai_core::ids::{
 use teamai_core::issue::{
     Activity, ActivityKind, Comment, Issue, IssuePriority, IssueRelation, Label, RelationKind,
 };
+use teamai_core::org::MemberKind;
 use teamai_core::property::{
     IssueProperty, PropertyFilter, PropertyFilterOp, PropertyFilterValue, PropertyType,
     format_actor_ref,
@@ -79,12 +80,18 @@ impl IssueSort {
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilter {
     pub project_id: Option<ProjectId>,
+    /// 多个项目取并集（保存视图用）。
+    pub projects: Vec<ProjectId>,
     /// 只看没有归属项目的任务。
     pub unprojected: bool,
     pub state_ids: Vec<StateId>,
     pub assignee: Option<MemberId>,
+    /// 多个负责人取并集（保存视图用）。
+    pub assignees: Vec<MemberId>,
     /// 按创建人过滤
     pub creator: Option<MemberId>,
+    /// 多个创建人取并集（保存视图用）。
+    pub creators: Vec<MemberId>,
     /// 只看某个父任务下的子任务
     pub parent: Option<IssueId>,
     /// 只看没有父任务的顶层任务。
@@ -94,9 +101,13 @@ pub struct IssueFilter {
     /// 只看没有任何标签的任务。
     pub unlabeled: bool,
     pub priority: Option<teamai_core::issue::IssuePriority>,
+    /// 多个优先级取并集（保存视图用）。
+    pub priorities: Vec<teamai_core::issue::IssuePriority>,
     /// 按标签过滤；多个标签需全部命中
     pub label_ids: Vec<LabelId>,
     pub squad_id: Option<SquadId>,
+    /// 多个小队取并集（保存视图用）。
+    pub squads: Vec<SquadId>,
     /// 只看没有挂小队的任务。
     pub unsquaded: bool,
     /// 标题或正文包含该子串（大小写不敏感）
@@ -107,6 +118,12 @@ pub struct IssueFilter {
     pub overdue: bool,
     /// 只看存在未完成阻塞任务的被阻塞任务
     pub blocked: bool,
+    /// 只看与某个成员有关的任务：指派给我、我创建或我评论过。
+    pub involved: Option<MemberId>,
+    /// 按负责人类型过滤（成员/智能体）；保存视图的 members/agents 范围用。
+    pub assignee_kind: Option<MemberKind>,
+    /// 只看当前有活跃运行的任务。
+    pub running_only: bool,
     /// 只看没有截止日期的任务
     pub no_due: bool,
     /// 只看没有预估点数的任务
@@ -125,6 +142,8 @@ pub struct IssueFilter {
     pub updated_before: Option<i64>,
     /// 列表排序方式，默认看板顺序
     pub sort: IssueSort,
+    /// 反转所选排序的默认方向。
+    pub sort_desc: bool,
     /// 自定义属性筛选；同一属性多个备选 OR，不同属性 AND。
     pub property_filters: Vec<PropertyFilter>,
     pub limit: Option<usize>,
@@ -376,6 +395,9 @@ impl Store {
                 && def.property_type.is_sortable()
             {
                 sort_issues_by_property(&mut out, def);
+                if filter.sort_desc {
+                    out.reverse();
+                }
             }
             let start = filter.offset.min(out.len());
             let end = match filter.limit {
@@ -677,6 +699,12 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     if filter.unprojected {
         sql.push_str(" AND i.project_id IS NULL");
     }
+    if !filter.projects.is_empty() {
+        let holes = std::iter::repeat_n("?", filter.projects.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(" AND i.project_id IN ({holes})"));
+    }
     if !filter.state_ids.is_empty() {
         let holes = std::iter::repeat_n("?", filter.state_ids.len())
             .collect::<Vec<_>>()
@@ -688,8 +716,20 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     } else if filter.assignee.is_some() {
         sql.push_str(" AND i.assignee = ?");
     }
+    if !filter.assignees.is_empty() {
+        let holes = std::iter::repeat_n("?", filter.assignees.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(" AND i.assignee IN ({holes})"));
+    }
     if filter.creator.is_some() {
         sql.push_str(" AND i.creator = ?");
+    }
+    if !filter.creators.is_empty() {
+        let holes = std::iter::repeat_n("?", filter.creators.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(" AND i.creator IN ({holes})"));
     }
     if filter.parent.is_some() {
         sql.push_str(" AND i.parent = ?");
@@ -699,6 +739,12 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     }
     if filter.priority.is_some() {
         sql.push_str(" AND i.priority = ?");
+    }
+    if !filter.priorities.is_empty() {
+        let holes = std::iter::repeat_n("?", filter.priorities.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(" AND i.priority IN ({holes})"));
     }
     if filter.unlabeled {
         sql.push_str(
@@ -713,8 +759,34 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     if filter.squad_id.is_some() {
         sql.push_str(" AND i.squad_id = ?");
     }
+    if !filter.squads.is_empty() {
+        let holes = std::iter::repeat_n("?", filter.squads.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(" AND i.squad_id IN ({holes})"));
+    }
     if filter.unsquaded {
         sql.push_str(" AND i.squad_id IS NULL");
+    }
+    if filter.involved.is_some() {
+        sql.push_str(
+            " AND (i.assignee = ? OR i.creator = ?
+               OR EXISTS (SELECT 1 FROM comments c
+                          WHERE c.issue_id = i.id AND c.author = ?))",
+        );
+    }
+    if filter.assignee_kind.is_some() {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM members m
+                          WHERE m.id = i.assignee AND m.kind = ?)",
+        );
+    }
+    if filter.running_only {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM runs r
+                          WHERE r.issue_id = i.id
+                            AND r.status IN ('queued','preparing','running','waiting_permission'))",
+        );
     }
     if filter.search.is_some() {
         sql.push_str(
@@ -788,6 +860,9 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     if let Some(p) = filter.project_id {
         args.push(Value::Text(p.to_string()));
     }
+    for p in &filter.projects {
+        args.push(Value::Text(p.to_string()));
+    }
     for s in &filter.state_ids {
         args.push(Value::Text(s.to_string()));
     }
@@ -796,7 +871,13 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     } else if let Some(a) = filter.assignee {
         args.push(Value::Text(a.to_string()));
     }
+    for a in &filter.assignees {
+        args.push(Value::Text(a.to_string()));
+    }
     if let Some(c) = filter.creator {
+        args.push(Value::Text(c.to_string()));
+    }
+    for c in &filter.creators {
         args.push(Value::Text(c.to_string()));
     }
     if let Some(p) = filter.parent {
@@ -805,11 +886,32 @@ fn issue_args(workspace_id: WorkspaceId, filter: &IssueFilter) -> Vec<Value> {
     if let Some(p) = filter.priority {
         args.push(Value::Text(p.as_str().to_string()));
     }
+    for p in &filter.priorities {
+        args.push(Value::Text(p.as_str().to_string()));
+    }
     for label in &filter.label_ids {
         args.push(Value::Text(label.to_string()));
     }
     if let Some(s) = filter.squad_id {
         args.push(Value::Text(s.to_string()));
+    }
+    for s in &filter.squads {
+        args.push(Value::Text(s.to_string()));
+    }
+    if let Some(m) = filter.involved {
+        let raw = m.to_string();
+        args.push(Value::Text(raw.clone()));
+        args.push(Value::Text(raw.clone()));
+        args.push(Value::Text(raw));
+    }
+    if let Some(kind) = filter.assignee_kind {
+        args.push(Value::Text(
+            match kind {
+                MemberKind::Human => "human",
+                MemberKind::Agent => "agent",
+            }
+            .to_string(),
+        ));
     }
     if let Some(q) = &filter.search {
         let like = format!("%{q}%");
@@ -853,21 +955,39 @@ fn build_issue_query(workspace_id: WorkspaceId, filter: &IssueFilter) -> (String
          WHERE i.workspace_id = ?"
     );
     sql.push_str(&issue_conditions(filter));
-    let order = match filter.sort {
-        IssueSort::Board => "COALESCE(s.position,999), i.position, i.number".to_string(),
-        IssueSort::Priority => {
+    let order = match (filter.sort, filter.sort_desc) {
+        (IssueSort::Board, false) => {
+            "COALESCE(s.position,999), i.position, i.number".to_string()
+        }
+        (IssueSort::Board, true) => {
+            "COALESCE(s.position,999) DESC, i.position DESC, i.number DESC".to_string()
+        }
+        (IssueSort::Priority, false) => {
             "CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, COALESCE(s.position,999), i.position, i.number"
                 .to_string()
         }
-        IssueSort::Due => {
+        (IssueSort::Priority, true) => {
+            "CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END DESC, COALESCE(s.position,999), i.position, i.number"
+                .to_string()
+        }
+        (IssueSort::Due, false) => {
             "CASE WHEN i.due_at IS NULL THEN 1 ELSE 0 END, i.due_at, COALESCE(s.position,999), i.number"
                 .to_string()
         }
-        IssueSort::Created => "i.created_at DESC, i.number DESC".to_string(),
-        IssueSort::Updated => "i.updated_at DESC, i.number DESC".to_string(),
+        (IssueSort::Due, true) => {
+            "CASE WHEN i.due_at IS NULL THEN 1 ELSE 0 END, i.due_at DESC, COALESCE(s.position,999), i.number"
+                .to_string()
+        }
+        (IssueSort::Created, false) => "i.created_at DESC, i.number DESC".to_string(),
+        (IssueSort::Created, true) => "i.created_at ASC, i.number ASC".to_string(),
+        (IssueSort::Updated, false) => "i.updated_at DESC, i.number DESC".to_string(),
+        (IssueSort::Updated, true) => "i.updated_at ASC, i.number ASC".to_string(),
         // 属性排序在取回后用 Rust 稳定排序，保留看板顺序作同级回退。
-        IssueSort::Property(_) => {
+        (IssueSort::Property(_), false) => {
             "COALESCE(s.position,999), i.position, i.number".to_string()
+        }
+        (IssueSort::Property(_), true) => {
+            "COALESCE(s.position,999) DESC, i.position DESC, i.number DESC".to_string()
         }
     };
     sql.push_str(" ORDER BY ");

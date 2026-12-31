@@ -24,12 +24,15 @@ use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
 };
 use teamai_core::issue::{Activity, Comment, Issue, IssuePriority, IssueRelation, RelationKind};
+use teamai_core::issue_view::{
+    IssueView, IssueViewScopeType, builtin_issue_view,
+};
 use teamai_core::org::{AgentAccess, Invitation, Member, MemberToken, Role, Squad};
 use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc};
 use teamai_core::property::IssueProperty;
 use teamai_core::usage::{AgentUsage, IssueUsage, Usage};
 use teamai_core::workflow::{StateCategory, WorkflowState};
-use teamai_service::{NewIssue, Team};
+use teamai_service::{NewIssue, Team, ViewPatch};
 use teamai_store::IssueFilter;
 
 use crate::CliResult;
@@ -335,6 +338,105 @@ impl Ctx {
             Self::Local(t) => Ok(t.clear_issue_property(issue, property)?),
             Self::Remote(r) => r.clear_issue_property(issue, property),
         }
+    }
+
+    pub fn saved_views(
+        &self,
+        scope_type: Option<&str>,
+        project: Option<&str>,
+    ) -> CliResult<Vec<IssueView>> {
+        match self {
+            Self::Local(t) => {
+                let scope = match scope_type {
+                    Some(raw) if raw != "all" => {
+                        Some(raw.parse::<IssueViewScopeType>().map_err(|e| e.to_string())?)
+                    }
+                    _ => None,
+                };
+                let project_id = match project {
+                    Some(raw) => {
+                        let projects = t.projects()?;
+                        Some(
+                            projects
+                                .into_iter()
+                                .find(|p| {
+                                    p.id.to_string() == raw
+                                        || p.key.eq_ignore_ascii_case(raw)
+                                        || p.name.eq_ignore_ascii_case(raw)
+                                })
+                                .ok_or_else(|| format!("找不到项目：{raw}"))?
+                                .id,
+                        )
+                    }
+                    None => None,
+                };
+                Ok(t.list_views(&t.me(), scope, project_id)?)
+            }
+            Self::Remote(r) => r.saved_views(scope_type, project),
+        }
+    }
+
+    pub fn saved_view(&self, raw: &str) -> CliResult<Option<IssueView>> {
+        match self {
+            Self::Local(t) => {
+                if let Ok(id) = raw.parse::<teamai_core::ids::IssueViewId>() {
+                    match t.view(&t.me(), id) {
+                        Ok(view) => return Ok(Some(view)),
+                        Err(teamai_service::ServiceError::NotFound { .. }) => return Ok(None),
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                Ok(t.my_views()?
+                    .into_iter()
+                    .find(|view| view.name.eq_ignore_ascii_case(raw)))
+            }
+            Self::Remote(r) => r.saved_view(raw),
+        }
+    }
+
+    pub fn create_view(&self, view: IssueView) -> CliResult<IssueView> {
+        match self {
+            Self::Local(t) => Ok(t.create_view(&t.me(), view)?),
+            Self::Remote(r) => r.create_view(&view),
+        }
+    }
+
+    pub fn update_view(
+        &self,
+        id: teamai_core::ids::IssueViewId,
+        patch: ViewPatch,
+    ) -> CliResult<IssueView> {
+        match self {
+            Self::Local(t) => Ok(t.update_view(&t.me(), id, patch)?),
+            Self::Remote(r) => r.update_view(id, patch),
+        }
+    }
+
+    pub fn delete_view(&self, id: teamai_core::ids::IssueViewId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_view(&t.me(), id)?),
+            Self::Remote(r) => r.delete_view(id),
+        }
+    }
+
+    pub fn view_issues(
+        &self,
+        view: &str,
+        limit: Option<usize>,
+        offset: usize,
+    ) -> CliResult<(i64, Vec<Issue>)> {
+        match self {
+            Self::Local(t) => Ok(t.view_issues(&t.me(), view, limit, offset)?),
+            Self::Remote(r) => r.view_issues(view, limit, offset),
+        }
+    }
+
+    /// 视图是否内置（CLI 用来拒绝编辑/删除内置视图）。
+    pub fn is_builtin_view(&self, raw: &str) -> bool {
+        builtin_issue_view(raw).is_some()
+            || teamai_core::issue_view::builtin_issue_views()
+                .iter()
+                .any(|view| view.name.eq_ignore_ascii_case(raw))
     }
 
     pub fn add_issue_label(

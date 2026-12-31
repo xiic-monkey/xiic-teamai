@@ -115,6 +115,7 @@ newtype_id!(InboxItemId, "inb_", "收件箱条目");
 newtype_id!(IntegrationId, "itg_", "代码托管集成");
 newtype_id!(PullRequestId, "pr_", "合并请求");
 newtype_id!(ChannelId, "chn_", "外部渠道绑定");
+newtype_id!(IssueViewId, "viw_", "保存的任务视图");
 
 #[cfg(test)]
 mod tests {

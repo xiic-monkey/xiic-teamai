@@ -23,6 +23,7 @@ pub mod search;
 pub mod squads;
 pub mod tokens;
 pub mod usage;
+pub mod views;
 pub mod webhook;
 
 use axum::Router;
@@ -115,6 +116,14 @@ pub fn app(state: AppState) -> Router {
             get(properties::get).patch(properties::update),
         )
         .route("/squads", get(squads::list).post(squads::create))
+        .route("/views", get(views::list).post(views::create))
+        .route(
+            "/views/{id}",
+            get(views::get)
+                .patch(views::update)
+                .delete(views::delete),
+        )
+        .route("/views/{id}/issues", get(views::issues))
         .route(
             "/squads/{id}",
             get(squads::get)

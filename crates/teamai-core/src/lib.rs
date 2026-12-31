@@ -25,6 +25,7 @@ pub mod exec;
 pub mod ids;
 pub mod integration;
 pub mod issue;
+pub mod issue_view;
 pub mod org;
 pub mod project;
 pub mod property;
@@ -49,6 +50,11 @@ pub use integration::{Channel, ChannelKind, Integration, IntegrationKind, PullRe
 pub use issue::{
     Activity, ActivityKind, Comment, Issue, IssuePriority, IssueRelation, IssueSummary, Label,
     RelationKind,
+};
+pub use issue_view::{
+    BuiltinIssueView, ISSUE_VIEW_MODES, IssueView, IssueViewDisplay, IssueViewQuery,
+    IssueViewScopeType, IssueViewScopeVariant, IssueViewVisibility, builtin_issue_view,
+    builtin_issue_views,
 };
 pub use org::{Invitation, Member, MemberKind, Role, Skill, SkillContext, Squad, Workspace};
 pub use project::{Project, ProjectDoc, VcsProvider};
