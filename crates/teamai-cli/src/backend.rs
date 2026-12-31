@@ -455,6 +455,7 @@ impl Ctx {
         provider: &str,
         model: Option<String>,
         thinking_level: Option<String>,
+        mcp_config: Option<serde_json::Value>,
         system_prompt: Option<String>,
         max_concurrency: Option<u32>,
         runtime_id: Option<RuntimeId>,
@@ -464,6 +465,7 @@ impl Ctx {
                 let mut agent = Agent::new(t.workspace().id, name, provider);
                 agent.model = model;
                 agent.thinking_level = thinking_level;
+                agent.mcp_config = mcp_config;
                 if let Some(prompt) = system_prompt {
                     agent.system_prompt = prompt;
                 }
@@ -478,6 +480,7 @@ impl Ctx {
                 provider,
                 model,
                 thinking_level,
+                mcp_config,
                 system_prompt,
                 max_concurrency,
                 runtime_id,

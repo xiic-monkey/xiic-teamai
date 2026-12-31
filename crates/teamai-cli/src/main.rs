@@ -1450,7 +1450,7 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
         "new" => {
             let name = args
                 .pos(0)
-                .ok_or("用法：teamai agent new <名字> [--provider <provider>]（用 teamai provider ls 查看预设）")?;
+                .ok_or("用法：teamai agent new <名字> [--provider <provider>] [--mcp-config JSON]（用 teamai provider ls 查看预设）")?;
             let provider = args.opt("--provider").unwrap_or_else(|| "mcode".into());
             let runtime_id = match args.opt("--runtime").as_deref() {
                 None | Some("" | "local" | "本机" | "none" | "-") => None,
@@ -1464,6 +1464,10 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                 &provider,
                 args.opt("--model"),
                 args.opt("--thinking"),
+                match args.opt("--mcp-config") {
+                    Some(raw) => parse_mcp_config_value(&raw)?,
+                    None => None,
+                },
                 args.opt("--prompt"),
                 args.opt("--concurrency").map(|n| n.parse().unwrap_or(1)),
                 runtime_id,
@@ -1503,8 +1507,9 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                     (None, Some(level)) => format!("  thinking {level}"),
                     (None, None) => String::new(),
                 };
+                let mcp = if a.mcp_config.is_some() { "  mcp" } else { "" };
                 println!(
-                    "{}  {}  {}  {}/{}  {}{}{}",
+                    "{}  {}  {}  {}/{}  {}{}{}{}",
                     a.id,
                     a.status.dot(),
                     a.name,
@@ -1512,7 +1517,8 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                     a.max_concurrency,
                     a.provider,
                     runtime,
-                    settings
+                    settings,
+                    mcp
                 );
             }
             Ok(())
@@ -1520,7 +1526,7 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
         "edit" => {
             let id = args
                 .pos(0)
-                .ok_or("用法：teamai agent edit <名字|id> [--name 名字] [--provider P] [--model M|none] [--thinking 级别|none] [--prompt P] [--concurrency N] [--runtime 运行时id|local] [--enable|--disable]")?;
+                .ok_or("用法：teamai agent edit <名字|id> [--name 名字] [--provider P] [--model M|none] [--thinking 级别|none] [--mcp-config JSON|none] [--prompt P] [--concurrency N] [--runtime 运行时id|local] [--enable|--disable]")?;
             let mut agent = backend::find_agent(ctx, &id)?;
             if let Some(name) = args.opt("--name") {
                 agent.name = name;
@@ -1541,6 +1547,9 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
                 } else {
                     Some(level)
                 };
+            }
+            if let Some(raw) = args.opt("--mcp-config") {
+                agent.mcp_config = parse_mcp_config_value(&raw)?;
             }
             if let Some(prompt) = args.opt("--prompt") {
                 agent.system_prompt = prompt;
@@ -1590,6 +1599,19 @@ fn cmd_agent(ctx: &Ctx, raw: &[String]) -> CliResult {
 }
 
 // ---------------------------------------------------------------- provider
+
+/// 解析 `--mcp-config`：JSON 对象，或 `none`/`-`/空串表示清空。
+fn parse_mcp_config_value(raw: &str) -> CliResult<Option<serde_json::Value>> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "none" || raw == "-" || raw.eq_ignore_ascii_case("null") {
+        return Ok(None);
+    }
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|e| format!("MCP 配置不是合法 JSON：{e}"))?;
+    teamai_acp::mcp::validate_mcp_config(&value)
+        .map_err(|e| format!("MCP 配置无效：{e}"))?;
+    Ok(Some(value))
+}
 
 fn cmd_provider(ctx: &Ctx, raw: &[String]) -> CliResult {
     let sub = raw.first().map(|s| s.as_str()).unwrap_or("ls");
@@ -3358,9 +3380,9 @@ fn print_help() {
   issue project <KEY> <项目短码|名字|编号|none>
   search <关键词> [--kind issues,docs,chat,comments,projects,agents,skills] [--limit N]   全局搜索
 
-  agent new <名字> [--provider <provider>] [--model M] [--thinking 级别]   用 provider ls 查看 31 个内置 CLI 预设
+  agent new <名字> [--provider <provider>] [--model M] [--thinking 级别] [--mcp-config JSON]   用 provider ls 查看 31 个内置 CLI 预设
                                    [--model M] [--prompt P] [--concurrency N] [--runtime 运行时id|local]
-  agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--thinking 级别|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
+  agent edit <名字|id> [--name N] [--provider P] [--model M|none] [--thinking 级别|none] [--mcp-config JSON|none] [--prompt P] [--concurrency N] [--runtime 运行时|local] [--enable|--disable]
   agent ls [--enabled|--disabled]
   provider ls [--acp] | provider show <name> | provider models <name>   查看 provider 目录、协议、启动命令与模型/thinking
   runtime ls                      查看本机与远程运行时

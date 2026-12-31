@@ -29,6 +29,7 @@ use tokio::sync::{mpsc, oneshot};
 
 mod providers;
 pub mod models;
+pub mod mcp;
 
 pub use providers::ProviderSpec;
 
@@ -37,6 +38,8 @@ pub use providers::ProviderSpec;
 pub enum AcpError {
     #[error("启动 Agent 失败: {0}")]
     Spawn(String),
+    #[error("MCP 配置无效: {0}")]
+    InvalidMcpConfig(String),
     #[error("ACP 协议错误: {0}")]
     Protocol(String),
     #[error("Agent 未返回会话 ID")]
@@ -83,6 +86,8 @@ pub struct AcpSessionOptions {
     pub model: Option<String>,
     /// 要切换到的思考/推理级别；None 表示沿用 provider 默认。
     pub thinking_level: Option<String>,
+    /// Agent 级 MCP 配置（`mcpServers` / `mcp` 对象）；None 表示不注入。
+    pub mcp_config: Option<serde_json::Value>,
 }
 
 /// 非标准 `session/set_model` 兼容请求（部分 provider 只支持它切换模型）。
@@ -283,6 +288,11 @@ pub async fn start_with_options(
     if let Err(reason) = spec.require_acp() {
         return Err(AcpError::Spawn(reason));
     }
+    let mcp_servers = match options.mcp_config.as_ref() {
+        Some(value) => mcp::mcp_servers_from_config(value)
+            .map_err(AcpError::InvalidMcpConfig)?,
+        None => Vec::new(),
+    };
     let agent = build_agent(&spec)?;
 
     let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -394,7 +404,8 @@ pub async fn start_with_options(
                                 .send_request(LoadSessionRequest::new(
                                     loaded.to_string(),
                                     cwd.clone(),
-                                ))
+                                )
+                                .mcp_servers(mcp_servers.clone()))
                                 .block_task()
                                 .await
                         {
@@ -404,7 +415,7 @@ pub async fn start_with_options(
                         }
                     }
                     let session = connection
-                        .send_request(NewSessionRequest::new(cwd))
+                        .send_request(NewSessionRequest::new(cwd).mcp_servers(mcp_servers.clone()))
                         .block_task()
                         .await
                         .map_err(agent_client_protocol::Error::into_internal_error)?;

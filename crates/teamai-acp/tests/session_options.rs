@@ -59,6 +59,7 @@ async fn config_option_按模型与thinking设置() {
         AcpSessionOptions {
             model: Some("gpt-two".into()),
             thinking_level: Some("high".into()),
+            mcp_config: None,
         },
     )
     .await
@@ -107,6 +108,7 @@ async fn config_option缺失时回退到_session_set_model() {
         AcpSessionOptions {
             model: Some("legacy-model".into()),
             thinking_level: None,
+            mcp_config: None,
         },
     )
     .await
@@ -137,6 +139,7 @@ async fn 模型切换失败时本次运行失败() {
         AcpSessionOptions {
             model: Some("bad-model".into()),
             thinking_level: None,
+            mcp_config: None,
         },
     )
     .await
@@ -160,6 +163,7 @@ async fn thinking不受支持时只发warning() {
         AcpSessionOptions {
             model: None,
             thinking_level: Some("high".into()),
+            mcp_config: None,
         },
     )
     .await
@@ -178,4 +182,76 @@ async fn thinking不受支持时只发warning() {
         .expect("应当正常结束")
         .expect("任务不应 panic");
     assert!(result.is_ok(), "{result:?}");
+}
+
+#[tokio::test]
+async fn mcp配置注入session_new与load() {
+    let config = serde_json::json!({
+        "mcpServers": {
+            "local": {
+                "command": "npx",
+                "args": ["-y", "demo-mcp"],
+                "env": {"TOKEN": "secret"}
+            },
+            "remote": {
+                "type": "http",
+                "url": "https://example.com/mcp",
+                "headers": {"Authorization": "Bearer x"}
+            },
+            "events": {
+                "type": "sse",
+                "url": "https://example.com/sse"
+            },
+            "off": {
+                "command": "should-not-run",
+                "enabled": false
+            }
+        }
+    });
+
+    for (resume, expected_method, tag) in [
+        (None, "session/new", "new"),
+        (Some("sess-chat-0001".to_string()), "session/load", "load"),
+    ] {
+        let out = out_path(&format!("mcp-{tag}"));
+        let provider = chat_provider(&[("FAKE_CHAT_MCP_OUT", out.to_str().unwrap())]);
+        let mut session = start_with_options(
+            provider,
+            std::env::temp_dir(),
+            "hello".into(),
+            resume,
+            AcpSessionOptions {
+                model: None,
+                thinking_level: None,
+                mcp_config: Some(config.clone()),
+            },
+        )
+        .await
+        .expect("假 agent 应当能启动");
+        let _ = drain_until_finished(&mut session).await;
+        let result = tokio::time::timeout(Duration::from_secs(20), &mut session.done)
+            .await
+            .expect("应当正常结束")
+            .expect("任务不应 panic");
+        assert!(result.is_ok(), "{result:?}");
+
+        let text = std::fs::read_to_string(&out).expect("应记录 mcpServers");
+        let recorded: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(recorded["method"], expected_method);
+        let servers = recorded["mcpServers"].as_array().unwrap();
+        assert_eq!(servers.len(), 3, "{recorded}");
+        assert!(servers.iter().all(|server| server["name"] != "off"));
+        let local = servers.iter().find(|s| s["name"] == "local").unwrap();
+        assert_eq!(local["command"], "npx");
+        assert_eq!(local["args"], serde_json::json!(["-y", "demo-mcp"]));
+        assert_eq!(local["env"][0]["name"], "TOKEN");
+        assert_eq!(local["env"][0]["value"], "secret");
+        let remote = servers.iter().find(|s| s["name"] == "remote").unwrap();
+        assert_eq!(remote["type"], "http");
+        assert_eq!(remote["url"], "https://example.com/mcp");
+        assert_eq!(remote["headers"][0]["name"], "Authorization");
+        let events = servers.iter().find(|s| s["name"] == "events").unwrap();
+        assert_eq!(events["type"], "sse");
+        let _ = std::fs::remove_file(out);
+    }
 }

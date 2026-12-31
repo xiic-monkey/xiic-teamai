@@ -57,6 +57,9 @@ impl Team {
             .thinking_level
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        if let Some(config) = &agent.mcp_config {
+            teamai_acp::mcp::validate_mcp_config(config).map_err(ServiceError::invalid)?;
+        }
         agent.workspace_id = self.workspace().id;
         agent.updated_at = now();
         self.store().update_agent(&agent)?;

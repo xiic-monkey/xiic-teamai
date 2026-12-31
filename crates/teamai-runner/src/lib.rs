@@ -68,6 +68,8 @@ pub struct RunSpec {
     pub model: Option<String>,
     /// 要切换到的思考/推理级别；None 表示沿用 provider/CLI 默认。
     pub thinking_level: Option<String>,
+    /// Agent 级 MCP 配置；None 表示不向 ACP 会话注入 MCP server。
+    pub mcp_config: Option<serde_json::Value>,
     /// 仓库根目录（用于建 worktree）
     pub repo: PathBuf,
     /// worktree 存放目录的父目录
@@ -172,6 +174,7 @@ impl Runner {
             AcpSessionOptions {
                 model: spec.model.clone(),
                 thinking_level: spec.thinking_level.clone(),
+                mcp_config: spec.mcp_config.clone(),
             },
         );
         tokio::pin!(start);
@@ -801,6 +804,7 @@ mod tests {
             provider: ProviderSpec::new("fake", "true"),
             model: None,
             thinking_level: None,
+            mcp_config: None,
             repo: PathBuf::from("/tmp"),
             worktree_root: PathBuf::from("/tmp/wt"),
             permission_timeout: Duration::from_secs(1),

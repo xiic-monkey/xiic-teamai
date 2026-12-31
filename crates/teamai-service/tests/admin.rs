@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use serde_json::json;
 use teamai_core::agent::{Agent, AgentStatus};
 use teamai_core::automation::{Autopilot, TriggerKind};
 use teamai_core::ids::{MemberId, SquadId};
@@ -60,6 +61,11 @@ fn 智能体改名改并发会落库() {
     edited.max_concurrency = 3;
     edited.model = Some("some-model".into());
     edited.thinking_level = Some(" high ".into());
+    edited.mcp_config = Some(json!({
+        "mcpServers": {
+            "local": {"command": "echo", "args": ["hi"]}
+        }
+    }));
     team.update_agent(edited).unwrap();
 
     let after = team
@@ -72,6 +78,42 @@ fn 智能体改名改并发会落库() {
     assert_eq!(after.max_concurrency, 3);
     assert_eq!(after.model.as_deref(), Some("some-model"));
     assert_eq!(after.thinking_level.as_deref(), Some("high"));
+    assert_eq!(
+        after.mcp_config.as_ref().unwrap()["mcpServers"]["local"]["command"],
+        "echo"
+    );
+}
+
+#[test]
+fn 智能体非法mcp配置会被拒绝() {
+    let team = fixture("agent-mcp-invalid");
+    let mut invalid = Agent::new(team.workspace().id, "坏配置", "mcode");
+    invalid.mcp_config = Some(json!({
+        "mcpServers": {"x": {"transport": "stdio"}}
+    }));
+    let err = team.create_agent(invalid).unwrap_err().to_string();
+    assert!(err.contains("缺少 command"), "{err}");
+
+    let mut valid = Agent::new(team.workspace().id, "好配置", "mcode");
+    valid.mcp_config = Some(json!({
+        "mcpServers": {"local": {"command": "echo"}}
+    }));
+    let saved = team.create_agent(valid).unwrap();
+    let mut bad_update = saved.clone();
+    bad_update.mcp_config = Some(json!({"mcpServers": []}));
+    let err = team.update_agent(bad_update).unwrap_err().to_string();
+    assert!(err.contains("必须是对象"), "{err}");
+
+    let mut cleared = saved;
+    cleared.mcp_config = None;
+    team.update_agent(cleared).unwrap();
+    let after = team
+        .agents()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == "好配置")
+        .unwrap();
+    assert!(after.mcp_config.is_none());
 }
 
 #[test]

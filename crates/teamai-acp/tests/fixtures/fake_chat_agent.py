@@ -13,6 +13,7 @@
 - FAKE_CHAT_CONFIG_OPTIONS=1：在 session/new、session/load 里声明模型与 thinking 配置项。
 - FAKE_CHAT_CONFIG_OUT：把收到的 session/set_config_option 与 session/set_model 追加写入文件。
 - FAKE_CHAT_REJECT_MODEL=1：拒绝 session/set_model，用于验证模型切换失败会终止运行。
+- FAKE_CHAT_MCP_OUT：把 session/new 或 session/load 收到的 mcpServers 写入文件。
 """
 import json
 import os
@@ -58,6 +59,17 @@ def record_config(msg):
             f.write(json.dumps(msg, ensure_ascii=False) + "\n")
 
 
+def record_mcp(method, params):
+    out = os.environ.get("FAKE_CHAT_MCP_OUT")
+    if out:
+        with open(out, "w") as f:
+            json.dump(
+                {"method": method, "mcpServers": params.get("mcpServers", [])},
+                f,
+                ensure_ascii=False,
+            )
+
+
 def send(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -91,13 +103,17 @@ def main():
                 }
             )
         elif method == "session/new":
+            params = msg.get("params", {})
+            record_mcp(method, params)
             session_id = SESSION_ID
             result = {"sessionId": session_id}
             if announce_options:
                 result["configOptions"] = config_options
             send({"jsonrpc": "2.0", "id": mid, "result": result})
         elif method == "session/load":
-            session_id = msg.get("params", {}).get("sessionId") or SESSION_ID
+            params = msg.get("params", {})
+            record_mcp(method, params)
+            session_id = params.get("sessionId") or SESSION_ID
             out = os.environ.get("FAKE_CHAT_LOAD_OUT")
             if out:
                 with open(out, "w") as f:

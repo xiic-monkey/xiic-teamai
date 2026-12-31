@@ -53,6 +53,9 @@ pub struct Agent {
     /// provider 的思考/推理级别（如 low / medium / high），None 表示用默认。
     #[serde(default)]
     pub thinking_level: Option<String>,
+    /// Agent 级 MCP 配置（`mcpServers` / `mcp` 对象）；None 表示不注入。
+    #[serde(default)]
+    pub mcp_config: Option<serde_json::Value>,
     /// 追加在技能之后的系统提示词。
     pub system_prompt: String,
     /// 绑定的运行时；`None` / 本机 runtime 走本机执行，远程 runtime 会把运行推过去。
@@ -76,6 +79,7 @@ impl Agent {
             provider: provider.into(),
             model: None,
             thinking_level: None,
+            mcp_config: None,
             system_prompt: String::new(),
             runtime_id: None,
             avatar: None,

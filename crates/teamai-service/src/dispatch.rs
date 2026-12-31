@@ -506,6 +506,7 @@ impl Team {
             provider,
             model: agent.model.clone(),
             thinking_level: agent.thinking_level.clone(),
+            mcp_config: agent.mcp_config.clone(),
             repo: self.repo().to_path_buf(),
             worktree_root: self.worktree_root().to_path_buf(),
             permission_timeout: self.permission_timeout(),

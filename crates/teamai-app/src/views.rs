@@ -4497,6 +4497,20 @@ impl Workbench {
                         .child(TextInput::new(&state).w_full()),
                 );
             }
+            if let Some(state) = form.extra_d.clone() {
+                body = body.child(field_label("MCP 配置（JSON，可选）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
             let current = form.agent_runtime;
             let remote_runtimes: Vec<_> = self
                 .runtimes

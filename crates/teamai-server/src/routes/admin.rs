@@ -30,6 +30,8 @@ pub struct NewAgent {
     pub model: Option<String>,
     /// 思考/推理级别；留空用 provider 默认。
     pub thinking_level: Option<String>,
+    /// Agent 级 MCP 配置（`mcpServers` / `mcp` 对象）。
+    pub mcp_config: Option<Value>,
     #[serde(default)]
     pub system_prompt: String,
     pub max_concurrency: Option<u32>,
@@ -50,6 +52,7 @@ pub async fn create_agent(
         .thinking_level
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    agent.mcp_config = req.mcp_config;
     agent.system_prompt = req.system_prompt;
     if let Some(n) = req.max_concurrency {
         agent.max_concurrency = n.max(1);
@@ -69,6 +72,8 @@ pub struct PatchAgent {
     pub model: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub thinking_level: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub mcp_config: Option<Option<Value>>,
     pub system_prompt: Option<String>,
     pub max_concurrency: Option<u32>,
     /// idle / busy / offline / disabled
@@ -99,6 +104,9 @@ pub async fn update_agent(
     }
     if let Some(level) = req.thinking_level {
         agent.thinking_level = level.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    }
+    if let Some(config) = req.mcp_config {
+        agent.mcp_config = config;
     }
     if let Some(prompt) = req.system_prompt {
         agent.system_prompt = prompt;

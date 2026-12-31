@@ -99,6 +99,7 @@ fn setup(name: &str, provider: ProviderSpec, timeout: Duration) -> Fixture {
         provider,
         model: None,
         thinking_level: None,
+        mcp_config: None,
         repo,
         worktree_root: worktrees,
         permission_timeout: timeout,

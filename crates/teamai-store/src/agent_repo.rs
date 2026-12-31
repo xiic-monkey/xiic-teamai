@@ -8,7 +8,7 @@ use teamai_core::agent::{Agent, AgentStatus, Runtime, RuntimeApp, RuntimeKind, R
 use teamai_core::ids::{AgentId, RuntimeId, WorkspaceId};
 
 const AGENT_COLS: &str =
-    "id,workspace_id,name,provider,model,system_prompt,runtime_id,avatar,status,max_concurrency,created_at,updated_at,thinking_level";
+    "id,workspace_id,name,provider,model,system_prompt,runtime_id,avatar,status,max_concurrency,created_at,updated_at,thinking_level,mcp_config";
 const RUNTIME_COLS: &str = "id,workspace_id,name,kind,host,status,last_seen_at,created_at";
 
 impl Store {
@@ -17,8 +17,8 @@ impl Store {
     pub fn insert_agent(&self, a: &Agent) -> StoreResult<()> {
         self.db().execute(
             "INSERT INTO agents
-             (id,workspace_id,name,provider,model,system_prompt,avatar,status,max_concurrency,created_at,updated_at,runtime_id,thinking_level)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+             (id,workspace_id,name,provider,model,system_prompt,avatar,status,max_concurrency,created_at,updated_at,runtime_id,thinking_level,mcp_config)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
             params![
                 a.id.to_string(),
                 a.workspace_id.to_string(),
@@ -33,6 +33,7 @@ impl Store {
                 a.updated_at,
                 a.runtime_id.map(|x| x.to_string()),
                 a.thinking_level,
+                a.mcp_config.as_ref().map(write_json).transpose()?,
             ],
         )?;
         Ok(())
@@ -42,7 +43,7 @@ impl Store {
         self.db().execute(
             "UPDATE agents SET name=?2, provider=?3, model=?4, system_prompt=?5, avatar=?6,
                 status=?7, max_concurrency=?8, updated_at=?9, runtime_id=?10,
-                thinking_level=?11 WHERE id=?1",
+                thinking_level=?11, mcp_config=?12 WHERE id=?1",
             params![
                 a.id.to_string(),
                 a.name,
@@ -55,6 +56,7 @@ impl Store {
                 a.updated_at,
                 a.runtime_id.map(|x| x.to_string()),
                 a.thinking_level,
+                a.mcp_config.as_ref().map(write_json).transpose()?,
             ],
         )?;
         Ok(())
@@ -271,6 +273,10 @@ fn row_to_agent(row: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
         thinking_level: row.get(12)?,
+        mcp_config: row
+            .get::<_, Option<String>>(13)?
+            .map(|s| read_json(&s, 13))
+            .transpose()?,
     })
 }
 

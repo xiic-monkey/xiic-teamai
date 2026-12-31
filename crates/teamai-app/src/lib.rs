@@ -252,6 +252,8 @@ pub(crate) struct ManageForm {
     pub(crate) extra_b: Option<Entity<InputState>>,
     /// 智能体 thinking/推理级别。
     pub(crate) extra_c: Option<Entity<InputState>>,
+    /// 智能体 MCP 配置（JSON）。
+    pub(crate) extra_d: Option<Entity<InputState>>,
     /// Autopilot 交给谁跑。
     pub(crate) agent: Option<AgentId>,
     /// Autopilot 挂的小队。
@@ -291,6 +293,7 @@ pub(crate) struct ManagePrefill {
     pub(crate) extra_a: String,
     pub(crate) extra_b: String,
     pub(crate) extra_c: String,
+    pub(crate) extra_d: String,
 }
 
 /// 拖拽中的卡片。只带最小的几样：要移哪条任务、从哪列来、显示什么标题。
@@ -1055,6 +1058,13 @@ impl Workbench {
                 InputState::new(window, cx).placeholder("thinking 级别（如 low/medium/high），留空用默认")
             }));
         }
+        if form.kind == ManageKind::Agent && form.extra_d.is_none() {
+            form.extra_d = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder(
+                    "MCP 配置 JSON（可选，如 {\"mcpServers\":{\"local\":{\"command\":\"npx\"}}}）",
+                )
+            }));
+        }
 
         // 初值只灌一次，之后就是用户自己输入的
         if form.filled {
@@ -1076,6 +1086,7 @@ impl Workbench {
         set(&form.extra_a, prefill.extra_a, window, cx);
         set(&form.extra_b, prefill.extra_b, window, cx);
         set(&form.extra_c, prefill.extra_c, window, cx);
+        set(&form.extra_d, prefill.extra_d, window, cx);
         if let Some(s) = form.text.clone() {
             let value = prefill.text;
             let mut window = window;
@@ -2044,6 +2055,11 @@ impl Workbench {
                         extra_a: a.model.unwrap_or_default(),
                         extra_b: a.max_concurrency.to_string(),
                         extra_c: a.thinking_level.unwrap_or_default(),
+                        extra_d: a
+                            .mcp_config
+                            .as_ref()
+                            .map(|v| serde_json::to_string(v).unwrap_or_default())
+                            .unwrap_or_default(),
                     },
                     None => ManagePrefill::default(),
                 }
@@ -2358,6 +2374,7 @@ impl Workbench {
             extra_a: None,
             extra_b: None,
             extra_c: None,
+            extra_d: None,
             agent,
             squad,
             webhook,
@@ -2398,6 +2415,8 @@ impl Workbench {
         let extra_b = extra_b.trim().to_string();
         let extra_c = Self::read_input(&form.extra_c, cx, |s| s.value().to_string());
         let extra_c = extra_c.trim().to_string();
+        let extra_d = Self::read_input(&form.extra_d, cx, |s| s.value().to_string());
+        let extra_d = extra_d.trim().to_string();
 
         if name.is_empty() {
             self.say("名字不能为空");
@@ -2412,7 +2431,9 @@ impl Workbench {
             ManageKind::Parent => self.save_parent(&form, &name),
             ManageKind::PullRequest => self.save_pull_request(&form, &name, &sub, &text),
             ManageKind::Agent => {
-                self.save_agent(&form, &name, &sub, &extra_a, &extra_b, &extra_c, &text)
+                self.save_agent(
+                    &form, &name, &sub, &extra_a, &extra_c, &extra_d, &extra_b, &text,
+                )
             }
             ManageKind::Member => self.save_member(&form, &name, &sub),
             ManageKind::Invite => self.save_invite(&form, &name),
@@ -2614,6 +2635,7 @@ impl Workbench {
         provider: &str,
         model: &str,
         thinking_level: &str,
+        mcp_config: &str,
         concurrency: &str,
         prompt: &str,
     ) -> Result<String, String> {
@@ -2631,6 +2653,17 @@ impl Workbench {
         } else {
             Some(thinking_level.to_string())
         };
+        let mcp_config = if mcp_config.is_empty() {
+            None
+        } else {
+            let parsed: serde_json::Value = serde_json::from_str(mcp_config)
+                .map_err(|e| format!("MCP 配置不是合法 JSON：{e}"))?;
+            if parsed.is_null() {
+                None
+            } else {
+                Some(parsed)
+            }
+        };
         let agent = match &form.target {
             Some(id) => {
                 let id: teamai_core::ids::AgentId = id
@@ -2647,6 +2680,7 @@ impl Workbench {
                 a.provider = provider;
                 a.model = if model.is_empty() { None } else { Some(model.to_string()) };
                 a.thinking_level = thinking_level;
+                a.mcp_config = mcp_config;
                 a.system_prompt = prompt.to_string();
                 a.max_concurrency = max_concurrency;
                 a.runtime_id = form.agent_runtime;
@@ -2657,6 +2691,7 @@ impl Workbench {
                 let mut a = Agent::new(self.team.workspace().id, name, provider);
                 a.model = if model.is_empty() { None } else { Some(model.to_string()) };
                 a.thinking_level = thinking_level;
+                a.mcp_config = mcp_config;
                 a.system_prompt = prompt.to_string();
                 a.max_concurrency = max_concurrency;
                 a.runtime_id = form.agent_runtime;

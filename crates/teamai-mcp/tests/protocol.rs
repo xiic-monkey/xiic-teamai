@@ -1281,6 +1281,11 @@ fn 智能体管理工具() {
             "provider": "mcode",
             "model": "gpt-test",
             "thinking_level": "high",
+            "mcp_config": {
+                "mcpServers": {
+                    "local": {"command": "echo", "args": ["hi"]}
+                }
+            },
             "system_prompt": "认真检查",
             "max_concurrency": 3
         }),
@@ -1291,6 +1296,10 @@ fn 智能体管理工具() {
     assert_eq!(created["max_concurrency"], 3);
     assert_eq!(created["model"], "gpt-test");
     assert_eq!(created["thinking_level"], "high");
+    assert_eq!(
+        created["mcp_config"]["mcpServers"]["local"]["command"],
+        "echo"
+    );
     assert_eq!(created["runtime_id"], Value::Null);
 
     let listed = call(&server, "teamai_agent_list", json!({}));
@@ -1306,6 +1315,7 @@ fn 智能体管理工具() {
             "name": "小码改",
             "model": null,
             "thinking_level": null,
+            "mcp_config": null,
             "max_concurrency": 5,
             "enabled": false
         }),
@@ -1315,6 +1325,7 @@ fn 智能体管理工具() {
     assert_eq!(updated["name"], "小码改");
     assert_eq!(updated["model"], Value::Null);
     assert_eq!(updated["thinking_level"], Value::Null);
+    assert_eq!(updated["mcp_config"], Value::Null);
     assert_eq!(updated["max_concurrency"], 5);
     let disabled = call(&server, "teamai_agent_list", json!({"enabled": false}));
     let disabled: Value = serde_json::from_str(&text_of(&disabled)).unwrap();
@@ -1326,6 +1337,15 @@ fn 智能体管理工具() {
     let bad = call(&server, "teamai_agent_list", json!({"enabled": "maybe"}));
     assert_eq!(bad["isError"], true);
     assert_eq!(updated["disabled"], true);
+    let bad_mcp = call(
+        &server,
+        "teamai_agent_create",
+        json!({
+            "name": "坏配置",
+            "mcp_config": {"mcpServers": {"x": {"transport": "stdio"}}}
+        }),
+    );
+    assert_eq!(bad_mcp["isError"], true, "{}", text_of(&bad_mcp));
 
     let deleted = call(
         &server,

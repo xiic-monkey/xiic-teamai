@@ -208,6 +208,8 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
             "demo",
             "--thinking",
             "high",
+            "--mcp-config",
+            r#"{"mcpServers":{"local":{"command":"echo","args":["hi"]}}}"#,
             "--concurrency",
             "5",
         ],
@@ -218,7 +220,22 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["agent", "new", "临时码", "--provider", "mcode"], &mut runs, &mut ids);
     take(
         backend,
-        &["agent", "edit", "临时码", "--name", "临时改", "--model", "demo", "--thinking", "low", "--concurrency", "2", "--disable"],
+        &[
+            "agent",
+            "edit",
+            "临时码",
+            "--name",
+            "临时改",
+            "--model",
+            "demo",
+            "--thinking",
+            "low",
+            "--mcp-config",
+            r#"{"mcpServers":{"remote":{"url":"https://example.com/mcp"}}}"#,
+            "--concurrency",
+            "2",
+            "--disable",
+        ],
         &mut runs,
         &mut ids,
     );
@@ -226,7 +243,20 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["agent", "ls", "--disabled"], &mut runs, &mut ids);
     take(
         backend,
-        &["agent", "edit", "临时改", "--enable", "--model", "none", "--thinking", "none", "--concurrency", "4"],
+        &[
+            "agent",
+            "edit",
+            "临时改",
+            "--enable",
+            "--model",
+            "none",
+            "--thinking",
+            "none",
+            "--mcp-config",
+            "none",
+            "--concurrency",
+            "4",
+        ],
         &mut runs,
         &mut ids,
     );

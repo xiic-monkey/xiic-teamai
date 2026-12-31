@@ -661,6 +661,9 @@ impl Team {
             .thinking_level
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        if let Some(config) = &agent.mcp_config {
+            teamai_acp::mcp::validate_mcp_config(config).map_err(ServiceError::invalid)?;
+        }
         self.store().insert_agent(&agent)?;
         let member = teamai_core::org::Member::agent(
             self.workspace().id,

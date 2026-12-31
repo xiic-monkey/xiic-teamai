@@ -501,3 +501,8 @@ ALTER TABLE events ADD COLUMN private_to TEXT REFERENCES members(id) ON DELETE S
 pub const V13: &str = r#"
 ALTER TABLE agents ADD COLUMN thinking_level TEXT;
 "#;
+
+/// v14：Agent 级 MCP 配置（JSON 文本，可空）。
+pub const V14: &str = r#"
+ALTER TABLE agents ADD COLUMN mcp_config TEXT;
+"#;

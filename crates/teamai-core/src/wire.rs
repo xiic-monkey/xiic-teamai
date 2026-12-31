@@ -98,6 +98,9 @@ pub struct RunRequest {
     /// 要切换到的思考/推理级别；None 表示沿用 provider 默认。
     #[serde(default)]
     pub thinking_level: Option<String>,
+    /// Agent 级 MCP 配置；None 表示不注入。
+    #[serde(default)]
+    pub mcp_config: Option<serde_json::Value>,
     /// 等人工确认的上限（秒）
     pub permission_timeout_secs: u64,
     /// 单次运行的最长时长（秒）。0 表示不限制。

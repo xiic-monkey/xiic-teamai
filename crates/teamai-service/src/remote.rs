@@ -179,6 +179,7 @@ impl Team {
             provider: agent.provider.clone(),
             model: agent.model.clone(),
             thinking_level: agent.thinking_level.clone(),
+            mcp_config: agent.mcp_config.clone(),
             permission_timeout_secs: self.permission_timeout().as_secs(),
             run_timeout_secs: self.run_timeout().as_secs(),
             resume_session,

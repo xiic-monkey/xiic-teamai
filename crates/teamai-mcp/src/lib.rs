@@ -872,6 +872,7 @@ impl McpServer {
             "provider": a.provider,
             "model": a.model,
             "thinking_level": a.thinking_level,
+            "mcp_config": a.mcp_config,
             "system_prompt": a.system_prompt,
             "status": a.status.label(),
             "disabled": a.status == AgentStatus::Disabled,
@@ -893,6 +894,24 @@ impl McpServer {
                     .map_err(|_| format!("无法解析的运行时编号：{raw}"))
             }
             _ => Err("runtime 必须是运行时编号、local 或 null".into()),
+        }
+    }
+
+    fn parse_agent_mcp_config(&self, value: &Value) -> Result<Option<Value>, String> {
+        match value {
+            Value::Null => Ok(None),
+            Value::Object(_) => Ok(Some(value.clone())),
+            Value::String(raw) if raw.trim().is_empty() => Ok(None),
+            Value::String(raw) => {
+                let parsed: Value = serde_json::from_str(raw)
+                    .map_err(|e| format!("mcp_config 不是合法 JSON：{e}"))?;
+                match parsed {
+                    Value::Null => Ok(None),
+                    Value::Object(_) => Ok(Some(parsed)),
+                    _ => Err("mcp_config 必须是 JSON 对象或 null".into()),
+                }
+            }
+            _ => Err("mcp_config 必须是对象、JSON 字符串或 null".into()),
         }
     }
 
@@ -923,6 +942,9 @@ impl McpServer {
             } else {
                 Some(level.trim().to_string())
             };
+        }
+        if let Some(value) = args.get("mcp_config") {
+            agent.mcp_config = self.parse_agent_mcp_config(value)?;
         }
         if let Some(prompt) = args.get("system_prompt").and_then(Value::as_str) {
             agent.system_prompt = prompt.to_string();
@@ -971,6 +993,9 @@ impl McpServer {
                 Value::String(s) => Some(s.trim().to_string()),
                 _ => return Err("thinking_level 必须是字符串或 null".into()),
             };
+        }
+        if let Some(value) = args.get("mcp_config") {
+            agent.mcp_config = self.parse_agent_mcp_config(value)?;
         }
         if let Some(prompt) = args.get("system_prompt").and_then(Value::as_str) {
             agent.system_prompt = prompt.to_string();
@@ -4420,6 +4445,7 @@ fn tool_list() -> Value {
                     "provider": {"type": "string", "description": "默认 mcode"},
                     "model": {"type": "string"},
                     "thinking_level": {"type": "string", "description": "思考/推理级别，如 low/medium/high；留空用 provider 默认"},
+                    "mcp_config": {"type": ["object", "string"], "description": "Agent 级 MCP 配置，如 {\"mcpServers\":{\"local\":{\"command\":\"npx\",\"args\":[\"demo-mcp\"]}}}；也接受 JSON 字符串"},
                     "system_prompt": {"type": "string"},
                     "max_concurrency": {"type": "integer"},
                     "runtime": {"type": "string", "description": "运行时编号或 local"}
@@ -4438,6 +4464,7 @@ fn tool_list() -> Value {
                     "provider": {"type": "string"},
                     "model": {"type": ["string", "null"]},
                     "thinking_level": {"type": ["string", "null"]},
+                    "mcp_config": {"type": ["object", "string", "null"], "description": "Agent 级 MCP 配置；传 null 或空串清空"},
                     "system_prompt": {"type": "string"},
                     "max_concurrency": {"type": "integer"},
                     "enabled": {"type": "boolean"},

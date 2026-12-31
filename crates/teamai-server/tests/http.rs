@@ -879,6 +879,11 @@ async fn 管理对象写接口() {
             "provider": "mcode",
             "model": "demo",
             "thinking_level": " high ",
+            "mcp_config": {
+                "mcpServers": {
+                    "local": {"command": "echo", "args": ["hi"]}
+                }
+            },
             "max_concurrency": 2
         }))
         .send()
@@ -891,8 +896,21 @@ async fn 管理对象写接口() {
     assert_eq!(agent["max_concurrency"], 2);
     assert_eq!(agent["model"], "demo");
     assert_eq!(agent["thinking_level"], "high");
+    assert_eq!(
+        agent["mcp_config"]["mcpServers"]["local"]["command"],
+        "echo"
+    );
     let res = patch(format!("/api/agents/{aid}"))
-        .json(&json!({"name": "改过", "thinking_level": "low", "status": "disabled"}))
+        .json(&json!({
+            "name": "改过",
+            "thinking_level": "low",
+            "mcp_config": {
+                "mcpServers": {
+                    "remote": {"url": "https://example.com/mcp"}
+                }
+            },
+            "status": "disabled"
+        }))
         .send()
         .await
         .unwrap();
@@ -901,6 +919,21 @@ async fn 管理对象写接口() {
     assert_eq!(patched["name"], "改过");
     assert_eq!(patched["status"], "disabled");
     assert_eq!(patched["thinking_level"], "low");
+    assert_eq!(
+        patched["mcp_config"]["mcpServers"]["remote"]["url"],
+        "https://example.com/mcp"
+    );
+    let bad_mcp = s
+        .post("/api/agents")
+        .json(&json!({
+            "name": "坏MCP",
+            "provider": "mcode",
+            "mcp_config": {"mcpServers": {"x": {"transport": "stdio"}}}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_mcp.status(), 400, "非法 MCP 配置应当是 400");
     assert_eq!(del(format!("/api/agents/{aid}")).send().await.unwrap().status(), 204);
 
     // 项目：短码大写、可改可删
