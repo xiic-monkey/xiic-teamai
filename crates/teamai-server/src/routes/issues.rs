@@ -389,6 +389,8 @@ pub struct CreateIssue {
     pub labels: Vec<String>,
     pub due_at: Option<i64>,
     pub estimate: Option<i32>,
+    /// 子任务阶段（1 起）；不传为未分组。
+    pub stage: Option<i32>,
 }
 
 pub async fn create(
@@ -434,6 +436,7 @@ pub async fn create(
     }
     new.due_at = req.due_at;
     new.estimate = req.estimate;
+    new.stage = req.stage;
 
     let issue = st.team.create_issue(new)?;
     Ok((StatusCode::CREATED, Json(issue)))
@@ -457,6 +460,45 @@ pub struct PatchIssue {
     pub parent: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub project_id: Option<Option<String>>,
+    /// 传正整数设置阶段，传 null / 0 / none 清除，不传则不变。
+    #[serde(default, deserialize_with = "double_option_stage")]
+    pub stage: Option<Option<i32>>,
+}
+
+/// `stage` 接受正整数、数字字符串、null/none 或空字符串（清除）。
+fn double_option_stage<'de, D>(deserializer: D) -> Result<Option<Option<i32>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    match value {
+        Value::Null => Ok(Some(None)),
+        Value::Number(n) => {
+            let n = n
+                .as_i64()
+                .ok_or_else(|| serde::de::Error::custom("stage 必须是正整数"))?;
+            if n < 1 || n > i32::MAX as i64 {
+                return Err(serde::de::Error::custom("stage 必须是 1..2147483647 的整数"));
+            }
+            Ok(Some(Some(n as i32)))
+        }
+        Value::String(s) => {
+            let s = s.trim();
+            if s.is_empty() || s == "none" || s == "-" || s == "null" || s == "0" {
+                return Ok(Some(None));
+            }
+            let n: i64 = s
+                .parse()
+                .map_err(|_| serde::de::Error::custom("stage 必须是正整数"))?;
+            if n < 1 || n > i32::MAX as i64 {
+                return Err(serde::de::Error::custom("stage 必须是 1..2147483647 的整数"));
+            }
+            Ok(Some(Some(n as i32)))
+        }
+        _ => Err(serde::de::Error::custom(
+            "stage 必须是正整数、null 或 none",
+        )),
+    }
 }
 
 /// `due_at` 接受毫秒时间戳、`YYYY-MM-DD` 字符串或 `null`（清空）。
@@ -540,6 +582,9 @@ pub async fn patch(
             None => None,
         };
         team.set_project(id, project)?;
+    }
+    if let Some(stage) = req.stage {
+        team.set_stage(id, stage)?;
     }
     Ok(Json(team.issue(id)?))
 }

@@ -21,6 +21,8 @@ pub enum InboxKind {
     AutopilotFired,
     /// 任务已过截止日期
     Overdue,
+    /// 子任务阶段完成或全部子任务完成
+    ChildrenDone,
 }
 
 impl InboxKind {
@@ -33,6 +35,7 @@ impl InboxKind {
             Self::PermissionNeeded => "permission_needed",
             Self::AutopilotFired => "autopilot_fired",
             Self::Overdue => "overdue",
+            Self::ChildrenDone => "children_done",
         }
     }
 
@@ -49,6 +52,9 @@ impl InboxKind {
                 Some(Self::AutopilotFired)
             }
             "overdue" | "逾期" | "任务已逾期" => Some(Self::Overdue),
+            "children_done" | "children" | "子任务已完成" | "子任务阶段完成" => {
+                Some(Self::ChildrenDone)
+            }
             _ => None,
         }
     }
@@ -62,6 +68,7 @@ impl InboxKind {
             Self::PermissionNeeded => "需要你确认权限",
             Self::AutopilotFired => "自动驾驶创建了任务",
             Self::Overdue => "任务已逾期",
+            Self::ChildrenDone => "子任务已完成",
         }
     }
 
@@ -74,6 +81,7 @@ impl InboxKind {
             Self::PermissionNeeded => "⚠",
             Self::AutopilotFired => "🤖",
             Self::Overdue => "⏰",
+            Self::ChildrenDone => "✅",
         }
     }
 }

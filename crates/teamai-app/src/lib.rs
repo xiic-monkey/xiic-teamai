@@ -432,6 +432,8 @@ pub struct Workbench {
     pub(crate) new_estimate: Option<Entity<InputState>>,
     /// 新建任务时填的父任务 KEY（可选）。
     pub(crate) new_parent: Option<Entity<InputState>>,
+    /// 新建任务时填的子任务阶段（可选，>=1）。
+    pub(crate) new_stage: Option<Entity<InputState>>,
     /// 从「新建子任务」打开表单时待预填的父任务 KEY。
     pub(crate) pending_parent_key: Option<String>,
     pub(crate) new_priority: IssuePriority,
@@ -519,6 +521,7 @@ impl Workbench {
             new_due: None,
             new_estimate: None,
             new_parent: None,
+            new_stage: None,
             pending_parent_key: None,
             new_priority: IssuePriority::None,
             new_project: None,
@@ -897,6 +900,11 @@ impl Workbench {
                 InputState::new(window, cx).placeholder("父任务 KEY（可选，如 MAIN-1）")
             }));
         }
+        if self.new_stage.is_none() {
+            self.new_stage = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("子任务阶段（可选，正整数，如 1）")
+            }));
+        }
         if self.chat_input.is_none() {
             self.chat_input = Some(cx.new(|cx| {
                 let mut state =
@@ -1082,6 +1090,12 @@ impl Workbench {
                 InputState::new(window, cx).placeholder("thinking 级别（如 low/medium/high），留空用默认")
             }));
         }
+        if form.kind == ManageKind::Issue && form.extra_c.is_none() {
+            form.extra_c = Some(cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("子任务阶段 stage（正整数，留空为未分组）")
+            }));
+        }
         if form.kind == ManageKind::Agent && form.extra_d.is_none() {
             form.extra_d = Some(cx.new(|cx| {
                 InputState::new(window, cx).placeholder(
@@ -1186,12 +1200,22 @@ impl Workbench {
             }
         };
         let parent_key = Self::read_input(&self.new_parent, cx, |s| s.value().to_string());
+        let stage_raw = Self::read_input(&self.new_stage, cx, |s| s.value().to_string());
+        let stage = match parse_stage_input(&stage_raw) {
+            Ok(stage) => stage,
+            Err(error) => {
+                self.say(error);
+                cx.notify();
+                return;
+            }
+        };
         self.create_issue(
             title,
             body.trim().to_string(),
             due_at,
             estimate,
             parent_key.trim(),
+            stage,
         );
         cx.notify();
     }
@@ -1207,11 +1231,13 @@ impl Workbench {
         due_at: Option<i64>,
         estimate: Option<i32>,
         parent_key: &str,
+        stage: Option<i32>,
     ) {
         let mut new = NewIssue::new(title).body(body);
         new.priority = self.new_priority;
         new.due_at = due_at;
         new.estimate = estimate;
+        new.stage = stage;
         if !parent_key.is_empty() && parent_key != "none" && parent_key != "-" && parent_key != "0"
         {
             match self.team.issue_by_key(parent_key) {
@@ -1265,6 +1291,7 @@ impl Workbench {
         self.new_due = None;
         self.new_estimate = None;
         self.new_parent = None;
+        self.new_stage = None;
         self.pending_parent_key = None;
         self.new_priority = IssuePriority::None;
         self.new_project = None;
@@ -1653,6 +1680,18 @@ impl Workbench {
                 });
             }
             Err(e) => self.say(format!("改负责人失败：{e}")),
+        }
+        self.reload();
+    }
+
+    /// 设置或清除子任务阶段。
+    pub(crate) fn set_issue_stage_ui(&mut self, issue_id: IssueId, stage: Option<i32>) {
+        match self.team.set_stage(issue_id, stage) {
+            Ok(updated) => self.say(match updated.stage {
+                Some(stage) => format!("{} 阶段已改为 {stage}", self.issue_key(&updated)),
+                None => format!("{} 已清除阶段", self.issue_key(&updated)),
+            }),
+            Err(e) => self.say(format!("设置阶段失败：{e}")),
         }
         self.reload();
     }
@@ -2090,6 +2129,7 @@ impl Workbench {
                         text: i.body,
                         extra_a: i.due_at.map(teamai_core::time::format_date).unwrap_or_default(),
                         extra_b: i.estimate.map(|e| e.to_string()).unwrap_or_default(),
+                        extra_c: i.stage.map(|stage| stage.to_string()).unwrap_or_default(),
                         ..Default::default()
                     },
                     None => ManagePrefill::default(),
@@ -2530,7 +2570,9 @@ impl Workbench {
         }
 
         let result: Result<String, String> = match form.kind {
-            ManageKind::Issue => self.save_issue(&form, &name, &text, &extra_a, &extra_b),
+            ManageKind::Issue => {
+                self.save_issue(&form, &name, &text, &extra_a, &extra_b, &extra_c)
+            }
             ManageKind::Comment => self.save_comment(&form, &name),
             ManageKind::Relation => self.save_relation(&form, &name, &sub),
             ManageKind::Parent => self.save_parent(&form, &name),
@@ -2583,6 +2625,7 @@ impl Workbench {
         body: &str,
         due: &str,
         estimate: &str,
+        stage: &str,
     ) -> Result<String, String> {
         let id = form
             .target
@@ -2608,6 +2651,7 @@ impl Workbench {
             )
         };
         let priority = form.priority.unwrap_or(IssuePriority::None);
+        let stage = parse_stage_input(stage)?;
         self.team
             .set_title(id, title)
             .map_err(|e| format!("保存失败：{e}"))?;
@@ -2622,6 +2666,9 @@ impl Workbench {
             .map_err(|e| format!("保存失败：{e}"))?;
         self.team
             .set_estimate(id, estimate)
+            .map_err(|e| format!("保存失败：{e}"))?;
+        self.team
+            .set_stage(id, stage)
             .map_err(|e| format!("保存失败：{e}"))?;
         Ok("任务已更新".into())
     }
@@ -4152,6 +4199,21 @@ fn format_property_options_input(options: &[PropertyOption]) -> String {
         .map(|option| format!("{}:{}", option.name, option.color))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// 解析桌面表单里的阶段输入：空 / none / - 表示清空，其余必须是 1..=i32::MAX。
+pub(crate) fn parse_stage_input(raw: &str) -> Result<Option<i32>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "none" || raw == "-" {
+        return Ok(None);
+    }
+    let value: i64 = raw
+        .parse()
+        .map_err(|_| format!("阶段必须是正整数或 none：{raw}"))?;
+    if !(1..=i32::MAX as i64).contains(&value) {
+        return Err("阶段必须是 1..2147483647 的整数".into());
+    }
+    Ok(Some(value as i32))
 }
 
 fn parse_property_options_input(raw: &str) -> Result<Vec<PropertyOption>, String> {

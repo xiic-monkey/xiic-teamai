@@ -123,6 +123,10 @@ pub struct Issue {
     /// 内部隐藏任务：用于承载 1:1 私聊的运行，不进入任何任务列表或搜索。
     #[serde(default)]
     pub hidden: bool,
+    /// 子任务阶段（1 起）；同一父任务下低阶段是高阶段的隐式前置。
+    /// `None` 表示未分组，不作为 barrier；顶层任务上的值无实际作用。
+    #[serde(default)]
+    pub stage: Option<i32>,
     /// 自定义属性值；键是工作区属性定义编号，值按定义类型校验。
     #[serde(default)]
     pub properties: std::collections::BTreeMap<IssuePropertyId, serde_json::Value>,
@@ -158,6 +162,7 @@ impl Issue {
             updated_at: now,
             closed_at: None,
             hidden: false,
+            stage: None,
             properties: Default::default(),
         }
     }
@@ -212,6 +217,11 @@ impl Issue {
         if self.title.chars().count() > 200 {
             return Err(CoreError::invalid("任务标题最多 200 个字"));
         }
+        if let Some(stage) = self.stage
+            && stage < 1
+        {
+            return Err(CoreError::invalid("任务阶段必须是大于 0 的整数"));
+        }
         Ok(())
     }
 
@@ -224,6 +234,50 @@ impl Issue {
             (None, None) => fallback,
         }
     }
+}
+
+/// 阶段选择器默认展示的连续阶段数量。
+pub const DEFAULT_STAGES: i32 = 10;
+/// 超过这个上限就不再按稀疏阶段号连续展开，避免分配过大数组。
+pub const CONTIGUOUS_STAGE_LIMIT: i32 = 100;
+/// API/数据库存储的是正整数 int32。
+pub const MAX_STAGE: i32 = i32::MAX;
+
+/// 某个父任务下已有兄弟子任务使用的最大阶段号；没有任何已分阶段子任务时为 0。
+pub fn max_sibling_stage(children: &[Issue]) -> i32 {
+    children
+        .iter()
+        .filter_map(|child| child.stage)
+        .max()
+        .unwrap_or(0)
+}
+
+/// 生成阶段选择器的候选项：默认 1..10；已有更大的阶段时至少覆盖到 max+1；
+/// 稀疏的大阶段号只补当前值、最高值和最高值+1，不展开中间空洞。
+pub fn stage_options(current: Option<i32>, max_stage: i32) -> Vec<i32> {
+    let current = current.filter(|stage| *stage >= 1);
+    let highest = current.unwrap_or(0).max(max_stage.max(0));
+    let end = if highest > CONTIGUOUS_STAGE_LIMIT {
+        DEFAULT_STAGES
+    } else {
+        DEFAULT_STAGES.max(highest.saturating_add(1))
+    };
+    let mut options: Vec<i32> = (1..=end).collect();
+    if highest > CONTIGUOUS_STAGE_LIMIT {
+        if let Some(stage) = current
+            && stage > end
+            && stage < highest
+        {
+            options.push(stage);
+        }
+        if highest > end {
+            options.push(highest);
+        }
+        if highest < MAX_STAGE {
+            options.push(highest + 1);
+        }
+    }
+    options
 }
 
 /// 列表视图投影，不带 body / labels，省内存。
@@ -417,6 +471,10 @@ pub enum ActivityKind {
     ProjectChanged {
         project: Option<ProjectId>,
     },
+    /// 设置或清除了子任务阶段。
+    StageChanged {
+        stage: Option<i32>,
+    },
     /// 设置或清除了自定义属性值。
     PropertyChanged {
         property: IssuePropertyId,
@@ -462,6 +520,8 @@ impl ActivityKind {
             Self::SquadChanged { squad: None } => "移出了小队".into(),
             Self::ProjectChanged { project: Some(_) } => "变更了项目".into(),
             Self::ProjectChanged { project: None } => "移出了项目".into(),
+            Self::StageChanged { stage: Some(stage) } => format!("阶段改为 {stage}"),
+            Self::StageChanged { stage: None } => "清除了阶段".into(),
             Self::PropertyChanged { name, cleared, .. } => {
                 if *cleared {
                     format!("清除了属性「{name}」")
@@ -595,5 +655,48 @@ mod tests {
         ] {
             assert_eq!(k.inverse().inverse(), k);
         }
+    }
+
+    #[test]
+    fn stage_validation_rejects_non_positive() {
+        let (mut issue, _) = fixture();
+        issue.stage = Some(0);
+        assert!(issue.validate().is_err());
+        issue.stage = Some(-1);
+        assert!(issue.validate().is_err());
+        issue.stage = Some(1);
+        assert!(issue.validate().is_ok());
+        issue.stage = None;
+        assert!(issue.validate().is_ok());
+    }
+
+    #[test]
+    fn stage_options_follow_contiguous_and_sparse_rules() {
+        let defaults: Vec<i32> = (1..=10).collect();
+        assert_eq!(stage_options(None, 0), defaults);
+        assert_eq!(stage_options(Some(1), 5), defaults);
+        assert_eq!(stage_options(Some(10), 0), (1..=11).collect::<Vec<_>>());
+        assert_eq!(stage_options(None, 25), (1..=26).collect::<Vec<_>>());
+        assert_eq!(stage_options(None, 100).len(), 101);
+        assert_eq!(
+            stage_options(None, 101),
+            [defaults.clone(), vec![101, 102]].concat()
+        );
+        assert_eq!(
+            stage_options(None, 3_000_001),
+            [defaults.clone(), vec![3_000_001, 3_000_002]].concat()
+        );
+        assert_eq!(
+            stage_options(Some(21), 3_000_001),
+            [defaults.clone(), vec![21, 3_000_001, 3_000_002]].concat()
+        );
+        assert_eq!(
+            stage_options(None, MAX_STAGE - 1),
+            [defaults.clone(), vec![MAX_STAGE - 1, MAX_STAGE]].concat()
+        );
+        assert_eq!(
+            stage_options(Some(MAX_STAGE), MAX_STAGE),
+            [defaults, vec![MAX_STAGE]].concat()
+        );
     }
 }

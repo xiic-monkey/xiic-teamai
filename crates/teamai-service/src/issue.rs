@@ -28,6 +28,8 @@ pub struct NewIssue {
     pub labels: Vec<LabelId>,
     pub due_at: Option<i64>,
     pub estimate: Option<i32>,
+    /// 子任务阶段（1 起）；顶层任务上的值无实际作用。
+    pub stage: Option<i32>,
 }
 
 impl NewIssue {
@@ -110,6 +112,7 @@ impl Team {
         issue.labels = new.labels;
         issue.due_at = new.due_at;
         issue.estimate = new.estimate;
+        issue.stage = new.stage;
         issue.validate()?;
         if let Some(parent) = issue.parent {
             self.validate_parent(None, parent)?;
@@ -216,6 +219,27 @@ impl Team {
             self.publish_updated(id)?;
         }
         self.issue(id)
+    }
+
+    /// 设置或清除子任务阶段。阶段从 1 开始；顶层任务也允许保存（值惰性），
+    /// 与 Multica 的语义一致。
+    pub fn set_stage(&self, id: IssueId, stage: Option<i32>) -> ServiceResult<Issue> {
+        let mut issue = self.issue(id)?;
+        if let Some(stage) = stage
+            && stage < 1
+        {
+            return Err(ServiceError::invalid("任务阶段必须是大于 0 的整数"));
+        }
+        if issue.stage == stage {
+            return Ok(issue);
+        }
+        issue.stage = stage;
+        issue.updated_at = teamai_core::time::now_ms();
+        issue.validate()?;
+        self.store().update_issue(&issue)?;
+        self.record(id, ActivityKind::StageChanged { stage })?;
+        self.publish_updated(id)?;
+        Ok(issue)
     }
 
     pub fn issue_children(&self, parent: IssueId) -> ServiceResult<Vec<Issue>> {
@@ -382,6 +406,7 @@ impl Team {
             labels: original.labels.clone(),
             due_at: original.due_at,
             estimate: original.estimate,
+            stage: original.stage,
             ..Default::default()
         };
         self.create_issue(new)
@@ -412,7 +437,108 @@ impl Team {
             )
             .with_issue(id),
         )?;
+        if !from.is_closed() && to.is_closed() {
+            if let Err(error) = self.notify_child_barrier(id) {
+                tracing::warn!(issue = %id, %error, "子任务阶段屏障通知失败");
+            }
+        }
         Ok(issue)
+    }
+
+    /// 子任务关闭后检查阶段屏障：最低未完成阶段里的子任务全部进入终态时，
+    /// 通知父任务负责人。只有还有更高的已分阶段在等待时才按阶段通知；
+    /// 最后一个阶段关闭时先不通知，等全部子任务（包括未分阶段）都结束再汇总通知一次。
+    fn notify_child_barrier(&self, child_id: IssueId) -> ServiceResult<()> {
+        let child = self.issue(child_id)?;
+        let Some(parent_id) = child.parent else {
+            return Ok(());
+        };
+        let parent = self.issue(parent_id)?;
+        if self.state(parent.state_id)?.is_closed() {
+            return Ok(());
+        }
+        let Some(recipient) = parent.assignee else {
+            return Ok(());
+        };
+        if recipient == self.me().id {
+            return Ok(());
+        }
+        let children = self.issue_children(parent_id)?;
+        let category_of = |issue: &Issue| -> ServiceResult<StateCategory> {
+            Ok(self.state(issue.state_id)?.category)
+        };
+        let is_open = |issue: &Issue| -> ServiceResult<bool> {
+            let category = category_of(issue)?;
+            Ok(!matches!(
+                category,
+                StateCategory::Done | StateCategory::Cancelled
+            ))
+        };
+
+        let Some(group) = child.stage else {
+            // 未分阶段子任务属于最后的隐式阶段，只有全部子任务都结束才汇总通知。
+            for sibling in &children {
+                if is_open(sibling)? {
+                    return Ok(());
+                }
+            }
+            return self.deliver_stage_barrier(&parent, recipient, None);
+        };
+
+        let mut higher_staged_open = false;
+        for sibling in &children {
+            let open = is_open(sibling)?;
+            match sibling.stage {
+                Some(stage) if stage < group => {
+                    // 更低的阶段还没结束，这不是当前关闭的屏障。
+                    if open {
+                        return Ok(());
+                    }
+                }
+                Some(stage) if stage == group => {
+                    if open {
+                        return Ok(());
+                    }
+                }
+                Some(stage) if stage > group => {
+                    higher_staged_open |= open;
+                }
+                None => {
+                    // 未分阶段子任务排在所有已分阶段之后，不单独触发阶段通知。
+                }
+                _ => {}
+            }
+        }
+        if higher_staged_open {
+            return self.deliver_stage_barrier(&parent, recipient, Some(group));
+        }
+        for sibling in &children {
+            if is_open(sibling)? {
+                return Ok(());
+            }
+        }
+        self.deliver_stage_barrier(&parent, recipient, None)
+    }
+
+    fn deliver_stage_barrier(
+        &self,
+        parent: &Issue,
+        recipient: MemberId,
+        stage: Option<i32>,
+    ) -> ServiceResult<()> {
+        let title = match stage {
+            Some(stage) => format!("「{}」的第 {stage} 阶段子任务已完成", parent.title),
+            None => format!("「{}」的子任务全部完成", parent.title),
+        };
+        self.deliver_inbox(
+            InboxItem::new(
+                self.workspace().id,
+                recipient,
+                InboxKind::ChildrenDone,
+                title,
+            )
+            .with_issue(parent.id),
+        )
     }
 
     pub fn move_issue_to(&self, id: IssueId, category: StateCategory) -> ServiceResult<Issue> {

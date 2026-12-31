@@ -22,7 +22,7 @@ use rusqlite::OptionalExtension;
 const STATE_COLS: &str = "id,workspace_id,name,category,position,color";
 const ISSUE_COLS: &str = "i.id,i.workspace_id,i.project_id,i.number,i.title,i.body,i.state_id,\
 i.priority,i.assignee,i.creator,i.parent,i.squad_id,i.position,i.due_at,i.estimate,\
-i.created_at,i.updated_at,i.closed_at,i.hidden,i.properties";
+i.created_at,i.updated_at,i.closed_at,i.hidden,i.properties,i.stage";
 const LABEL_COLS: &str = "id,workspace_id,name,color";
 const COMMENT_COLS: &str = "id,issue_id,author,body,created_at,updated_at";
 
@@ -212,8 +212,8 @@ impl Store {
         conn.execute(
             "INSERT INTO issues
              (id,workspace_id,project_id,number,title,body,state_id,priority,assignee,creator,
-              parent,squad_id,position,due_at,estimate,created_at,updated_at,closed_at,hidden,properties)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+              parent,squad_id,position,due_at,estimate,created_at,updated_at,closed_at,hidden,properties,stage)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
             params![
                 issue.id.to_string(),
                 issue.workspace_id.to_string(),
@@ -235,6 +235,7 @@ impl Store {
                 issue.closed_at,
                 crate::b2i(issue.hidden),
                 write_json(&issue.properties)?,
+                issue.stage,
             ],
         )?;
         for label in &issue.labels {
@@ -250,7 +251,8 @@ impl Store {
         self.db().execute(
             "UPDATE issues SET project_id=?2, number=?3, title=?4, body=?5, state_id=?6,
                 priority=?7, assignee=?8, parent=?9, squad_id=?10, position=?11, due_at=?12,
-                estimate=?13, updated_at=?14, closed_at=?15, hidden=?16, properties=?17 WHERE id=?1",
+                estimate=?13, updated_at=?14, closed_at=?15, hidden=?16, properties=?17,
+                stage=?18 WHERE id=?1",
             params![
                 issue.id.to_string(),
                 issue.project_id.map(|p| p.to_string()),
@@ -269,6 +271,7 @@ impl Store {
                 issue.closed_at,
                 crate::b2i(issue.hidden),
                 write_json(&issue.properties)?,
+                issue.stage,
             ],
         )?;
         Ok(())
@@ -447,7 +450,8 @@ impl Store {
         let conn = self.db();
         let mut stmt = conn.prepare(&format!(
             "SELECT {ISSUE_COLS} FROM issues i WHERE i.parent=?1 AND i.hidden=0
-             ORDER BY i.position, i.created_at, i.id"
+             ORDER BY CASE WHEN i.stage IS NULL THEN 1 ELSE 0 END, i.stage,
+                      i.position, i.created_at, i.id"
         ))?;
         let rows = stmt.query_map([parent.to_string()], row_to_issue)?;
         let mut out = collect(rows)?;
@@ -751,11 +755,20 @@ fn issue_conditions(filter: &IssueFilter) -> String {
     }
     if filter.blocked {
         sql.push_str(
-            " AND EXISTS (SELECT 1 FROM issue_relations rel
+            " AND (EXISTS (SELECT 1 FROM issue_relations rel
                          JOIN issues blocker ON blocker.id = rel.from_id
                          JOIN workflow_states bst ON bst.id = blocker.state_id
                          WHERE rel.to_id = i.id AND rel.kind = 'blocks'
-                           AND bst.category NOT IN ('done','cancelled'))",
+                           AND bst.category NOT IN ('done','cancelled'))"
+        );
+        sql.push_str(
+            " OR (i.parent IS NOT NULL AND i.stage IS NOT NULL AND EXISTS (
+                     SELECT 1 FROM issues sib
+                     JOIN workflow_states sst ON sst.id = sib.state_id
+                     WHERE sib.parent = i.parent AND sib.id != i.id
+                       AND sib.hidden = 0 AND sib.stage IS NOT NULL
+                       AND sib.stage < i.stage
+                       AND sst.category NOT IN ('done','cancelled'))))",
         );
     }
     if filter.no_due {
@@ -1116,6 +1129,7 @@ fn row_to_issue(row: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
             &row.get::<_, String>(19)?,
             19,
         )?,
+        stage: row.get(20)?,
     })
 }
 

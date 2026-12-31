@@ -386,6 +386,7 @@ impl McpServer {
                     "state": states.iter().find(|s| s.id == i.state_id).map(|s| s.name.clone()),
                     "category": states.iter().find(|s| s.id == i.state_id).map(|s| enum_name(s.category)),
                     "priority": i.priority.label(),
+                    "stage": i.stage,
                     "due_at": i.due_at,
                     "due_date": i.due_at.map(teamai_core::time::format_date),
                     "estimate": i.estimate,
@@ -484,6 +485,7 @@ impl McpServer {
                 json!({
                     "key": self.key_of(child.project_id, child.number),
                     "title": child.title,
+                    "stage": child.stage,
                     "state": state.map(|s| s.name.clone()),
                     "category": state.map(|s| enum_name(s.category)),
                 })
@@ -603,6 +605,7 @@ impl McpServer {
             "state": state.map(|s| s.name.clone()),
             "category": state.map(|s| enum_name(s.category)),
             "priority": issue.priority.label(),
+            "stage": issue.stage,
             "due_at": issue.due_at,
             "due_date": issue.due_at.map(teamai_core::time::format_date),
             "estimate": issue.estimate,
@@ -3511,6 +3514,7 @@ impl McpServer {
                 json!({
                     "key": self.key_of(i.project_id, i.number),
                     "title": i.title,
+                    "stage": i.stage,
                     "state": state.map(|s| s.name.clone()),
                     "category": state.map(|s| enum_name(s.category)),
                 })
@@ -3550,6 +3554,9 @@ impl McpServer {
             .filter(|s| !s.is_empty())
         {
             new.parent = Some(self.find_issue(&json!({ "key": parent }))?.id);
+        }
+        if let Some(value) = args.get("stage") {
+            new.stage = parse_stage_arg(value)?;
         }
         if let Some(value) = args.get("due_at") {
             new.due_at = match value {
@@ -3662,6 +3669,7 @@ impl McpServer {
             "due_date": issue.due_at.map(teamai_core::time::format_date),
             "estimate": issue.estimate,
             "parent": issue.parent.map(|p| p.to_string()),
+            "stage": issue.stage,
             "label_count": issue.labels.len(),
             "property_count": issue.properties.len(),
         }))
@@ -3885,8 +3893,14 @@ impl McpServer {
                 .map_err(|e| e.to_string())?;
             changed = true;
         }
+        if let Some(value) = args.get("stage") {
+            self.team
+                .set_stage(issue.id, parse_stage_arg(value)?)
+                .map_err(|e| e.to_string())?;
+            changed = true;
+        }
         if !changed {
-            return Err("至少给 title / body / priority / due_at / estimate 之一".into());
+            return Err("至少给 title / body / priority / due_at / estimate / stage 之一".into());
         }
         let updated = self.team.issue(issue.id).map_err(|e| e.to_string())?;
         Ok(json!({
@@ -3894,6 +3908,7 @@ impl McpServer {
             "title": updated.title,
             "body": updated.body,
             "priority": updated.priority.label(),
+            "stage": updated.stage,
             "due_at": updated.due_at,
             "due_date": updated.due_at.map(teamai_core::time::format_date),
             "estimate": updated.estimate,
@@ -4364,6 +4379,29 @@ fn parse_due_bound_arg(args: &Value, key: &str) -> Result<Option<i64>, String> {
     }
 }
 
+/// 解析任务阶段参数：正整数或数字字符串；null / none / 空 / 0 表示清除。
+fn parse_stage_arg(value: &Value) -> Result<Option<i32>, String> {
+    let raw = match value {
+        Value::Null => return Ok(None),
+        Value::Number(n) => n
+            .as_i64()
+            .ok_or_else(|| "stage 必须是正整数".to_string())?,
+        Value::String(s) => {
+            let s = s.trim();
+            if s.is_empty() || s == "none" || s == "-" || s == "null" || s == "0" {
+                return Ok(None);
+            }
+            s.parse::<i64>()
+                .map_err(|_| format!("stage 必须是正整数或 none：{s}"))?
+        }
+        _ => return Err("stage 必须是正整数、null 或 none".into()),
+    };
+    if !(1..=i32::MAX as i64).contains(&raw) {
+        return Err("stage 必须是 1..2147483647 的整数".into());
+    }
+    Ok(Some(raw as i32))
+}
+
 fn parse_category(text: &str) -> Option<StateCategory> {
     let t = text.trim().to_ascii_lowercase();
     Some(match t.as_str() {
@@ -4656,7 +4694,7 @@ fn tool_list() -> Value {
                     "open_only": {"type": "boolean", "description": "只看没关闭的任务"},
                     "overdue": {"type": "boolean", "description": "只看已过截止日期且未关闭的任务"},
                     "unlabeled": {"type": "boolean", "description": "只看没有任何标签的任务"},
-                    "blocked": {"type": "boolean", "description": "只看存在未完成阻塞任务的被阻塞任务"},
+                    "blocked": {"type": "boolean", "description": "只看存在未完成阻塞任务的被阻塞任务（含同一父任务下更低阶段的未完成子任务）"},
                     "no_due": {"type": "boolean", "description": "只看没有截止日期的任务"},
                     "no_estimate": {"type": "boolean", "description": "只看没有预估点数的任务"},
                     "due_after": {"type": "string", "description": "截止日期不早于该日期（YYYY-MM-DD）或毫秒时间戳"},
@@ -4695,6 +4733,7 @@ fn tool_list() -> Value {
                     "squad": {"type": "string", "description": "小队名，不填就不挂小队"},
                     "assignee": {"type": "string", "description": "负责人名字（成员或智能体），不填就按小队队长规则"},
                     "parent": {"type": "string", "description": "父任务 KEY，可选"},
+                    "stage": {"type": ["integer", "string", "null"], "description": "子任务阶段（从 1 开始）；省略或 none 为未分组，同父任务下低阶段是高阶段的隐式前置"},
                     "due_at": {"type": ["string", "integer", "null"], "description": "截止日期 YYYY-MM-DD、毫秒时间戳或 null"},
                     "estimate": {"type": ["integer", "string", "null"], "description": "预估点数"},
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "标签名字或编号列表"},
@@ -4791,7 +4830,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_issue_update",
-            "description": "修改任务标题/描述/优先级/截止日期/预估点数；due_at 可传 null 或 none 清除。",
+            "description": "修改任务标题/描述/优先级/截止日期/预估点数/子任务阶段；due_at、stage 可传 null 或 none 清除。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4800,7 +4839,8 @@ fn tool_list() -> Value {
                     "body": {"type": "string"},
                     "priority": {"type": "string", "description": "none/low/medium/high/urgent"},
                     "due_at": {"type": ["string", "integer", "null"], "description": "YYYY-MM-DD、毫秒时间戳或 null"},
-                    "estimate": {"type": ["integer", "string", "null"]}
+                    "estimate": {"type": ["integer", "string", "null"]},
+                    "stage": {"type": ["integer", "string", "null"], "description": "子任务阶段（从 1 开始）；null/none 清除"}
                 },
                 "required": ["key"]
             }

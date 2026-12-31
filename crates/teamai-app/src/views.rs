@@ -345,6 +345,20 @@ impl Workbench {
                     .child(TextInput::new(&state).w_full()),
             );
         }
+        if let Some(state) = self.new_stage.clone() {
+            body = body.child(field_label("子任务阶段（可选，正整数；同父任务下低阶段先完成）", p)).child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&state).w_full()),
+            );
+        }
 
         let mut prio_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
         for prio in [
@@ -1114,6 +1128,7 @@ impl Workbench {
                     teamai_core::collab::InboxKind::RunFinished,
                     teamai_core::collab::InboxKind::PermissionNeeded,
                     teamai_core::collab::InboxKind::AutopilotFired,
+                    teamai_core::collab::InboxKind::ChildrenDone,
                 ] {
                     let n = self.inbox.iter().filter(|i| i.kind == kind).count() as i64;
                     type_rows.push(self.inbox_kind_row(p, kind, n, cx));
@@ -1572,9 +1587,9 @@ impl Workbench {
                                 .on_click(cx.listener(|this, _e, _w, cx| {
                                     this.run_global_search(cx);
                                 })),
-                        ),
-                );
-            }
+                ),
+            );
+        }
         }
 
         let mut right = div().flex_shrink_0().flex().items_center().gap(px(ui::SP_3));
@@ -2559,6 +2574,13 @@ impl Workbench {
                             .unwrap_or_else(|| "-".into()),
                     ),
                     (
+                        "阶段",
+                        issue
+                            .stage
+                            .map(|stage| format!("{stage}（子任务）"))
+                            .unwrap_or_else(|| "未分组".into()),
+                    ),
+                    (
                         "标签",
                         if issue.labels.is_empty() {
                             "-".to_string()
@@ -2590,6 +2612,70 @@ impl Workbench {
                     );
                 }
                 let _ = prio_c;
+                if let Some(pid) = issue.parent {
+                    let max_sibling = self
+                        .team
+                        .issue_children(pid)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|child| child.id != issue_id)
+                        .filter_map(|child| child.stage)
+                        .max()
+                        .unwrap_or(0);
+                    let choices =
+                        teamai_core::issue::stage_options(issue.stage, max_sibling);
+                    let mut row = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(ui::SP_2));
+                    let none_on = issue.stage.is_none();
+                    row = row.child(
+                        div()
+                            .id(ElementId::from(format!("detail-stage-none-{}", issue_id)))
+                            .px(px(ui::SP_3))
+                            .py(px(3.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(if none_on { p.accent } else { p.line })
+                            .bg(if none_on { p.accent_soft } else { p.panel_2 })
+                            .text_xs()
+                            .text_color(if none_on { p.accent } else { p.text_2 })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.set_issue_stage_ui(issue_id, None);
+                                cx.notify();
+                            }))
+                            .child("无 stage"),
+                    );
+                    for choice in choices {
+                        let on = issue.stage == Some(choice);
+                        row = row.child(
+                            div()
+                                .id(ElementId::from(format!(
+                                    "detail-stage-{}-{}",
+                                    issue_id, choice
+                                )))
+                                .px(px(ui::SP_3))
+                                .py(px(3.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if on { p.accent } else { p.line })
+                                .bg(if on { p.accent_soft } else { p.panel_2 })
+                                .text_xs()
+                                .text_color(if on { p.accent } else { p.text_2 })
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.set_issue_stage_ui(issue_id, Some(choice));
+                                    cx.notify();
+                                }))
+                                .child(format!("Stage {choice}")),
+                        );
+                    }
+                    col = col
+                        .child(section_label("子任务阶段（点击设置）", p))
+                        .child(row);
+                }
                 let visible_props: Vec<_> = self
                     .properties
                     .iter()
@@ -2859,7 +2945,22 @@ impl Workbench {
                 }
                 if !self.subtasks.is_empty() {
                     col = col.child(section_label("子任务", p));
+                    let mut current_stage: Option<Option<i32>> = None;
                     for child in self.subtasks.clone() {
+                        if current_stage != Some(child.stage) {
+                            let label = match child.stage {
+                                Some(stage) => format!("阶段 {stage}"),
+                                None => "未分阶段".to_string(),
+                            };
+                            col = col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_3)
+                                    .pt(px(ui::SP_1))
+                                    .child(label),
+                            );
+                            current_stage = Some(child.stage);
+                        }
                         let key = self.issue_key(&child);
                         let child_id = child.id;
                         let state_name = self
@@ -4664,6 +4765,20 @@ impl Workbench {
             }
             if let Some(state) = form.extra_b.clone() {
                 body = body.child(field_label("预估点数（可选）", p)).child(
+                    div()
+                        .h(px(ui::INPUT_H))
+                        .flex()
+                        .items_center()
+                        .px(px(ui::SP_3))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.panel_2)
+                        .child(TextInput::new(&state).w_full()),
+                );
+            }
+            if let Some(state) = form.extra_c.clone() {
+                body = body.child(field_label("子任务阶段（可选，正整数，留空为未分组）", p)).child(
                     div()
                         .h(px(ui::INPUT_H))
                         .flex()
@@ -7014,6 +7129,7 @@ fn inbox_icon(item: &InboxItem) -> IconName {
         teamai_core::collab::InboxKind::Mentioned => IconName::MessageCircle,
         teamai_core::collab::InboxKind::PermissionNeeded => IconName::TriangleAlert,
         teamai_core::collab::InboxKind::Overdue => IconName::TriangleAlert,
+        teamai_core::collab::InboxKind::ChildrenDone => IconName::CircleCheckBig,
         _ => IconName::Bell,
     }
 }

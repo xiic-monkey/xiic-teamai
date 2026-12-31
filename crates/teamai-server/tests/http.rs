@@ -1546,6 +1546,111 @@ async fn 任务关系与被阻塞接口() {
     assert!(blockers.is_empty());
 }
 
+async fn create_stage_child(
+    s: &Served,
+    parent: &str,
+    title: &str,
+    stage: Value,
+) -> reqwest::Response {
+    s.post("/api/issues")
+        .json(&json!({
+            "title": title,
+            "parent": parent,
+            "stage": stage,
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn 子任务阶段接口支持创建修改分组与隐式阻塞() {
+    let s = start("stage").await;
+    let parent: Value = s
+        .post("/api/issues")
+        .json(&json!({"title": "父任务"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pid = parent["id"].as_str().unwrap().to_string();
+
+    let stage1_res = create_stage_child(&s, &pid, "阶段一", json!(1)).await;
+    assert_eq!(stage1_res.status(), 201);
+    let stage1: Value = stage1_res.json().await.unwrap();
+    assert_eq!(stage1["stage"], 1);
+    let stage1_id = stage1["id"].as_str().unwrap().to_string();
+
+    let stage2: Value = create_stage_child(&s, &pid, "阶段二", json!(2))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(stage2["stage"], 2);
+    let stage2_id = stage2["id"].as_str().unwrap().to_string();
+
+    let loose: Value = create_stage_child(&s, &pid, "未分阶段", Value::Null)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(loose["stage"].is_null());
+
+    let bad = create_stage_child(&s, &pid, "非法阶段", json!(0)).await;
+    assert_eq!(bad.status(), 400);
+
+    let blocked: Vec<Value> = s.json_get("/api/issues?blocked=1").await;
+    let blocked_ids: Vec<&str> = blocked
+        .iter()
+        .filter_map(|issue| issue["id"].as_str())
+        .collect();
+    assert_eq!(blocked_ids, vec![stage2_id.as_str()]);
+
+    let children: Vec<Value> = s
+        .json_get(&format!("/api/issues/{pid}/subtasks"))
+        .await;
+    let stage_values: Vec<&Value> = children
+        .iter()
+        .map(|child| &child["stage"])
+        .collect();
+    assert_eq!(stage_values, vec![&json!(1), &json!(2), &json!(null)]);
+
+    // 通过 PATCH 传 null 清除 stage；非法负数保持 400。
+    let res = s
+        .patch(&format!("/api/issues/{stage2_id}"))
+        .json(&json!({"stage": null}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let cleared: Value = res.json().await.unwrap();
+    assert!(cleared["stage"].is_null());
+    let res = s
+        .patch(&format!("/api/issues/{stage2_id}"))
+        .json(&json!({"stage": -1}))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        res.status().is_client_error(),
+        "非法 stage 应被 4xx 拒绝：{}",
+        res.status()
+    );
+
+    // 阶段一完成后，不再有隐式阻塞。
+    let res = s
+        .post(&format!("/api/issues/{stage1_id}/move"))
+        .json(&json!({"category": "done"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let blocked: Vec<Value> = s.json_get("/api/issues?blocked=1").await;
+    assert!(blocked.is_empty(), "{blocked:?}");
+}
+
 #[tokio::test]
 async fn 成员令牌与角色权限() {
     let s = start("tokens").await;

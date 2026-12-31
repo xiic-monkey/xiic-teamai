@@ -556,6 +556,26 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
     take(backend, &["issue", "parent", "2", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "edit", "2", "--stage", "2"],
+        &mut runs,
+        &mut ids,
+    );
+    take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
+    take(backend, &["issue", "subtasks", "1"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["issue", "edit", "2", "--stage", "none"],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["issue", "edit", "2", "--stage", "1"],
+        &mut runs,
+        &mut ids,
+    );
     take(backend, &["issue", "subtasks", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "parent", "2", "none"], &mut runs, &mut ids);
     take(backend, &["issue", "show", "2"], &mut runs, &mut ids);
@@ -748,11 +768,19 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
             "带上字段",
             "--parent",
             "1",
+            "--stage",
+            "2",
             "--due",
             "2026-12-31",
             "--estimate",
             "2",
         ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["issue", "ls", "--parent", "1"],
         &mut runs,
         &mut ids,
     );

@@ -57,9 +57,34 @@ impl Team {
 
     /// 当前阻塞这个任务的任务（只算还没完成/未取消的）。
     pub fn open_blockers(&self, issue_id: IssueId) -> ServiceResult<Vec<IssueId>> {
-        let _ = self.issue(issue_id)?;
+        let issue = self.issue(issue_id)?;
         let mut out = Vec::new();
+        // 同一父任务下，低阶段子任务构成高阶段子任务的隐式前置阻塞。
+        if let (Some(parent), Some(stage)) = (issue.parent, issue.stage) {
+            for sibling in self.issue_children(parent)? {
+                if sibling.id == issue_id {
+                    continue;
+                }
+                let Some(sibling_stage) = sibling.stage else {
+                    continue;
+                };
+                if sibling_stage >= stage {
+                    continue;
+                }
+                let state = self.state(sibling.state_id)?;
+                if !matches!(
+                    state.category,
+                    StateCategory::Done | StateCategory::Cancelled
+                ) && !out.contains(&sibling.id)
+                {
+                    out.push(sibling.id);
+                }
+            }
+        }
         for blocker in self.store().blockers_of(issue_id)? {
+            if out.contains(&blocker) {
+                continue;
+            }
             let issue = self.issue(blocker)?;
             let state = self.state(issue.state_id)?;
             if !matches!(state.category, StateCategory::Done | StateCategory::Cancelled) {

@@ -259,7 +259,7 @@ fn 新建任务能带上项目与负责人(cx: &mut TestAppContext) {
 
     vcx.update(|_, cx| {
         wb.update(cx, |this, cx| {
-            this.create_issue("带上项目".into(), String::new(), None, None, "");
+            this.create_issue("带上项目".into(), String::new(), None, None, "", None);
             cx.notify();
         })
     });
@@ -290,6 +290,7 @@ fn 新建任务能带上截止日期与预估点数(cx: &mut TestAppContext) {
                 due,
                 Some(4),
                 &format!("#{}", parent.number),
+                None,
             );
             cx.notify();
         })
@@ -4043,4 +4044,76 @@ fn 看板侧栏能按自定义属性筛选(cx: &mut TestAppContext) {
         });
     });
     重画(&mut vcx);
+}
+
+#[gpui_kit::test]
+fn 新建任务能带上子任务阶段(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let parent = team.create_issue(NewIssue::new("阶段父任务")).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_compose(cx);
+            this.create_issue(
+                "阶段子任务".into(),
+                String::new(),
+                None,
+                None,
+                &format!("#{}", parent.number),
+                Some(2),
+            );
+            cx.notify();
+        })
+    });
+    重画(&mut vcx);
+    let created = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|issue| issue.title == "阶段子任务")
+        .expect("应建出阶段子任务");
+    assert_eq!(created.parent, Some(parent.id));
+    assert_eq!(created.stage, Some(2));
+}
+
+#[gpui_kit::test]
+fn 任务编辑模态能带出并修改阶段(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let parent = team.create_issue(NewIssue::new("阶段父任务")).unwrap();
+    let mut new_child = NewIssue::new("阶段子任务");
+    new_child.parent = Some(parent.id);
+    new_child.stage = Some(1);
+    let child = team.create_issue(new_child).unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_manage(ManageKind::Issue, Some(child.id.to_string()), cx);
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            let form = this.manage.as_ref().unwrap();
+            assert_eq!(form.prefill.extra_c, "1", "编辑任务应带出当前阶段");
+            let form = this.manage.as_mut().unwrap();
+            form.prefill.extra_c = "2".into();
+            form.filled = false;
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.submit_manage(cx));
+    });
+    重画(&mut vcx);
+    assert_eq!(team.issue(child.id).unwrap().stage, Some(2));
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.set_issue_stage_ui(child.id, None);
+            cx.notify();
+        });
+    });
+    assert_eq!(team.issue(child.id).unwrap().stage, None);
 }

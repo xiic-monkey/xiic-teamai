@@ -1203,6 +1203,7 @@ impl Remote {
             "labels": new.labels.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "due_at": new.due_at,
             "estimate": new.estimate,
+            "stage": new.stage,
         });
         self.block(self.post("/api/issues", body))
     }
@@ -1256,6 +1257,11 @@ impl Remote {
 
     pub fn set_parent(&self, id: IssueId, parent: Option<IssueId>) -> CliResult<Issue> {
         let body = json!({ "parent": parent.map(|p| p.to_string()) });
+        self.block(self.patch(&format!("/api/issues/{id}"), body))
+    }
+
+    pub fn set_stage(&self, id: IssueId, stage: Option<i32>) -> CliResult<Issue> {
+        let body = json!({ "stage": stage });
         self.block(self.patch(&format!("/api/issues/{id}"), body))
     }
 

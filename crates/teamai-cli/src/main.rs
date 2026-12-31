@@ -699,7 +699,7 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
     match sub {
         "new" => {
             let title = args.pos(0).ok_or(
-                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]",
+                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]",
             )?;
             let mut new = NewIssue::new(title);
             if let Some(body) = args.opt("--body") {
@@ -719,6 +719,9 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             if let Some(parent) = args.opt("--parent") {
                 new.parent = Some(backend::find_issue(ctx, &parent)?.id);
+            }
+            if let Some(raw) = args.opt("--stage") {
+                new.stage = parse_stage_flag(&raw)?;
             }
             if let Some(raw) = args.opt("--due")
                 && !raw.is_empty()
@@ -755,7 +758,7 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 ctx,
                 &args
                     .pos(0)
-                    .ok_or("用法：teamai issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]")?,
+                    .ok_or("用法：teamai issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none] [--stage N|none]")?,
             )?;
             let mut changed = false;
             if let Some(title) = args.opt("--title") {
@@ -795,8 +798,13 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 ctx.set_issue_estimate(issue.id, estimate)?;
                 changed = true;
             }
+            if let Some(raw) = args.opt("--stage") {
+                let stage = parse_stage_flag(&raw)?;
+                ctx.set_stage(issue.id, stage)?;
+                changed = true;
+            }
             if !changed {
-                return Err("至少给 --title / --body / --priority / --due / --estimate 之一".into());
+                return Err("至少给 --title / --body / --priority / --due / --estimate / --stage 之一".into());
             }
             let lookup = ctx.lookup()?;
             println!("已更新 {}", lookup.issue_key(&issue));
@@ -966,6 +974,9 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
             }
             if let Some(estimate) = issue.estimate {
                 println!("预估 {} 点", estimate);
+            }
+            if let Some(stage) = issue.stage {
+                println!("阶段 {stage}");
             }
             if let Some(sid) = issue.squad_id
                 && let Ok(squads) = ctx.squads()
@@ -1216,8 +1227,16 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 println!("（没有子任务）");
                 return Ok(());
             }
+            let mut current: Option<Option<i32>> = None;
             for child in &children {
-                println!("{}", issue_line(child, &lookup));
+                if current != Some(child.stage) {
+                    match child.stage {
+                        Some(stage) => println!("阶段 {stage}"),
+                        None => println!("未分阶段"),
+                    }
+                    current = Some(child.stage);
+                }
+                println!("  {}", issue_line(child, &lookup));
             }
             Ok(())
         }
@@ -3727,13 +3746,18 @@ fn cmd_usage(ctx: &Ctx, raw: &[String]) -> CliResult {
 // ---------------------------------------------------------------- 渲染与查找
 
 fn issue_line(issue: &Issue, lookup: &backend::Lookup) -> String {
+    let stage = issue
+        .stage
+        .map(|stage| format!("  阶段 {stage}"))
+        .unwrap_or_default();
     format!(
-        "{:<10} {:<8} {:<4} {:<40} {}",
+        "{:<10} {:<8} {:<4} {:<40} {}{}",
         lookup.issue_key(issue),
         lookup.state(issue.state_id),
         issue.priority.mark(),
         truncate(&issue.title, 40),
-        lookup.member(issue.assignee)
+        lookup.member(issue.assignee),
+        stage
     )
 }
 
@@ -3786,6 +3810,20 @@ fn parse_priority(s: &str) -> CliResult<IssuePriority> {
     })
 }
 
+fn parse_stage_flag(raw: &str) -> CliResult<Option<i32>> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "none" || raw == "-" {
+        return Ok(None);
+    }
+    let value: i64 = raw
+        .parse()
+        .map_err(|_| format!("阶段必须是正整数或 none：{raw}"))?;
+    if !(1..=i32::MAX as i64).contains(&value) {
+        return Err(format!("阶段必须是 1..2147483647 的整数：{raw}").into());
+    }
+    Ok(Some(value as i32))
+}
+
 fn parse_category(s: &str) -> Option<StateCategory> {
     Some(match s.to_lowercase().as_str() {
         "backlog" | "待办" => StateCategory::Backlog,
@@ -3835,10 +3873,10 @@ fn print_help() {
   ws rm <slug|编号>               删除非当前工作区（至少保留一个）
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
-  issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
+  issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
   issue ls [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--property 属性=值] [--sort board|priority|due|created|updated|property:<属性>] [--limit N] [--offset N]
   issue show <KEY>
-  issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none]
+  issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none] [--stage N|none]
   issue move <KEY> <列名|类别|状态id>
   issue assign <KEY> <名字|none>
   issue comment <KEY> <正文>

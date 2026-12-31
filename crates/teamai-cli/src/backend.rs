@@ -1269,6 +1269,13 @@ impl Ctx {
         }
     }
 
+    pub fn set_stage(&self, id: IssueId, stage: Option<i32>) -> CliResult<Issue> {
+        match self {
+            Self::Local(t) => Ok(t.set_stage(id, stage)?),
+            Self::Remote(r) => r.set_stage(id, stage),
+        }
+    }
+
     pub fn set_issue_project(
         &self,
         id: IssueId,

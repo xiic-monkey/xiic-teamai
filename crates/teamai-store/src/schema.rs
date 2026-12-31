@@ -530,3 +530,9 @@ CREATE INDEX idx_issue_properties_ws_pos
 
 ALTER TABLE issues ADD COLUMN properties TEXT NOT NULL DEFAULT '{}';
 "#;
+
+/// v16：子任务阶段 stage（1 起；NULL 表示未分组）。
+pub const V16: &str = r#"
+ALTER TABLE issues ADD COLUMN stage INTEGER CHECK (stage IS NULL OR stage >= 1);
+CREATE INDEX idx_issues_parent_stage ON issues(parent, stage);
+"#;

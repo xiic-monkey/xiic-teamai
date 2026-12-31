@@ -2069,6 +2069,74 @@ fn 任务创建支持完整字段() {
 }
 
 #[test]
+fn 任务阶段工具支持创建修改分组与隐式阻塞() {
+    let (_team, server) = fixture("issue-stage");
+    let parent = call(&server, "teamai_issue_create", json!({"title": "父任务"}));
+    assert_eq!(parent["isError"], false, "{}", text_of(&parent));
+    let stage1 = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "阶段一", "parent": "MAIN-1", "stage": 1}),
+    );
+    assert_eq!(stage1["isError"], false, "{}", text_of(&stage1));
+    let stage2 = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "阶段二", "parent": "MAIN-1", "stage": "2"}),
+    );
+    assert_eq!(stage2["isError"], false, "{}", text_of(&stage2));
+    let created: Value = serde_json::from_str(&text_of(&stage2)).unwrap();
+    assert_eq!(created["stage"], 2);
+
+    let bad = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "坏阶段", "parent": "MAIN-1", "stage": 0}),
+    );
+    assert_eq!(bad["isError"], true, "{}", text_of(&bad));
+
+    let blocked = call(&server, "teamai_issue_list", json!({"blocked": true}));
+    let blocked: Value = serde_json::from_str(&text_of(&blocked)).unwrap();
+    assert_eq!(blocked["count"], 1);
+    assert_eq!(blocked["issues"][0]["key"], "MAIN-3");
+    assert_eq!(blocked["issues"][0]["stage"], 2);
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-2"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["stage"], 1);
+
+    let subtasks = call(&server, "teamai_issue_subtasks", json!({"key": "MAIN-1"}));
+    let subtasks: Value = serde_json::from_str(&text_of(&subtasks)).unwrap();
+    assert_eq!(subtasks["count"], 2);
+    assert_eq!(subtasks["subtasks"][0]["stage"], 1);
+    assert_eq!(subtasks["subtasks"][1]["stage"], 2);
+
+    let updated = call(
+        &server,
+        "teamai_issue_update",
+        json!({"key": "MAIN-3", "stage": null}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert!(updated["stage"].is_null());
+
+    let updated = call(
+        &server,
+        "teamai_issue_update",
+        json!({"key": "MAIN-3", "stage": 3}),
+    );
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["stage"], 3);
+
+    let invalid = call(
+        &server,
+        "teamai_issue_update",
+        json!({"key": "MAIN-3", "stage": -2}),
+    );
+    assert_eq!(invalid["isError"], true, "{}", text_of(&invalid));
+}
+
+#[test]
 fn 运行时查看与探测工具() {
     let (_team, server) = fixture("runtime-tools");
     let listed = call(&server, "teamai_runtime_list", json!({}));

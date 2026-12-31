@@ -514,3 +514,74 @@ fn member_id_and_agent_id_are_distinct_types() {
     assert!(m.id.to_string().starts_with("mbr_"));
     assert!(a.id.to_string().starts_with("agt_"));
 }
+
+#[test]
+fn issue_stage_round_trips_and_blocks_higher_stages() {
+    let store = Store::open_in_memory().unwrap();
+    let (ws, states) = seed(&store);
+    let todo = states[1].id;
+    let done = states
+        .iter()
+        .find(|s| s.category == StateCategory::Done)
+        .unwrap()
+        .id;
+
+    let mut parent = Issue::new(ws.id, None, 0, "父任务", todo);
+    store.insert_issue(&mut parent).unwrap();
+    let mut stage1 = Issue::new(ws.id, None, 0, "阶段一", todo);
+    stage1.parent = Some(parent.id);
+    stage1.stage = Some(1);
+    let mut stage2 = Issue::new(ws.id, None, 0, "阶段二", todo);
+    stage2.parent = Some(parent.id);
+    stage2.stage = Some(2);
+    let mut loose = Issue::new(ws.id, None, 0, "未分阶段", todo);
+    loose.parent = Some(parent.id);
+    for issue in [&mut stage1, &mut stage2, &mut loose] {
+        store.insert_issue(issue).unwrap();
+    }
+    let mut top = Issue::new(ws.id, None, 0, "顶层任务", todo);
+    top.stage = Some(2);
+    store.insert_issue(&mut top).unwrap();
+
+    assert_eq!(store.get_issue(stage2.id).unwrap().unwrap().stage, Some(2));
+    // 同一父任务下按阶段升序，未分阶段排最后。
+    let children: Vec<IssueId> = store
+        .list_child_issues(parent.id)
+        .unwrap()
+        .into_iter()
+        .map(|issue| issue.id)
+        .collect();
+    assert_eq!(children, vec![stage1.id, stage2.id, loose.id]);
+
+    let blocked = store
+        .list_issues(
+            ws.id,
+            &IssueFilter {
+                blocked: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        blocked.iter().map(|issue| issue.id).collect::<Vec<_>>(),
+        vec![stage2.id],
+        "只有低阶段未完成的更高阶段子任务被隐式阻塞，顶层阶段值惰性"
+    );
+
+    stage1.state_id = done;
+    store.update_issue(&stage1).unwrap();
+    let blocked = store
+        .list_issues(
+            ws.id,
+            &IssueFilter {
+                blocked: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(blocked.is_empty());
+
+    stage2.stage = None;
+    store.update_issue(&stage2).unwrap();
+    assert_eq!(store.get_issue(stage2.id).unwrap().unwrap().stage, None);
+}

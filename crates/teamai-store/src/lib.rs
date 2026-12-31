@@ -180,6 +180,12 @@ impl Store {
             tx.pragma_update(None, "user_version", 15)?;
             tx.commit()?;
         }
+        if version < 16 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V16)?;
+            tx.pragma_update(None, "user_version", 16)?;
+            tx.commit()?;
+        }
         Ok(())
     }
 
