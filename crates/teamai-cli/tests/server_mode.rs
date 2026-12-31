@@ -382,6 +382,138 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
         &mut ids,
     );
     take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
+    take(
+        backend,
+        &["project", "doc-show", doc_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "project",
+            "doc-edit",
+            doc_id.as_str(),
+            "--body",
+            "前端只读 SQLite，桌面端通过 service 读写",
+            "--base-revision",
+            "2",
+            "--message",
+            "补充桌面端",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["project", "doc-history", doc_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["project", "doc-restore", doc_id.as_str(), "1"],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["project", "doc-comments", doc_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "project",
+            "doc-comment",
+            doc_id.as_str(),
+            "请确认这段约定 @我",
+            "--quote",
+            "前端只读 SQLite",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    let root_comment = pick_id(&runs.last().unwrap().output).unwrap_or_default();
+    take(
+        backend,
+        &[
+            "project",
+            "doc-comment",
+            doc_id.as_str(),
+            "已确认",
+            "--reply",
+            root_comment.as_str(),
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    let reply_comment = pick_id(&runs.last().unwrap().output).unwrap_or_default();
+    take(
+        backend,
+        &["project", "doc-comments", doc_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "project",
+            "doc-comment-edit",
+            doc_id.as_str(),
+            reply_comment.as_str(),
+            "已确认，按这个执行",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "project",
+            "doc-resolve",
+            doc_id.as_str(),
+            root_comment.as_str(),
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["project", "doc-comments", doc_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "project",
+            "doc-resolve",
+            doc_id.as_str(),
+            root_comment.as_str(),
+            "--reopen",
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &[
+            "project",
+            "doc-comment-rm",
+            doc_id.as_str(),
+            root_comment.as_str(),
+        ],
+        &mut runs,
+        &mut ids,
+    );
+    take(
+        backend,
+        &["project", "doc-comments", doc_id.as_str()],
+        &mut runs,
+        &mut ids,
+    );
     take(backend, &["project", "doc-rm", doc_id.as_str()], &mut runs, &mut ids);
     take(backend, &["project", "docs", "PJ"], &mut runs, &mut ids);
     take(backend, &["label", "new", "紧急", "--color", "#ff0000"], &mut runs, &mut ids);

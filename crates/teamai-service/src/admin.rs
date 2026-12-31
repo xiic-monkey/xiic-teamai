@@ -7,6 +7,7 @@
 use crate::{ServiceError, ServiceResult, Team};
 use teamai_core::agent::{Agent, AgentStatus, RuntimeApp};
 use teamai_core::automation::Autopilot;
+use teamai_core::doc::DocRevision;
 use teamai_core::ids::*;
 use teamai_core::issue::Issue;
 use teamai_core::org::{Skill, Squad};
@@ -175,20 +176,110 @@ impl Team {
         self.project(doc.project_id)?;
         doc.title = doc.title.trim().to_string();
         doc.body = doc.body.trim().to_string();
+        doc.revision = 1;
         doc.validate()?;
-        self.store().insert_project_doc(&doc)?;
+        let revision = DocRevision::new(&doc, Some(self.me().id), "创建");
+        self.store()
+            .insert_project_doc_versioned(&doc, &revision)?;
         Ok(doc)
     }
 
-    pub fn update_project_doc(&self, mut doc: ProjectDoc) -> ServiceResult<ProjectDoc> {
+    /// 保存文档并记录版本；`expected_revision` 是可选的乐观锁基准。
+    pub fn update_project_doc_checked(
+        &self,
+        doc: ProjectDoc,
+        expected_revision: Option<i64>,
+        message: Option<&str>,
+    ) -> ServiceResult<ProjectDoc> {
+        self.save_project_doc(
+            doc,
+            expected_revision,
+            message.unwrap_or("更新"),
+            Some(self.me().id),
+        )
+    }
+
+    pub fn update_project_doc(&self, doc: ProjectDoc) -> ServiceResult<ProjectDoc> {
+        self.update_project_doc_checked(doc, None, Some("更新"))
+    }
+
+    /// 文档版本列表，最新版本在前。
+    pub fn doc_revisions(
+        &self,
+        project_id: ProjectId,
+        doc_id: DocId,
+    ) -> ServiceResult<Vec<DocRevision>> {
+        let doc = self.project_doc(project_id, doc_id)?;
+        Ok(self.store().list_doc_revisions(doc.id)?)
+    }
+
+    /// 把文档恢复到指定历史版本；恢复本身也会生成一个新版本。
+    pub fn restore_project_doc_revision(
+        &self,
+        project_id: ProjectId,
+        doc_id: DocId,
+        revision: i64,
+    ) -> ServiceResult<ProjectDoc> {
+        let doc = self.project_doc(project_id, doc_id)?;
+        let target = self
+            .store()
+            .list_doc_revisions(doc.id)?
+            .into_iter()
+            .find(|rev| rev.revision == revision)
+            .ok_or_else(|| ServiceError::not_found("文档版本", revision))?;
+        if target.revision == doc.revision {
+            return Ok(doc);
+        }
+        let current_revision = doc.revision;
+        let mut restored = doc;
+        restored.title = target.title;
+        restored.body = target.body;
+        self.save_project_doc(
+            restored,
+            Some(current_revision),
+            &format!("回滚到 v{revision}"),
+            Some(self.me().id),
+        )
+    }
+
+    fn save_project_doc(
+        &self,
+        mut doc: ProjectDoc,
+        expected_revision: Option<i64>,
+        note: &str,
+        author: Option<MemberId>,
+    ) -> ServiceResult<ProjectDoc> {
         let existing = self.project_doc(doc.project_id, doc.id)?;
+        if let Some(expected) = expected_revision
+            && expected != existing.revision
+        {
+            return Err(ServiceError::Conflict(format!(
+                "文档已更新到 v{}，请刷新后重试",
+                existing.revision
+            )));
+        }
         doc.title = doc.title.trim().to_string();
         doc.body = doc.body.trim().to_string();
+        doc.revision = existing.revision + 1;
         doc.validate()?;
         doc.project_id = existing.project_id;
         doc.created_at = existing.created_at;
         doc.updated_at = now();
-        self.store().update_project_doc(&doc)?;
+        doc.source = existing.source;
+        let note: String = note
+            .trim()
+            .chars()
+            .take(teamai_core::doc::MAX_DOC_REVISION_NOTE_CHARS)
+            .collect();
+        let revision = DocRevision::new(&doc, author, note);
+        if !self
+            .store()
+            .update_project_doc_versioned(&doc, existing.revision, &revision)?
+        {
+            return Err(ServiceError::Conflict(
+                "文档版本已变化，请刷新后重试".into(),
+            ));
+        }
         Ok(doc)
     }
 

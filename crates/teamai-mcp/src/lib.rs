@@ -158,6 +158,13 @@ impl McpServer {
             "teamai_project_doc_list" => self.project_doc_list(args),
             "teamai_project_doc_create" => self.project_doc_create(args),
             "teamai_project_doc_update" => self.project_doc_update(args),
+            "teamai_project_doc_history" => self.project_doc_history(args),
+            "teamai_project_doc_restore" => self.project_doc_restore(args),
+            "teamai_project_doc_comments" => self.project_doc_comments(args),
+            "teamai_project_doc_comment_add" => self.project_doc_comment_add(args),
+            "teamai_project_doc_comment_update" => self.project_doc_comment_update(args),
+            "teamai_project_doc_comment_delete" => self.project_doc_comment_delete(args),
+            "teamai_project_doc_comment_resolve" => self.project_doc_comment_resolve(args),
             "teamai_project_doc_delete" => self.project_doc_delete(args),
             "teamai_project_doc_sync" => self.project_doc_sync(args),
             "teamai_project_access_list" => self.project_access_list(args),
@@ -1868,6 +1875,7 @@ impl McpServer {
                     "id": d.id.to_string(),
                     "title": d.title,
                     "body": d.body,
+                    "revision": d.revision,
                     "source": serde_json::to_value(&d.source).unwrap_or(Value::Null),
                 })
             })
@@ -1903,6 +1911,7 @@ impl McpServer {
             "project": project.key,
             "id": doc.id.to_string(),
             "title": doc.title,
+            "revision": doc.revision,
         }))
     }
 
@@ -1918,14 +1927,215 @@ impl McpServer {
         if let Some(body) = args.get("body").and_then(Value::as_str) {
             doc.body = body.to_string();
         }
+        let base_revision = match args
+            .get("base_revision")
+            .or_else(|| args.get("expected_revision"))
+        {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(parse_positive_revision(value, "base_revision")?),
+        };
+        let message = args
+            .get("message")
+            .or_else(|| args.get("note"))
+            .and_then(Value::as_str);
         let doc = self
             .team
-            .update_project_doc(doc)
+            .update_project_doc_checked(doc, base_revision, message)
             .map_err(|e| e.to_string())?;
         Ok(json!({
             "id": doc.id.to_string(),
             "title": doc.title,
+            "revision": doc.revision,
             "updated": true,
+        }))
+    }
+
+    fn project_doc_history(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .or_else(|| args.get("doc"))
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（文档编号）")?;
+        let doc = self.find_project_doc(id)?;
+        let revisions = self
+            .team
+            .doc_revisions(doc.project_id, doc.id)
+            .map_err(|e| e.to_string())?;
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = revisions
+            .iter()
+            .map(|revision| {
+                json!({
+                    "revision": revision.revision,
+                    "title": revision.title,
+                    "body": revision.body,
+                    "author_id": revision.author.map(|id| id.to_string()),
+                    "author_name": revision.author.and_then(|id| {
+                        members.iter().find(|m| m.id == id).map(|m| m.name.clone())
+                    }),
+                    "note": revision.note,
+                    "created_at": revision.created_at,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "id": doc.id.to_string(),
+            "current_revision": doc.revision,
+            "count": rows.len(),
+            "revisions": rows,
+        }))
+    }
+
+    fn project_doc_restore(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .or_else(|| args.get("doc"))
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（文档编号）")?;
+        let revision = args
+            .get("revision")
+            .ok_or("必须给 revision（版本号）")?;
+        let revision = parse_positive_revision(revision, "revision")?;
+        let doc = self.find_project_doc(id)?;
+        let restored = self
+            .team
+            .restore_project_doc_revision(doc.project_id, doc.id, revision)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": restored.id.to_string(),
+            "title": restored.title,
+            "revision": restored.revision,
+            "restored_from": revision,
+        }))
+    }
+
+    fn project_doc_comments(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .or_else(|| args.get("doc"))
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（文档编号）")?;
+        let doc = self.find_project_doc(id)?;
+        let comments = self
+            .team
+            .doc_comments(doc.project_id, doc.id)
+            .map_err(|e| e.to_string())?;
+        let members = self.team.members().map_err(|e| e.to_string())?;
+        let rows: Vec<Value> = comments
+            .iter()
+            .map(|comment| {
+                json!({
+                    "id": comment.id.to_string(),
+                    "parent_id": comment.parent_id.map(|id| id.to_string()),
+                    "author_id": comment.author.map(|id| id.to_string()),
+                    "author_name": comment.author.and_then(|id| {
+                        members.iter().find(|m| m.id == id).map(|m| m.name.clone())
+                    }),
+                    "body": comment.body,
+                    "quote": comment.quote,
+                    "resolved": comment.resolved,
+                    "created_at": comment.created_at,
+                    "updated_at": comment.updated_at,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "id": doc.id.to_string(),
+            "title": doc.title,
+            "count": rows.len(),
+            "comments": rows,
+        }))
+    }
+
+    fn project_doc_comment_add(&self, args: &Value) -> Result<Value, String> {
+        let id = args
+            .get("id")
+            .or_else(|| args.get("doc"))
+            .and_then(Value::as_str)
+            .ok_or("必须给 id（文档编号）")?;
+        let body = args
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or("必须给 body")?;
+        let doc = self.find_project_doc(id)?;
+        let parent = match args
+            .get("parent_id")
+            .or_else(|| args.get("reply_to"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(raw) => Some(
+                raw.parse::<teamai_core::ids::DocCommentId>()
+                    .map_err(|_| format!("无法解析的评论编号：{raw}"))?,
+            ),
+            None => None,
+        };
+        let comment = self
+            .team
+            .add_doc_comment(
+                doc.project_id,
+                doc.id,
+                body,
+                args.get("quote").and_then(Value::as_str),
+                parent,
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": comment.id.to_string(),
+            "doc_id": doc.id.to_string(),
+            "parent_id": comment.parent_id.map(|id| id.to_string()),
+            "resolved": comment.resolved,
+        }))
+    }
+
+    fn project_doc_comment_update(&self, args: &Value) -> Result<Value, String> {
+        let (doc, comment_id) = self.comment_target_doc_and_id(args)?;
+        let body = args
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or("必须给 body")?;
+        let comment = self
+            .team
+            .update_doc_comment(doc.project_id, doc.id, comment_id, body)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": comment.id.to_string(),
+            "doc_id": doc.id.to_string(),
+            "body": comment.body,
+            "updated": true,
+        }))
+    }
+
+    fn project_doc_comment_delete(&self, args: &Value) -> Result<Value, String> {
+        let (doc, comment_id) = self.comment_target_doc_and_id(args)?;
+        self.team
+            .delete_doc_comment(doc.project_id, doc.id, comment_id)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": comment_id.to_string(),
+            "doc_id": doc.id.to_string(),
+            "deleted": true,
+        }))
+    }
+
+    fn project_doc_comment_resolve(&self, args: &Value) -> Result<Value, String> {
+        let (doc, comment_id) = self.comment_target_doc_and_id(args)?;
+        let resolved = match args.get("resolved").and_then(Value::as_bool) {
+            Some(resolved) => resolved,
+            None => !args
+                .get("reopen")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
+        let comment = self
+            .team
+            .set_doc_comment_resolved(doc.project_id, doc.id, comment_id, resolved)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({
+            "id": comment.id.to_string(),
+            "doc_id": doc.id.to_string(),
+            "resolved": comment.resolved,
         }))
     }
 
@@ -4884,6 +5094,56 @@ impl McpServer {
         Err(format!("找不到文档 {text}"))
     }
 
+    fn comment_target_doc_and_id(
+        &self,
+        args: &Value,
+    ) -> Result<
+        (
+            teamai_core::project::ProjectDoc,
+            teamai_core::ids::DocCommentId,
+        ),
+        String,
+    > {
+        let raw = args
+            .get("comment_id")
+            .or_else(|| args.get("comment"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+            .ok_or("必须给 comment_id（文档评论编号）")?;
+        let comment_id: teamai_core::ids::DocCommentId = raw
+            .parse()
+            .map_err(|_| format!("无法解析的文档评论编号：{raw}"))?;
+        if let Some(doc_text) = args
+            .get("id")
+            .or_else(|| args.get("doc"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return Ok((self.find_project_doc(doc_text)?, comment_id));
+        }
+        let projects = self.team.projects().map_err(|e| e.to_string())?;
+        for project in projects {
+            for doc in self
+                .team
+                .project_docs(project.id)
+                .map_err(|e| e.to_string())?
+            {
+                if self
+                    .team
+                    .doc_comments(doc.project_id, doc.id)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|comment| comment.id == comment_id)
+                {
+                    return Ok((doc, comment_id));
+                }
+            }
+        }
+        Err(format!("找不到文档评论 {comment_id}"))
+    }
+
     fn find_integration(
         &self,
         text: &str,
@@ -5092,6 +5352,23 @@ fn parse_stage_arg(value: &Value) -> Result<Option<i32>, String> {
         return Err("stage 必须是 1..2147483647 的整数".into());
     }
     Ok(Some(raw as i32))
+}
+
+fn parse_positive_revision(value: &Value, field: &str) -> Result<i64, String> {
+    let revision = match value {
+        Value::Number(number) => number
+            .as_i64()
+            .ok_or_else(|| format!("{field} 必须是正整数"))?,
+        Value::String(raw) => raw
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| format!("{field} 必须是正整数：{raw}"))?,
+        _ => return Err(format!("{field} 必须是正整数")),
+    };
+    if revision < 1 {
+        return Err(format!("{field} 必须从 1 开始"));
+    }
+    Ok(revision)
 }
 
 fn parse_category(text: &str) -> Option<StateCategory> {
@@ -6046,15 +6323,100 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_project_doc_update",
-            "description": "修改一篇项目文档；先 teamai_project_doc_list 拿 id。",
+            "description": "修改一篇项目文档并生成新版本；先 teamai_project_doc_list 拿 id。传 base_revision 可做乐观锁，版本已变化会被拒绝。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": {"type": "string", "description": "文档编号"},
                     "title": {"type": "string"},
-                    "body": {"type": "string"}
+                    "body": {"type": "string"},
+                    "base_revision": {"type": ["integer", "string"], "description": "保存前基于的版本号；可省略"},
+                    "message": {"type": "string", "description": "写入历史的版本说明，如「补充验收标准」"}
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_history",
+            "description": "查看项目文档的版本历史（最新在前），含作者、时间、版本说明与正文快照。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "文档编号"}},
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_restore",
+            "description": "把项目文档恢复到指定历史版本；恢复会生成一个新版本，不删除旧历史。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "文档编号"},
+                    "revision": {"type": ["integer", "string"], "description": "要恢复到的版本号"}
+                },
+                "required": ["id", "revision"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_comments",
+            "description": "列出项目文档上的讨论与回复。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "文档编号"}},
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_comment_add",
+            "description": "在项目文档上发起讨论或回复某个讨论。正文里 @成员名 会向成员收件箱发提及通知；回复只挂在根帖下。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "文档编号"},
+                    "body": {"type": "string", "description": "讨论正文"},
+                    "quote": {"type": "string", "description": "可选：引用文档片段（根帖有效）"},
+                    "parent_id": {"type": "string", "description": "可选：要回复的讨论根帖编号"}
+                },
+                "required": ["id", "body"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_comment_update",
+            "description": "修改自己的文档评论正文（管理员也可修改）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "可选：文档编号；省略时自动按评论查找文档"},
+                    "comment_id": {"type": "string", "description": "文档评论编号"},
+                    "body": {"type": "string"}
+                },
+                "required": ["comment_id", "body"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_comment_delete",
+            "description": "删除自己的文档评论（管理员也可删除）；删除讨论根帖会一并删除回复。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "可选：文档编号"},
+                    "comment_id": {"type": "string", "description": "文档评论编号"}
+                },
+                "required": ["comment_id"]
+            }
+        },
+        {
+            "name": "teamai_project_doc_comment_resolve",
+            "description": "解决或重新打开一个文档讨论根帖（回复不能单独解决）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "可选：文档编号"},
+                    "comment_id": {"type": "string", "description": "文档讨论根帖编号"},
+                    "resolved": {"type": "boolean", "description": "true 解决，false 重新打开；省略时默认解决"},
+                    "reopen": {"type": "boolean", "description": "为 true 时重新打开（resolved 未传时生效）"}
+                },
+                "required": ["comment_id"]
             }
         },
         {

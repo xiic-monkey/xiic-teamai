@@ -7,7 +7,7 @@ use teamai_core::project::{AccessLevel, Project, ProjectAccess, ProjectDoc, VcsP
 
 const PROJECT_COLS: &str =
     "id,workspace_id,name,key,description,repo_url,vcs,default_branch,created_at,updated_at";
-const DOC_COLS: &str = "id,project_id,title,body,created_at,updated_at,source";
+const DOC_COLS: &str = "id,project_id,title,body,created_at,updated_at,source,revision";
 
 impl Store {
     // ------------------------------------------------------------ 项目
@@ -81,8 +81,9 @@ impl Store {
 
     pub fn insert_project_doc(&self, d: &ProjectDoc) -> StoreResult<()> {
         self.db().execute(
-            "INSERT INTO project_docs (id,project_id,title,body,created_at,updated_at,source)
-             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO project_docs
+                (id,project_id,title,body,created_at,updated_at,source,revision)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 d.id.to_string(),
                 d.project_id.to_string(),
@@ -91,6 +92,7 @@ impl Store {
                 d.created_at,
                 d.updated_at,
                 enum_str(&d.source)?,
+                d.revision,
             ],
         )?;
         Ok(())
@@ -98,13 +100,16 @@ impl Store {
 
     pub fn update_project_doc(&self, d: &ProjectDoc) -> StoreResult<()> {
         self.db().execute(
-            "UPDATE project_docs SET title=?2, body=?3, updated_at=?4, source=?5 WHERE id=?1",
+            "UPDATE project_docs
+             SET title=?2, body=?3, updated_at=?4, source=?5, revision=?6
+             WHERE id=?1",
             params![
                 d.id.to_string(),
                 d.title,
                 d.body,
                 d.updated_at,
                 enum_str(&d.source)?,
+                d.revision,
             ],
         )?;
         Ok(())
@@ -197,5 +202,6 @@ fn row_to_doc(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectDoc> {
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
         source: parse_enum(&row.get::<_, String>(6)?, 6)?,
+        revision: row.get(7)?,
     })
 }

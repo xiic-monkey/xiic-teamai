@@ -126,6 +126,13 @@ fn 工具清单覆盖读写与排障() {
         "teamai_project_doc_list",
         "teamai_project_doc_create",
         "teamai_project_doc_update",
+        "teamai_project_doc_history",
+        "teamai_project_doc_restore",
+        "teamai_project_doc_comments",
+        "teamai_project_doc_comment_add",
+        "teamai_project_doc_comment_update",
+        "teamai_project_doc_comment_delete",
+        "teamai_project_doc_comment_resolve",
         "teamai_project_doc_delete",
         "teamai_project_doc_sync",
         "teamai_run_logs",
@@ -538,6 +545,110 @@ fn 项目文档工具能增删改查() {
     )))
     .unwrap();
     assert_eq!(listed["count"], 0);
+}
+
+#[test]
+fn 文档协同工具支持版本历史回滚与讨论() {
+    let (_team, server) = fixture("doc-collab");
+    let created = call(
+        &server,
+        "teamai_project_doc_create",
+        json!({"project": "MAIN", "title": "发布规范", "body": "v1 正文"}),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["revision"], 1);
+
+    let updated = call(
+        &server,
+        "teamai_project_doc_update",
+        json!({"id": id, "body": "v2 正文", "base_revision": 1, "message": "补充步骤"}),
+    );
+    assert_eq!(updated["isError"], false, "{}", text_of(&updated));
+    let updated: Value = serde_json::from_str(&text_of(&updated)).unwrap();
+    assert_eq!(updated["revision"], 2);
+    let stale = call(
+        &server,
+        "teamai_project_doc_update",
+        json!({"id": id, "body": "基于旧版本", "base_revision": 1}),
+    );
+    assert_eq!(stale["isError"], true, "旧版本保存应触发冲突");
+    assert!(text_of(&stale).contains("文档已更新"), "{}", text_of(&stale));
+
+    let history = call(&server, "teamai_project_doc_history", json!({"id": id}));
+    assert_eq!(history["isError"], false, "{}", text_of(&history));
+    let history: Value = serde_json::from_str(&text_of(&history)).unwrap();
+    assert_eq!(history["count"], 2);
+    assert_eq!(history["current_revision"], 2);
+    assert_eq!(history["revisions"][0]["note"], "补充步骤");
+
+    let restored = call(
+        &server,
+        "teamai_project_doc_restore",
+        json!({"id": id, "revision": 1}),
+    );
+    assert_eq!(restored["isError"], false, "{}", text_of(&restored));
+    let restored: Value = serde_json::from_str(&text_of(&restored)).unwrap();
+    assert_eq!(restored["revision"], 3);
+    assert_eq!(restored["restored_from"], 1);
+
+    let root = call(
+        &server,
+        "teamai_project_doc_comment_add",
+        json!({"id": id, "body": "请确认发布前是否跑全量测试", "quote": "先跑测试"}),
+    );
+    assert_eq!(root["isError"], false, "{}", text_of(&root));
+    let root: Value = serde_json::from_str(&text_of(&root)).unwrap();
+    let root_id = root["id"].as_str().unwrap().to_string();
+    let reply = call(
+        &server,
+        "teamai_project_doc_comment_add",
+        json!({"id": id, "body": "需要全量测试", "parent_id": root_id}),
+    );
+    assert_eq!(reply["isError"], false, "{}", text_of(&reply));
+    let reply: Value = serde_json::from_str(&text_of(&reply)).unwrap();
+    let reply_id = reply["id"].as_str().unwrap().to_string();
+    assert_eq!(reply["parent_id"], root_id);
+
+    let comments = call(&server, "teamai_project_doc_comments", json!({"id": id}));
+    let comments: Value = serde_json::from_str(&text_of(&comments)).unwrap();
+    assert_eq!(comments["count"], 2);
+    assert_eq!(comments["comments"][0]["quote"], "先跑测试");
+
+    let resolved = call(
+        &server,
+        "teamai_project_doc_comment_resolve",
+        json!({"id": id, "comment_id": root_id, "resolved": true}),
+    );
+    assert_eq!(resolved["isError"], false, "{}", text_of(&resolved));
+    assert_eq!(
+        serde_json::from_str::<Value>(&text_of(&resolved)).unwrap()["resolved"],
+        true
+    );
+    let blocked = call(
+        &server,
+        "teamai_project_doc_comment_add",
+        json!({"id": id, "body": "还能回复吗", "parent_id": root_id}),
+    );
+    assert_eq!(blocked["isError"], true, "已解决的讨论应拒绝新回复");
+
+    let edited = call(
+        &server,
+        "teamai_project_doc_comment_update",
+        json!({"comment_id": reply_id, "body": "需要全量测试与回归"}),
+    );
+    assert_eq!(edited["isError"], false, "{}", text_of(&edited));
+    let deleted = call(
+        &server,
+        "teamai_project_doc_comment_delete",
+        json!({"id": id, "comment_id": root_id}),
+    );
+    assert_eq!(deleted["isError"], false, "{}", text_of(&deleted));
+    let comments = call(&server, "teamai_project_doc_comments", json!({"id": id}));
+    let comments: Value = serde_json::from_str(&text_of(&comments)).unwrap();
+    assert_eq!(comments["count"], 0);
+    let _ = reply_id;
 }
 
 #[test]

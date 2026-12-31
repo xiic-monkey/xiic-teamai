@@ -4822,6 +4822,146 @@ async fn 项目文档同步接口从仓库导入() {
 }
 
 #[tokio::test]
+async fn 文档协同接口支持版本历史回滚与讨论() {
+    let s = start("doc-collab").await;
+    let project = s.team.projects().unwrap().into_iter().next().unwrap();
+    let wang = s
+        .team
+        .create_member("小王", Some("wang@example.com".into()), teamai_core::org::Role::Member)
+        .unwrap();
+    let doc_url = format!("/api/projects/{}/docs", project.id);
+    let res = s
+        .post(&doc_url)
+        .json(&json!({"title": "发布流程", "body": "1. 跑测试\n2. 发布"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let doc: Value = res.json().await.unwrap();
+    let did = doc["id"].as_str().unwrap().to_string();
+    assert_eq!(doc["revision"], 1);
+
+    let res = s
+        .patch(&format!("{doc_url}/{did}"))
+        .json(&json!({
+            "body": "1. 跑全量测试\n2. 发布",
+            "base_revision": 1,
+            "message": "补充全量测试"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let edited: Value = res.json().await.unwrap();
+    assert_eq!(edited["revision"], 2);
+    let res = s
+        .patch(&format!("{doc_url}/{did}"))
+        .json(&json!({"body": "旧草稿", "base_revision": 1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 409, "旧版本保存应返回冲突");
+
+    let revisions: Vec<Value> = s
+        .json_get(&format!("{doc_url}/{did}/revisions"))
+        .await;
+    assert_eq!(revisions.len(), 2);
+    assert_eq!(revisions[0]["revision"], 2);
+    assert_eq!(revisions[0]["note"], "补充全量测试");
+    let res = s
+        .post(&format!("{doc_url}/{did}/revisions/1/restore"))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let restored: Value = res.json().await.unwrap();
+    assert_eq!(restored["revision"], 3);
+    assert_eq!(restored["body"], "1. 跑测试\n2. 发布");
+
+    let comments_url = format!("{doc_url}/{did}/comments");
+    let res = s
+        .post(&comments_url)
+        .json(&json!({"body": "@小王 请确认发布步骤", "quote": "跑全量测试"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let root: Value = res.json().await.unwrap();
+    let root_id = root["id"].as_str().unwrap().to_string();
+    assert_eq!(root["quote"], "跑全量测试");
+    let inbox = s.team.inbox_for(&wang, true, 20).unwrap();
+    assert!(
+        inbox
+            .iter()
+            .any(|item| item.kind == teamai_core::collab::InboxKind::Mentioned
+                && item.title.contains("发布流程")),
+        "被提及成员应收到文档通知，实际：{inbox:?}"
+    );
+
+    let res = s
+        .post(&comments_url)
+        .json(&json!({"body": "确认需要全量测试", "parent_id": root_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let reply: Value = res.json().await.unwrap();
+    let reply_id = reply["id"].as_str().unwrap().to_string();
+    assert_eq!(reply["parent_id"], root_id);
+    let comments: Vec<Value> = s.json_get(&comments_url).await;
+    assert_eq!(comments.len(), 2);
+
+    let comment_url = format!("{comments_url}/{root_id}");
+    let res = s
+        .patch(&comment_url)
+        .json(&json!({"resolved": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["resolved"], true);
+    let res = s
+        .post(&comments_url)
+        .json(&json!({"body": "已解决后还能回复吗", "parent_id": root_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "已解决讨论应拒绝新回复");
+
+    let res = s
+        .patch(&comment_url)
+        .json(&json!({"resolved": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.json::<Value>().await.unwrap()["resolved"], false);
+    let reply_url = format!("{comments_url}/{reply_id}");
+    let res = s
+        .patch(&reply_url)
+        .json(&json!({"body": "确认需要全量测试与回归"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["body"],
+        "确认需要全量测试与回归"
+    );
+    let res = s
+        .client
+        .delete(format!("{}{comment_url}", s.base))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 204, "删除讨论根帖应成功");
+    let comments: Vec<Value> = s.json_get(&comments_url).await;
+    assert!(comments.is_empty(), "删除根帖应级联清理回复");
+}
+
+#[tokio::test]
 async fn webhook渠道推送与事件通知() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let hook = axum::Router::new().route(

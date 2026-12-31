@@ -4172,10 +4172,10 @@ impl Workbench {
                                             this.remove_relation_ui(from, to, kind, cx);
                                         })),
                                     ),
-                            );
-                        }
+                        );
                     }
                 }
+            }
                 if !self.blockers.is_empty() {
                     let blockers: Vec<(teamai_core::ids::IssueId, String)> = self
                         .blockers
@@ -4707,6 +4707,421 @@ impl Workbench {
                 deliverable_block.child(div().flex().flex_col().children(deliverable_rows));
         }
         col.child(deliverable_block).into_any_element()
+    }
+
+    /// 设置页文档列表下方的协同面板：正文预览、版本历史与讨论。
+    fn render_doc_collab_panel(
+        &mut self,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let Some(doc) = self.doc_panel_current() else {
+            return div().into_any_element();
+        };
+        let doc_id = doc.id;
+        let doc_title = doc.title.clone();
+        let doc_revision = doc.revision;
+        let source_label = match doc.source {
+            DocSource::Repo => "仓库同步",
+            DocSource::Local => "本地",
+        };
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_3))
+            .mt(px(ui::SP_4))
+            .p(px(ui::SP_4))
+            .rounded(px(ui::RADIUS_LG))
+            .border_1()
+            .border_color(p.line)
+            .bg(p.panel);
+
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(ui::SP_2))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child(format!("文档协同 · {doc_title}")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child(format!("v{doc_revision} · {source_label}")),
+                        ),
+                )
+                .child(
+                    Button::new(ElementId::from(format!("doc-edit-{}", doc_id)))
+                        .compact()
+                        .label("编辑")
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.open_manage(ManageKind::Doc, Some(doc_id.to_string()), cx);
+                        })),
+                )
+                .child(
+                    Button::new("doc-panel-close")
+                        .compact()
+                        .label("收起")
+                        .on_click(cx.listener(|this, _e, _w, cx| this.close_doc_panel(cx))),
+                ),
+        );
+        panel = panel.child(
+            div()
+                .max_h(px(150.))
+                .overflow_y_scrollbar()
+                .p(px(ui::SP_3))
+                .rounded(px(8.))
+                .bg(p.panel_2)
+                .text_xs()
+                .line_height(px(18.))
+                .text_color(p.text_2)
+                .child(doc.body.clone()),
+        );
+
+        let revisions = self.doc_revisions.clone();
+        let mut history_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for revision in &revisions {
+            let author = revision
+                .author
+                .and_then(|id| self.member_name(id))
+                .unwrap_or_else(|| "系统".into());
+            let preview: String = revision
+                .body
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("")
+                .chars()
+                .take(60)
+                .collect();
+            let note = if revision.note.trim().is_empty() {
+                "更新"
+            } else {
+                revision.note.as_str()
+            };
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap(px(ui::SP_2))
+                .py(px(ui::SP_2))
+                .border_b_1()
+                .border_color(p.line_soft)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_2)
+                                .child(format!(
+                                    "v{} · {} · {} · {}",
+                                    revision.revision,
+                                    author,
+                                    teamai_core::time::format_datetime(revision.created_at),
+                                    note
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child(preview),
+                        ),
+                );
+            if revision.revision == doc_revision {
+                row = row.child(div().text_xs().text_color(p.ok).child("当前"));
+            } else {
+                let target = revision.revision;
+                row = row.child(
+                    Button::new(ElementId::from(format!(
+                        "doc-restore-{}-{target}",
+                        doc_id
+                    )))
+                    .compact()
+                    .label("恢复此版本")
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.restore_doc_revision_ui(target, cx);
+                    })),
+                );
+            }
+            history_rows.push(row.into_any_element());
+        }
+        let mut history_block = div()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_1))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(p.text_2)
+                    .child("版本历史"),
+            );
+        if history_rows.is_empty() {
+            history_block = history_block.child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("（还没有版本记录）"),
+            );
+        } else {
+            history_block =
+                history_block.child(div().flex().flex_col().children(history_rows));
+        }
+        panel = panel.child(history_block);
+
+        let comments = self.doc_comments.clone();
+        let roots: Vec<_> = comments
+            .iter()
+            .filter(|comment| comment.parent_id.is_none())
+            .cloned()
+            .collect();
+        let mut discussion_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+        for root in &roots {
+            let root_id = root.id;
+            let root_resolved = root.resolved;
+            let next_resolved = !root_resolved;
+            let root_author = root
+                .author
+                .and_then(|id| self.member_name(id))
+                .unwrap_or_else(|| "系统".into());
+            let mut root_box = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .py(px(ui::SP_3))
+                .border_b_1()
+                .border_color(p.line_soft)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child(root_author),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_3)
+                                .child(teamai_core::time::format_datetime(root.created_at)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if root.resolved { p.ok } else { p.warn })
+                                .child(if root.resolved { "已解决" } else { "开放" }),
+                        ),
+                );
+            if let Some(quote) = &root.quote {
+                root_box = root_box.child(
+                    div()
+                        .px(px(ui::SP_2))
+                        .border_l_2()
+                        .border_color(p.accent)
+                        .text_xs()
+                        .text_color(p.text_3)
+                        .child(format!("引用：{quote}")),
+                );
+            }
+            root_box = root_box
+                .child(
+                    div()
+                        .text_sm()
+                        .line_height(px(19.))
+                        .text_color(p.text_2)
+                        .child(root.body.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .child(
+                            Button::new(ElementId::from(format!("doc-reply-{}", root_id)))
+                                .compact()
+                                .label("回复")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.set_doc_reply_to(root_id, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(ElementId::from(format!("doc-resolve-{}", root_id)))
+                                .compact()
+                                .label(if root.resolved {
+                                    "重新打开"
+                                } else {
+                                    "解决"
+                                })
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.resolve_doc_comment_ui(root_id, next_resolved, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(ElementId::from(format!(
+                                "doc-comment-delete-{}",
+                                root_id
+                            )))
+                            .compact()
+                            .danger()
+                            .label("删除")
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.delete_doc_comment_ui(root_id, cx);
+                            })),
+                        ),
+                );
+            let replies: Vec<_> = comments
+                .iter()
+                .filter(|comment| comment.parent_id == Some(root_id))
+                .cloned()
+                .collect();
+            let mut reply_rows: Vec<gpui_kit::AnyElement> = Vec::new();
+            for reply in replies {
+                let reply_id = reply.id;
+                let author = reply
+                    .author
+                    .and_then(|id| self.member_name(id))
+                    .unwrap_or_else(|| "系统".into());
+                reply_rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(ui::SP_2))
+                        .ml(px(ui::SP_4))
+                        .py(px(2.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.text_2)
+                                .child(format!("↳ {author}：{}", reply.body)),
+                        )
+                        .child(
+                            Button::new(ElementId::from(format!(
+                                "doc-comment-delete-{}",
+                                reply_id
+                            )))
+                            .compact()
+                            .danger()
+                            .label("删除")
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.delete_doc_comment_ui(reply_id, cx);
+                            })),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if !reply_rows.is_empty() {
+                root_box = root_box.child(div().flex().flex_col().children(reply_rows));
+            }
+            discussion_rows.push(root_box.into_any_element());
+        }
+        let mut discussion_block = div()
+            .flex()
+            .flex_col()
+            .gap(px(ui::SP_1))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(p.text_2)
+                    .child("讨论"),
+            );
+        if discussion_rows.is_empty() {
+            discussion_block = discussion_block.child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_3)
+                    .child("（还没有讨论）"),
+            );
+        } else {
+            discussion_block =
+                discussion_block.child(div().flex().flex_col().children(discussion_rows));
+        }
+        panel = panel.child(discussion_block);
+
+        let mut composer = div().flex().flex_col().gap(px(ui::SP_2));
+        if let Some(reply) = self.doc_reply_to {
+            let target = comments
+                .iter()
+                .find(|comment| comment.id == reply)
+                .and_then(|comment| comment.author)
+                .and_then(|id| self.member_name(id))
+                .unwrap_or_else(|| "该讨论".into());
+            composer = composer.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(ui::SP_2))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child(format!("正在回复 {target}")),
+                    )
+                    .child(
+                        Button::new("doc-reply-cancel")
+                            .compact()
+                            .label("取消回复")
+                            .on_click(cx.listener(|this, _e, _w, cx| this.cancel_doc_reply(cx))),
+                    ),
+            );
+        } else if let Some(state) = self.doc_quote_input.clone() {
+            composer = composer.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_3)
+                            .child("引用片段（可选，仅新讨论）"),
+                    )
+                    .child(TextInput::new(&state).w_full()),
+            );
+        }
+        if let Some(state) = self.doc_comment_box.clone() {
+            composer = composer.child(Textarea::new(&state));
+        }
+        composer = composer.child(
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    Button::new("doc-comment-send")
+                        .compact()
+                        .primary()
+                        .label(if self.doc_reply_to.is_some() {
+                            "回复"
+                        } else {
+                            "发表讨论"
+                        })
+                        .on_click(cx.listener(|this, _e, w, cx| this.submit_doc_comment(w, cx))),
+                ),
+        );
+        panel.child(composer).into_any_element()
     }
 
     fn render_comment(
@@ -7556,6 +7971,9 @@ impl Workbench {
                             .into_any_element(),
                     );
                 }
+                if self.doc_panel.is_some() {
+                    blocks.push(self.render_doc_collab_panel(p, cx));
+                }
             }
             SettingsTab::Labels => {
                 blocks.push(self.manage_list(
@@ -8465,6 +8883,24 @@ impl Workbench {
                                     .into_any_element(),
                             );
                         }
+                    }
+                }
+                ManageKind::Doc => {
+                    if let Ok(doc_id) = id.parse::<teamai_core::ids::DocId>() {
+                        let active = self.doc_panel == Some(doc_id);
+                        extra.push(
+                            Button::new(ElementId::from(format!("doc-collab-{}", id)))
+                                .compact()
+                                .label(if active { "收起" } else { "协同" })
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    if this.doc_panel == Some(doc_id) {
+                                        this.close_doc_panel(cx);
+                                    } else {
+                                        this.open_doc_panel(doc_id, cx);
+                                    }
+                                }))
+                                .into_any_element(),
+                        );
                     }
                 }
                 _ => {}

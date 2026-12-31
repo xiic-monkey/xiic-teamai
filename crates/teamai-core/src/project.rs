@@ -6,6 +6,9 @@ use crate::time::now_ms;
 use crate::workflow::WorkflowState;
 use serde::{Deserialize, Serialize};
 
+/// 单篇文档正文上限（字符数）。
+pub const MAX_DOC_BODY_CHARS: usize = 262_144;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VcsProvider {
@@ -114,6 +117,8 @@ pub struct ProjectDoc {
     pub project_id: ProjectId,
     pub title: String,
     pub body: String,
+    /// 当前版本号，从 1 开始；每次保存都会递增并留下历史快照。
+    pub revision: i64,
     pub created_at: i64,
     pub updated_at: i64,
     pub source: DocSource,
@@ -136,6 +141,7 @@ impl ProjectDoc {
             project_id,
             title: title.into(),
             body: body.into(),
+            revision: 1,
             created_at: now,
             updated_at: now,
             source: DocSource::Local,
@@ -148,6 +154,14 @@ impl ProjectDoc {
         }
         if self.body.trim().is_empty() {
             return Err(CoreError::invalid("文档正文不能为空"));
+        }
+        if self.body.chars().count() > MAX_DOC_BODY_CHARS {
+            return Err(CoreError::invalid(format!(
+                "文档正文最多 {MAX_DOC_BODY_CHARS} 字"
+            )));
+        }
+        if self.revision < 1 {
+            return Err(CoreError::invalid("文档版本号必须从 1 开始"));
         }
         Ok(())
     }

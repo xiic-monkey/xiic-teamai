@@ -992,6 +992,187 @@ fn 项目文档列表可按来源筛选(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn 文档协同面板支持讨论回滚与关闭刷新(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team.projects().unwrap().into_iter().next().expect("默认项目");
+    let doc = team
+        .create_project_doc(teamai_core::project::ProjectDoc::new(
+            project.id,
+            "发布流程",
+            "v1 正文",
+        ))
+        .unwrap();
+    let member = team
+        .create_member(
+            "小李",
+            Some("li@example.com".into()),
+            teamai_core::org::Role::Member,
+        )
+        .unwrap();
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, _cx| {
+            this.reload();
+            this.settings_tab = SettingsTab::Docs;
+        })
+    });
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.open_doc_panel(doc.id, cx)));
+    重画(&mut vcx);
+    let (面板文档, 历史数, 讨论数) = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (
+            this.doc_panel,
+            this.doc_revisions.len(),
+            this.doc_comments.len(),
+        )
+    });
+    assert_eq!(面板文档, Some(doc.id));
+    assert_eq!(历史数, 1, "新建文档应有一条初始版本");
+    assert!(讨论数 == 0, "新文档还没有讨论");
+
+    // 新开讨论：带引用并通过 @ 提及通知成员。
+    let (讨论框, 引用框) = vcx
+        .update(|_, cx| {
+            let this = wb.read(cx);
+            (
+                this.doc_comment_box.clone().expect("讨论输入框"),
+                this.doc_quote_input.clone().expect("引用输入框"),
+            )
+        });
+    vcx.update(|window, cx| {
+        讨论框.update(cx, |state, cx| {
+            state.set_value("请确认这段约定 @小李", window, cx);
+        });
+        引用框.update(cx, |state, cx| {
+            state.set_value("v1 正文", window, cx);
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| this.submit_doc_comment(window, cx));
+    });
+    重画(&mut vcx);
+
+    let 讨论 = team.doc_comments(project.id, doc.id).unwrap();
+    assert_eq!(讨论.len(), 1, "文档讨论应入库");
+    assert_eq!(讨论[0].quote.as_deref(), Some("v1 正文"));
+    let root = 讨论[0].clone();
+    let 收件箱 = team.inbox_for(&member, true, 20).unwrap();
+    assert!(
+        收件箱
+            .iter()
+            .any(|item| item.kind == teamai_core::collab::InboxKind::Mentioned
+                && item.title.contains("发布流程")),
+        "被 @ 成员应收到收件箱通知，实际：{收件箱:?}"
+    );
+    let (面板讨论数, 评论框内容) = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (
+            this.doc_comments.len(),
+            this.doc_comment_box
+                .as_ref()
+                .map(|state| state.read(cx).value().to_string())
+                .unwrap_or_default(),
+        )
+    });
+    assert_eq!(面板讨论数, 1, "面板应刷新出这条讨论");
+    assert!(评论框内容.is_empty(), "发表后应清空评论框");
+
+    // 回复根帖。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.set_doc_reply_to(root.id, cx));
+    });
+    let 回复框 = vcx
+        .update(|_, cx| wb.read(cx).doc_comment_box.clone().expect("讨论输入框"));
+    vcx.update(|window, cx| {
+        回复框.update(cx, |state, cx| {
+            state.set_value("需要，含回归测试", window, cx);
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| this.submit_doc_comment(window, cx));
+    });
+    重画(&mut vcx);
+    let 讨论 = team.doc_comments(project.id, doc.id).unwrap();
+    assert_eq!(讨论.len(), 2, "回复应入库");
+    let reply = 讨论
+        .iter()
+        .find(|comment| comment.parent_id == Some(root.id))
+        .expect("应有一条回复");
+    assert_eq!(reply.body, "需要，含回归测试");
+    let 已结束回复 = vcx.update(|_, cx| wb.read(cx).doc_reply_to.is_none());
+    assert!(已结束回复, "发表回复后应退出回复状态");
+
+    // 解决、重新打开与重画。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.resolve_doc_comment_ui(root.id, true, cx);
+        });
+    });
+    assert!(team.doc_comments(project.id, doc.id).unwrap()[0].resolved);
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.resolve_doc_comment_ui(root.id, false, cx);
+        });
+    });
+    assert!(!team.doc_comments(project.id, doc.id).unwrap()[0].resolved);
+    重画(&mut vcx);
+
+    // 文档更新到 v2 后可从面板回滚到 v1，回滚会生成新的 v3。
+    let mut current = team.project_doc(project.id, doc.id).unwrap();
+    current.body = "v2 正文".into();
+    let updated = team
+        .update_project_doc_checked(current, Some(1), Some("补充内容"))
+        .unwrap();
+    assert_eq!(updated.revision, 2);
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    重画(&mut vcx);
+    let 历史 = vcx.update(|_, cx| wb.read(cx).doc_revisions.clone());
+    assert_eq!(历史.len(), 2, "面板应显示两个版本");
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.restore_doc_revision_ui(1, cx));
+    });
+    重画(&mut vcx);
+    let 回滚后 = team.project_doc(project.id, doc.id).unwrap();
+    assert_eq!(回滚后.revision, 3);
+    assert_eq!(回滚后.body, "v1 正文");
+    let 历史 = vcx.update(|_, cx| wb.read(cx).doc_revisions.clone());
+    assert_eq!(历史.len(), 3, "回滚应追加一条版本记录");
+    assert_eq!(历史[0].revision, 3);
+
+    // 删除根帖会连带清理回复。
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.delete_doc_comment_ui(root.id, cx);
+        });
+    });
+    重画(&mut vcx);
+    assert!(team.doc_comments(project.id, doc.id).unwrap().is_empty());
+    let 面板讨论数 = vcx.update(|_, cx| wb.read(cx).doc_comments.len());
+    assert_eq!(面板讨论数, 0);
+
+    // 关闭面板清空状态；文档被移除后 reload 也应自动收起面板。
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.close_doc_panel(cx)));
+    let (面板, 历史, 讨论) = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (this.doc_panel, this.doc_revisions.len(), this.doc_comments.len())
+    });
+    assert!(面板.is_none() && 历史 == 0 && 讨论 == 0);
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| wb.update(cx, |this, cx| this.open_doc_panel(doc.id, cx)));
+    重画(&mut vcx);
+    team.delete_project_doc(project.id, doc.id).unwrap();
+    vcx.update(|_, cx| wb.update(cx, |this, _cx| this.reload()));
+    let 面板 = vcx.update(|_, cx| wb.read(cx).doc_panel);
+    assert!(面板.is_none(), "文档删除后协同面板应收起");
+    重画(&mut vcx);
+}
+
+#[gpui_kit::test]
 fn 技能列表可按来源筛选(cx: &mut TestAppContext) {
     let (team, wb, mut vcx, _rt) = 起工作台(cx);
     team.create_skill(teamai_core::org::Skill::new(

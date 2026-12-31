@@ -33,7 +33,7 @@ pub mod workflows;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use serde::Deserialize;
 
 use crate::auth;
@@ -103,6 +103,22 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/projects/{id}/docs/{doc}",
             get(docs::get).patch(docs::update).delete(docs::delete),
+        )
+        .route(
+            "/projects/{id}/docs/{doc}/revisions",
+            get(docs::revisions),
+        )
+        .route(
+            "/projects/{id}/docs/{doc}/revisions/{revision}/restore",
+            post(docs::restore),
+        )
+        .route(
+            "/projects/{id}/docs/{doc}/comments",
+            get(docs::comments).post(docs::add_comment),
+        )
+        .route(
+            "/projects/{id}/docs/{doc}/comments/{comment}",
+            patch(docs::update_comment).delete(docs::delete_comment),
         )
         .route("/projects/{id}/docs/sync", post(docs::sync))
         .route(

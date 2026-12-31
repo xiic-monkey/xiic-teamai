@@ -39,6 +39,7 @@ mod chat;
 mod detect;
 mod dingtalk;
 mod dispatch;
+mod doc_collab;
 mod doc_sync;
 mod feishu;
 mod integration;

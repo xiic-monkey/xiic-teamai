@@ -20,6 +20,7 @@ pub mod agent;
 pub mod attachment;
 pub mod automation;
 pub mod collab;
+pub mod doc;
 pub mod error;
 pub mod event;
 pub mod exec;
@@ -52,6 +53,10 @@ pub use attachment::{
 };
 pub use automation::{Autopilot, ChatMessage, ChatThread, TriggerKind};
 pub use collab::{InboxItem, InboxKind};
+pub use doc::{
+    DocComment, DocRevision, MAX_DOC_COMMENT_CHARS, MAX_DOC_QUOTE_CHARS,
+    MAX_DOC_REVISION_NOTE_CHARS,
+};
 pub use exec::{Review, ReviewVerdict, Run, RunLogEntry, RunLogKind, RunStatus, ToolCallRecord};
 pub use integration::{Channel, ChannelKind, Integration, IntegrationKind, PullRequest};
 pub use issue::{
@@ -67,7 +72,7 @@ pub use issue_view::{
     builtin_issue_views,
 };
 pub use org::{Invitation, Member, MemberKind, Role, Skill, SkillContext, Squad, Workspace};
-pub use project::{Project, ProjectDoc, ProjectWorkflow, VcsProvider};
+pub use project::{Project, ProjectDoc, ProjectWorkflow, VcsProvider, MAX_DOC_BODY_CHARS};
 pub use property::{
     IssueProperty, PropertyConfig, PropertyFilter, PropertyFilterOp, PropertyFilterValue,
     PropertyOption, PropertyType,

@@ -2967,7 +2967,7 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
         "doc-edit" => {
             let id = args
                 .pos(0)
-                .ok_or("用法：teamai project doc-edit <文档id> [--title 标题] [--body 正文]")?;
+                .ok_or("用法：teamai project doc-edit <文档id> [--title 标题] [--body 正文] [--base-revision 版本] [--message 说明]")?;
             let id: teamai_core::ids::DocId = id
                 .parse()
                 .map_err(|_| format!("无法解析的文档编号：{id}"))?;
@@ -2978,8 +2978,236 @@ fn cmd_project(ctx: &Ctx, raw: &[String]) -> CliResult {
             if let Some(body) = args.opt("--body") {
                 doc.body = body;
             }
-            let doc = ctx.update_project_doc(doc)?;
-            println!("已更新：{}  {}", doc.id, doc.title);
+            let base_revision = match args.opt("--base-revision") {
+                Some(raw) => Some(
+                    raw.parse::<i64>()
+                        .map_err(|_| format!("基准版本必须是正整数：{raw}"))?,
+                ),
+                None => None,
+            };
+            let message = args.opt("--message");
+            let doc = ctx.update_project_doc(doc, base_revision, message.as_deref())?;
+            println!("已更新：{}  {}  v{}", doc.id, doc.title, doc.revision);
+            Ok(())
+        }
+        "doc-show" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-show <文档id>")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let doc = ctx.find_project_doc(id)?;
+            println!(
+                "{}  {}  v{}  {}",
+                doc.id,
+                doc.title,
+                doc.revision,
+                match doc.source {
+                    teamai_core::project::DocSource::Repo => "仓库同步",
+                    teamai_core::project::DocSource::Local => "本地",
+                }
+            );
+            println!("更新 {}", teamai_core::time::format_datetime(doc.updated_at));
+            println!();
+            print!("{}", doc.body.trim());
+            println!();
+            Ok(())
+        }
+        "doc-history" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-history <文档id>")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let doc = ctx.find_project_doc(id)?;
+            let revisions = ctx.project_doc_revisions(&doc)?;
+            let members = ctx.members()?;
+            if revisions.is_empty() {
+                println!("（这个文档还没有版本历史）");
+            } else {
+                println!("版本历史（{} 个版本）", revisions.len());
+                for revision in revisions {
+                    let author = revision
+                        .author
+                        .and_then(|id| members.iter().find(|m| m.id == id))
+                        .map(|m| m.name.clone())
+                        .unwrap_or_else(|| "系统".into());
+                    println!(
+                        "  v{}  {}  {}  {}",
+                        revision.revision,
+                        author,
+                        teamai_core::time::format_datetime(revision.created_at),
+                        if revision.note.is_empty() {
+                            "-"
+                        } else {
+                            revision.note.as_str()
+                        }
+                    );
+                    for line in revision.body.lines().take(2) {
+                        if !line.trim().is_empty() {
+                            println!("    {}", truncate(line, 100));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        "doc-restore" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-restore <文档id> <版本号>")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let raw = args.pos(1).ok_or("缺少版本号")?;
+            let revision: i64 = raw
+                .parse()
+                .map_err(|_| format!("版本号必须是正整数：{raw}"))?;
+            let doc = ctx.find_project_doc(id)?;
+            let restored = ctx.restore_project_doc(&doc, revision)?;
+            println!(
+                "已回滚到 v{}，当前 v{}  {}",
+                revision, restored.revision, restored.title
+            );
+            Ok(())
+        }
+        "doc-comments" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-comments <文档id>")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let doc = ctx.find_project_doc(id)?;
+            let comments = ctx.doc_comments(&doc)?;
+            let members = ctx.members()?;
+            if comments.is_empty() {
+                println!("（这个文档还没有讨论）");
+            } else {
+                println!("文档讨论（{} 条）", comments.len());
+                for root in comments.iter().filter(|c| c.parent_id.is_none()) {
+                    let author = root
+                        .author
+                        .and_then(|id| members.iter().find(|m| m.id == id))
+                        .map(|m| m.name.clone())
+                        .unwrap_or_else(|| "系统".into());
+                    println!(
+                        "  [{}] {}  {}  {}",
+                        if root.resolved { "已解决" } else { "开放" },
+                        root.id,
+                        author,
+                        teamai_core::time::format_datetime(root.created_at)
+                    );
+                    if let Some(quote) = &root.quote {
+                        println!("    引用：{}", truncate(quote, 120));
+                    }
+                    println!("    {}", root.body);
+                    for reply in comments
+                        .iter()
+                        .filter(|reply| reply.parent_id == Some(root.id))
+                    {
+                        let author = reply
+                            .author
+                            .and_then(|id| members.iter().find(|m| m.id == id))
+                            .map(|m| m.name.clone())
+                            .unwrap_or_else(|| "系统".into());
+                        println!("    ↳ {}  {}  {}", reply.id, author, reply.body);
+                    }
+                }
+            }
+            Ok(())
+        }
+        "doc-comment" => {
+            let id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-comment <文档id> <正文> [--quote 引用] [--reply 评论id]")?;
+            let body = args.pos(1).ok_or("缺少讨论正文")?;
+            let id: teamai_core::ids::DocId = id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{id}"))?;
+            let parent = match args.opt("--reply") {
+                Some(raw) => Some(
+                    raw.parse::<teamai_core::ids::DocCommentId>()
+                        .map_err(|_| format!("无法解析的评论编号：{raw}"))?,
+                ),
+                None => None,
+            };
+            let doc = ctx.find_project_doc(id)?;
+            let comment = ctx.add_doc_comment(
+                &doc,
+                &body,
+                args.opt("--quote").as_deref(),
+                parent,
+            )?;
+            println!(
+                "已发表文档{} {}",
+                if comment.parent_id.is_some() {
+                    "回复"
+                } else {
+                    "评论"
+                },
+                comment.id
+            );
+            Ok(())
+        }
+        "doc-comment-edit" => {
+            let doc_id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-comment-edit <文档id> <评论id> <新正文>")?;
+            let comment_id = args.pos(1).ok_or("缺少评论编号")?;
+            let body = args.pos(2).ok_or("缺少评论正文")?;
+            let doc_id: teamai_core::ids::DocId = doc_id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{doc_id}"))?;
+            let comment_id: teamai_core::ids::DocCommentId = comment_id
+                .parse()
+                .map_err(|_| format!("无法解析的评论编号：{comment_id}"))?;
+            let doc = ctx.find_project_doc(doc_id)?;
+            let updated = ctx.update_doc_comment(&doc, comment_id, &body)?;
+            println!("已更新文档评论 {}", updated.id);
+            Ok(())
+        }
+        "doc-comment-rm" => {
+            let doc_id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-comment-rm <文档id> <评论id>")?;
+            let comment_id = args.pos(1).ok_or("缺少评论编号")?;
+            let doc_id: teamai_core::ids::DocId = doc_id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{doc_id}"))?;
+            let comment_id: teamai_core::ids::DocCommentId = comment_id
+                .parse()
+                .map_err(|_| format!("无法解析的评论编号：{comment_id}"))?;
+            let doc = ctx.find_project_doc(doc_id)?;
+            ctx.delete_doc_comment(&doc, comment_id)?;
+            println!("已删除文档评论");
+            Ok(())
+        }
+        "doc-resolve" => {
+            let doc_id = args
+                .pos(0)
+                .ok_or("用法：teamai project doc-resolve <文档id> <评论id> [--reopen]")?;
+            let comment_id = args.pos(1).ok_or("缺少评论编号")?;
+            let doc_id: teamai_core::ids::DocId = doc_id
+                .parse()
+                .map_err(|_| format!("无法解析的文档编号：{doc_id}"))?;
+            let comment_id: teamai_core::ids::DocCommentId = comment_id
+                .parse()
+                .map_err(|_| format!("无法解析的评论编号：{comment_id}"))?;
+            let doc = ctx.find_project_doc(doc_id)?;
+            let resolved = !args.has("--reopen");
+            let comment = ctx.set_doc_comment_resolved(&doc, comment_id, resolved)?;
+            println!(
+                "文档讨论 {} {}",
+                comment.id,
+                if comment.resolved {
+                    "已解决"
+                } else {
+                    "已重新打开"
+                }
+            );
             Ok(())
         }
         "doc-rm" => {
@@ -4601,7 +4829,15 @@ fn print_help() {
   project ls
   project docs <项目> [--source local|repo]  列出项目文档，可按来源过滤
   project doc-new <项目> <标题> --body <正文>
-  project doc-edit <文档id> [--title 标题] [--body 正文]
+  project doc-show <文档id>
+  project doc-edit <文档id> [--title 标题] [--body 正文] [--base-revision 版本] [--message 说明]
+  project doc-history <文档id>
+  project doc-restore <文档id> <版本号>
+  project doc-comments <文档id>
+  project doc-comment <文档id> <正文> [--quote 引用] [--reply 评论id]
+  project doc-comment-edit <文档id> <评论id> <新正文>
+  project doc-comment-rm <文档id> <评论id>
+  project doc-resolve <文档id> <评论id> [--reopen]
   project doc-rm <文档id>
   project doc-sync <项目>            从仓库 .teamai/docs/*.md 同步项目文档
   project workflow <项目> [--states 状态1,状态2,...] [--reset]   查看/设置/重置项目工作流状态

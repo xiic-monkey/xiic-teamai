@@ -629,3 +629,39 @@ CREATE INDEX idx_attachments_issue ON attachments(issue_id, created_at);
 CREATE INDEX idx_attachments_comment ON attachments(comment_id, created_at);
 CREATE INDEX idx_attachments_workspace ON attachments(workspace_id);
 "#;
+
+/// v22：文档协同（版本历史快照 + 文档讨论/回复）。
+pub const V22: &str = r#"
+ALTER TABLE project_docs ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+
+CREATE TABLE doc_revisions (
+    doc_id    TEXT NOT NULL REFERENCES project_docs(id) ON DELETE CASCADE,
+    revision  INTEGER NOT NULL CHECK (revision >= 1),
+    title     TEXT NOT NULL,
+    body      TEXT NOT NULL,
+    author_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+    note      TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (doc_id, revision)
+);
+CREATE INDEX idx_doc_revisions_doc ON doc_revisions(doc_id, revision DESC);
+
+CREATE TABLE doc_comments (
+    id           TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    doc_id       TEXT NOT NULL REFERENCES project_docs(id) ON DELETE CASCADE,
+    parent_id    TEXT REFERENCES doc_comments(id) ON DELETE CASCADE,
+    author_id    TEXT REFERENCES members(id) ON DELETE SET NULL,
+    body         TEXT NOT NULL,
+    quote        TEXT,
+    resolved     INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_doc_comments_doc ON doc_comments(doc_id, created_at);
+CREATE INDEX idx_doc_comments_parent ON doc_comments(parent_id);
+
+INSERT INTO doc_revisions (doc_id, revision, title, body, author_id, note, created_at)
+SELECT id, revision, title, body, NULL, '', created_at FROM project_docs;
+"#;

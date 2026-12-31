@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
+use teamai_core::doc::DocRevision;
 use teamai_core::ids::ProjectId;
 use teamai_core::project::{DocSource, ProjectDoc};
 use teamai_core::time::now_ms;
@@ -82,13 +83,26 @@ impl Team {
                     continue;
                 }
                 doc.body = body;
+                doc.revision += 1;
                 doc.updated_at = now_ms();
-                self.store().update_project_doc(&doc)?;
+                let revision = DocRevision::new(&doc, None, "从仓库同步");
+                let expected = doc.revision - 1;
+                if !self
+                    .store()
+                    .update_project_doc_versioned(&doc, expected, &revision)?
+                {
+                    return Err(ServiceError::Conflict(format!(
+                        "文档「{}」在同步时被修改，请稍后重试",
+                        doc.title
+                    )));
+                }
                 report.updated += 1;
             } else {
                 let mut doc = ProjectDoc::new(project_id, title, body);
                 doc.source = DocSource::Repo;
-                self.store().insert_project_doc(&doc)?;
+                let revision = DocRevision::new(&doc, None, "从仓库同步");
+                self.store()
+                    .insert_project_doc_versioned(&doc, &revision)?;
                 report.created += 1;
             }
         }

@@ -22,6 +22,7 @@ mod attachment_repo;
 mod automation_repo;
 mod batch_repo;
 mod collab_repo;
+mod doc_collab_repo;
 mod exec_repo;
 mod integration_repo;
 mod issue_repo;
@@ -219,6 +220,12 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(schema::V21)?;
             tx.pragma_update(None, "user_version", 21)?;
+            tx.commit()?;
+        }
+        if version < 22 {
+            let tx = conn.transaction()?;
+            tx.execute_batch(schema::V22)?;
+            tx.pragma_update(None, "user_version", 22)?;
             tx.commit()?;
         }
         Ok(())

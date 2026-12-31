@@ -15,11 +15,13 @@ use teamai_core::agent::AgentStatus;
 use teamai_core::attachment::{Attachment, Deliverable};
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
+use teamai_core::doc::{DocComment, DocRevision};
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, AttachmentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
-    MemberId, ProjectId, PullRequestId, RunId, RuntimeId, SquadId, StateId,
+    AgentId, AttachmentId, BatchId, ChannelId, ChatThreadId, CommentId, DocCommentId,
+    InboxItemId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId, RuntimeId,
+    SquadId, StateId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
@@ -854,10 +856,90 @@ impl Ctx {
         }
     }
 
-    pub fn update_project_doc(&self, doc: ProjectDoc) -> CliResult<ProjectDoc> {
+    pub fn update_project_doc(
+        &self,
+        doc: ProjectDoc,
+        base_revision: Option<i64>,
+        message: Option<&str>,
+    ) -> CliResult<ProjectDoc> {
         match self {
-            Self::Local(t) => Ok(t.update_project_doc(doc)?),
-            Self::Remote(r) => r.update_project_doc(doc),
+            Self::Local(t) => Ok(t.update_project_doc_checked(doc, base_revision, message)?),
+            Self::Remote(r) => r.update_project_doc(doc, base_revision, message),
+        }
+    }
+
+    pub fn project_doc_revisions(&self, doc: &ProjectDoc) -> CliResult<Vec<DocRevision>> {
+        match self {
+            Self::Local(t) => Ok(t.doc_revisions(doc.project_id, doc.id)?),
+            Self::Remote(r) => r.project_doc_revisions(doc),
+        }
+    }
+
+    pub fn restore_project_doc(
+        &self,
+        doc: &ProjectDoc,
+        revision: i64,
+    ) -> CliResult<ProjectDoc> {
+        match self {
+            Self::Local(t) => {
+                Ok(t.restore_project_doc_revision(doc.project_id, doc.id, revision)?)
+            }
+            Self::Remote(r) => r.restore_project_doc(doc, revision),
+        }
+    }
+
+    pub fn doc_comments(&self, doc: &ProjectDoc) -> CliResult<Vec<DocComment>> {
+        match self {
+            Self::Local(t) => Ok(t.doc_comments(doc.project_id, doc.id)?),
+            Self::Remote(r) => r.doc_comments(doc),
+        }
+    }
+
+    pub fn add_doc_comment(
+        &self,
+        doc: &ProjectDoc,
+        body: &str,
+        quote: Option<&str>,
+        parent: Option<DocCommentId>,
+    ) -> CliResult<DocComment> {
+        match self {
+            Self::Local(t) => {
+                Ok(t.add_doc_comment(doc.project_id, doc.id, body, quote, parent)?)
+            }
+            Self::Remote(r) => r.add_doc_comment(doc, body, quote, parent),
+        }
+    }
+
+    pub fn update_doc_comment(
+        &self,
+        doc: &ProjectDoc,
+        id: DocCommentId,
+        body: &str,
+    ) -> CliResult<DocComment> {
+        match self {
+            Self::Local(t) => Ok(t.update_doc_comment(doc.project_id, doc.id, id, body)?),
+            Self::Remote(r) => r.update_doc_comment(doc, id, body),
+        }
+    }
+
+    pub fn delete_doc_comment(&self, doc: &ProjectDoc, id: DocCommentId) -> CliResult<()> {
+        match self {
+            Self::Local(t) => Ok(t.delete_doc_comment(doc.project_id, doc.id, id)?),
+            Self::Remote(r) => r.delete_doc_comment(doc, id),
+        }
+    }
+
+    pub fn set_doc_comment_resolved(
+        &self,
+        doc: &ProjectDoc,
+        id: DocCommentId,
+        resolved: bool,
+    ) -> CliResult<DocComment> {
+        match self {
+            Self::Local(t) => {
+                Ok(t.set_doc_comment_resolved(doc.project_id, doc.id, id, resolved)?)
+            }
+            Self::Remote(r) => r.set_doc_comment_resolved(doc, id, resolved),
         }
     }
 

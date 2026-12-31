@@ -21,10 +21,11 @@ use teamai_core::agent::{Agent, AgentStatus, Runtime};
 use teamai_core::attachment::{Attachment, Deliverable};
 use teamai_core::automation::{Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind};
 use teamai_core::ids::{
-    AgentId, AttachmentId, ChatThreadId, IssuePropertyId, LabelId, MemberId, ProjectId, SquadId,
-    StateId,
+    AgentId, AttachmentId, ChatThreadId, DocCommentId, DocId, IssuePropertyId, LabelId,
+    MemberId, ProjectId, SquadId, StateId,
 };
 use teamai_core::collab::InboxItem;
+use teamai_core::doc::{DocComment, DocRevision};
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, Run, RunLogEntry};
 use teamai_core::ids::IssueId;
@@ -532,6 +533,16 @@ pub struct Workbench {
     pub(crate) audit_kind: Option<String>,
     /// 设置页项目文档来源过滤；None/Some("all") 为全部。
     pub(crate) docs_source: Option<String>,
+    /// 设置页当前打开的文档协同面板。
+    pub(crate) doc_panel: Option<DocId>,
+    pub(crate) doc_revisions: Vec<DocRevision>,
+    pub(crate) doc_comments: Vec<DocComment>,
+    pub(crate) doc_comment_box: Option<Entity<TextareaState>>,
+    pub(crate) doc_quote_input: Option<Entity<InputState>>,
+    /// 当前正在回复的文档讨论根帖；为空表示新开讨论。
+    pub(crate) doc_reply_to: Option<DocCommentId>,
+    /// 打开编辑文档表单时的版本号，用于乐观锁保存。
+    pub(crate) doc_edit_base: Option<i64>,
     /// 设置页技能来源过滤；None/Some("all") 为全部。
     pub(crate) skills_source: Option<String>,
     pub(crate) skills_enabled: Option<bool>,
@@ -728,6 +739,13 @@ impl Workbench {
             audit_events: Vec::new(),
             audit_kind: None,
             docs_source: None,
+            doc_panel: None,
+            doc_revisions: Vec::new(),
+            doc_comments: Vec::new(),
+            doc_comment_box: None,
+            doc_quote_input: None,
+            doc_reply_to: None,
+            doc_edit_base: None,
             skills_source: None,
             skills_enabled: None,
             agents_enabled: None,
@@ -875,6 +893,7 @@ impl Workbench {
         }
 
         self.reload_detail();
+        self.reload_doc_panel();
     }
 
     /// 为侧栏的每个视图计算「总数 + 前几条任务」。视图最多 100 个且本地库，
@@ -1159,6 +1178,19 @@ impl Workbench {
             self.comment_attachment_path = Some(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("评论附件路径（可选，多个用逗号分隔）")
+            }));
+        }
+        if self.doc_comment_box.is_none() {
+            self.doc_comment_box = Some(cx.new(|cx| {
+                let mut state = TextareaState::new(window, cx)
+                    .placeholder("写文档讨论；写 @成员名 会通知到收件箱");
+                state.set_auto_grow(2, 5, cx);
+                state
+            }));
+        }
+        if self.doc_quote_input.is_none() {
+            self.doc_quote_input = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("引用片段（可选，仅新讨论）")
             }));
         }
     }
@@ -2488,6 +2520,191 @@ impl Workbench {
         cx.notify();
     }
 
+    // ------------------------------------------------------------ 文档协同
+
+    fn doc_panel_current(&self) -> Option<ProjectDoc> {
+        self.doc_panel
+            .and_then(|id| self.project_docs.iter().find(|doc| doc.id == id).cloned())
+    }
+
+    fn reload_doc_panel(&mut self) {
+        let Some(doc_id) = self.doc_panel else {
+            self.doc_revisions.clear();
+            self.doc_comments.clear();
+            return;
+        };
+        let Some(doc) = self
+            .project_docs
+            .iter()
+            .find(|doc| doc.id == doc_id)
+            .cloned()
+        else {
+            self.doc_panel = None;
+            self.doc_revisions.clear();
+            self.doc_comments.clear();
+            self.doc_reply_to = None;
+            return;
+        };
+        self.doc_revisions = self
+            .team
+            .doc_revisions(doc.project_id, doc.id)
+            .unwrap_or_default();
+        self.doc_comments = self
+            .team
+            .doc_comments(doc.project_id, doc.id)
+            .unwrap_or_default();
+        if let Some(reply) = self.doc_reply_to
+            && !self.doc_comments.iter().any(|comment| comment.id == reply)
+        {
+            self.doc_reply_to = None;
+        }
+    }
+
+    pub(crate) fn open_doc_panel(&mut self, id: DocId, cx: &mut Context<Self>) {
+        self.doc_panel = Some(id);
+        self.doc_reply_to = None;
+        self.doc_comment_box = None;
+        self.doc_quote_input = None;
+        self.reload_doc_panel();
+        cx.notify();
+    }
+
+    pub(crate) fn close_doc_panel(&mut self, cx: &mut Context<Self>) {
+        self.doc_panel = None;
+        self.doc_revisions.clear();
+        self.doc_comments.clear();
+        self.doc_reply_to = None;
+        self.doc_comment_box = None;
+        self.doc_quote_input = None;
+        cx.notify();
+    }
+
+    pub(crate) fn submit_doc_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc_panel_current() else {
+            self.say("先打开一个文档");
+            cx.notify();
+            return;
+        };
+        let body = Self::read_input(&self.doc_comment_box, cx, |s| s.value().to_string());
+        let body = body.trim().to_string();
+        if body.is_empty() {
+            self.say("文档评论不能为空");
+            cx.notify();
+            return;
+        }
+        let quote = if self.doc_reply_to.is_none() {
+            Self::read_input(&self.doc_quote_input, cx, |s| s.value().to_string())
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
+        let result = self.team.add_doc_comment(
+            doc.project_id,
+            doc.id,
+            body,
+            (!quote.is_empty()).then_some(quote.as_str()),
+            self.doc_reply_to,
+        );
+        match result {
+            Ok(comment) => {
+                self.say(format!("已发表文档评论 {}", comment.id));
+                self.doc_reply_to = None;
+                Self::clear_input(&self.doc_comment_box, window, cx, |s, w, cx| {
+                    s.set_value("", w, cx)
+                });
+                Self::clear_input(&self.doc_quote_input, window, cx, |s, w, cx| {
+                    s.set_value("", w, cx)
+                });
+                self.reload();
+            }
+            Err(e) => self.say(format!("发表文档评论失败：{e}")),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_doc_reply_to(&mut self, id: DocCommentId, cx: &mut Context<Self>) {
+        self.doc_reply_to = Some(id);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_doc_reply(&mut self, cx: &mut Context<Self>) {
+        self.doc_reply_to = None;
+        cx.notify();
+    }
+
+    pub(crate) fn resolve_doc_comment_ui(
+        &mut self,
+        id: DocCommentId,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc_panel_current() else {
+            self.say("先打开一个文档");
+            cx.notify();
+            return;
+        };
+        match self
+            .team
+            .set_doc_comment_resolved(doc.project_id, doc.id, id, resolved)
+        {
+            Ok(comment) => self.say(if comment.resolved {
+                format!("讨论 {} 已解决", comment.id)
+            } else {
+                format!("讨论 {} 已重新打开", comment.id)
+            }),
+            Err(e) => self.say(format!("更新讨论状态失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
+    pub(crate) fn delete_doc_comment_ui(&mut self, id: DocCommentId, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc_panel_current() else {
+            self.say("先打开一个文档");
+            cx.notify();
+            return;
+        };
+        match self
+            .team
+            .delete_doc_comment(doc.project_id, doc.id, id)
+        {
+            Ok(()) => {
+                if self.doc_reply_to == Some(id) {
+                    self.doc_reply_to = None;
+                }
+                self.say("已删除文档评论");
+            }
+            Err(e) => self.say(format!("删除文档评论失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
+    pub(crate) fn restore_doc_revision_ui(
+        &mut self,
+        revision: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc_panel_current() else {
+            self.say("先打开一个文档");
+            cx.notify();
+            return;
+        };
+        match self
+            .team
+            .restore_project_doc_revision(doc.project_id, doc.id, revision)
+        {
+            Ok(restored) => self.say(format!(
+                "已回滚到 v{}，当前 v{}",
+                revision, restored.revision
+            )),
+            Err(e) => self.say(format!("回滚失败：{e}")),
+        }
+        self.reload();
+        cx.notify();
+    }
+
     pub(crate) fn run_global_search(&mut self, cx: &mut Context<Self>) {
         let query = Self::read_input(&self.global_search_box, cx, |s| s.value().to_string());
         let query = query.trim().to_string();
@@ -3135,6 +3352,16 @@ impl Workbench {
         {
             priority = Some(i.priority);
         }
+        self.doc_edit_base = if kind == ManageKind::Doc {
+            target.as_deref().and_then(|id| {
+                self.project_docs
+                    .iter()
+                    .find(|doc| doc.id.to_string() == id)
+                    .map(|doc| doc.revision)
+            })
+        } else {
+            None
+        };
         self.manage = Some(ManageForm {
             kind,
             target,
@@ -3906,7 +4133,7 @@ impl Workbench {
                 doc.body = body.to_string();
                 let saved = self
                     .team
-                    .update_project_doc(doc)
+                    .update_project_doc_checked(doc, self.doc_edit_base, None)
                     .map_err(|e| format!("保存失败：{e}"))?;
                 Ok(format!("文档 {} 已更新", saved.title))
             }

@@ -15,11 +15,13 @@ use teamai_core::agent::Agent;
 use teamai_core::attachment::{Attachment, Deliverable};
 use teamai_core::automation::{ChatMessage, ChatThread};
 use teamai_core::collab::InboxItem;
+use teamai_core::doc::{DocComment, DocRevision};
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, ReviewVerdict, Run, RunLogEntry};
 use teamai_core::ids::{
-    AgentId, AttachmentId, BatchId, ChannelId, ChatThreadId, CommentId, InboxItemId, IntegrationId, IssueId,
-    MemberId, ProjectId, PullRequestId, RunId, RuntimeId, SquadId,
+    AgentId, AttachmentId, BatchId, ChannelId, ChatThreadId, CommentId, DocCommentId,
+    InboxItemId, IntegrationId, IssueId, MemberId, ProjectId, PullRequestId, RunId, RuntimeId,
+    SquadId,
 };
 use teamai_core::integration::{
     Channel, ChannelKind, Integration, IntegrationKind, PullRequest, PullRequestStatus,
@@ -963,13 +965,121 @@ impl Remote {
         ))
     }
 
-    pub fn update_project_doc(&self, doc: ProjectDoc) -> CliResult<ProjectDoc> {
+    pub fn update_project_doc(
+        &self,
+        doc: ProjectDoc,
+        base_revision: Option<i64>,
+        message: Option<&str>,
+    ) -> CliResult<ProjectDoc> {
+        let mut body = json!({ "title": doc.title, "body": doc.body });
+        if let Some(revision) = base_revision {
+            body["base_revision"] = json!(revision);
+        }
+        if let Some(message) = message {
+            body["message"] = json!(message);
+        }
         self.block(self.patch(
             &format!(
                 "/api/projects/{}/docs/{}",
                 doc.project_id, doc.id
             ),
-            json!({ "title": doc.title, "body": doc.body }),
+            body,
+        ))
+    }
+
+    pub fn project_doc_revisions(&self, doc: &ProjectDoc) -> CliResult<Vec<DocRevision>> {
+        self.block(self.get(&format!(
+            "/api/projects/{}/docs/{}/revisions",
+            doc.project_id, doc.id
+        )))
+    }
+
+    pub fn restore_project_doc(
+        &self,
+        doc: &ProjectDoc,
+        revision: i64,
+    ) -> CliResult<ProjectDoc> {
+        self.block(self.post(
+            &format!(
+                "/api/projects/{}/docs/{}/revisions/{revision}/restore",
+                doc.project_id, doc.id
+            ),
+            json!({}),
+        ))
+    }
+
+    pub fn doc_comments(&self, doc: &ProjectDoc) -> CliResult<Vec<DocComment>> {
+        self.block(self.get(&format!(
+            "/api/projects/{}/docs/{}/comments",
+            doc.project_id, doc.id
+        )))
+    }
+
+    pub fn add_doc_comment(
+        &self,
+        doc: &ProjectDoc,
+        body: &str,
+        quote: Option<&str>,
+        parent: Option<DocCommentId>,
+    ) -> CliResult<DocComment> {
+        let mut payload = json!({ "body": body });
+        if let Some(quote) = quote {
+            payload["quote"] = json!(quote);
+        }
+        if let Some(parent) = parent {
+            payload["parent_id"] = json!(parent.to_string());
+        }
+        self.block(self.post(
+            &format!(
+                "/api/projects/{}/docs/{}/comments",
+                doc.project_id, doc.id
+            ),
+            payload,
+        ))
+    }
+
+    pub fn update_doc_comment(
+        &self,
+        doc: &ProjectDoc,
+        id: DocCommentId,
+        body: &str,
+    ) -> CliResult<DocComment> {
+        self.block(self.patch(
+            &format!(
+                "/api/projects/{}/docs/{}/comments/{}",
+                doc.project_id, doc.id, id
+            ),
+            json!({ "body": body }),
+        ))
+    }
+
+    pub fn delete_doc_comment(&self, doc: &ProjectDoc, id: DocCommentId) -> CliResult<()> {
+        let fut = async {
+            let res = self
+                .auth(self.client.delete(self.url(&format!(
+                    "/api/projects/{}/docs/{}/comments/{}",
+                    doc.project_id, doc.id, id
+                ))))
+                .send()
+                .await?;
+            let _ = Self::text_of(res).await?;
+            Ok(())
+        };
+        self.block(fut)
+    }
+
+    pub fn set_doc_comment_resolved(
+        &self,
+        doc: &ProjectDoc,
+        id: DocCommentId,
+        resolved: bool,
+    ) -> CliResult<DocComment> {
+        self.block(self.patch(
+            &format!(
+                "/api/projects/{}/docs/{}/comments/{}",
+                doc.project_id, doc.id, id
+            ),
+            json!({ "resolved": resolved }),
         ))
     }
 
