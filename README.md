@@ -2,35 +2,74 @@
 
 用 **Rust + gpui-kit** 复刻 Multica 核心体验的团队协作工作台：把人类同事和 AI Agent 放进同一个工作区，任务像分给同事一样交给 Agent，Agent 自己领活、汇报进展、请求权限，跑完交回待评审，人拍板才算完成。
 
-## 功能概览
+<p align="center">
+  <img src="docs/images/board.png" alt="teamai 桌面端工作台：看板、任务详情与 Agent 实时运行日志" width="900">
+</p>
 
-| 能力 | 状态 |
+<p align="center"><sub>桌面端工作台：看板 · 任务详情 · Agent 运行日志 —— 人和 Agent 在同一个工作区里干活</sub></p>
+
+## 为什么是 teamai
+
+- **任务像分给同事一样交给 Agent。** 排队 → 认领 → 干活 → 交回待评审，人拍板才算完成；Agent 也会主动汇报进展、请求权限。
+- **Agent 的每一步都看得见。** 运行日志、工具调用、权限申请、token 与成本逐条可查，出问题能倒着追。
+- **一套能力，四种入口。** 桌面端、CLI、HTTP API、MCP stdio 行为一致，Agent 也能反过来用 MCP 操作任务。
+- **谁都能接进来。** 内置 31 个 Agent CLI 预设（Claude Code / Codex / Cursor / DeepSeek Harness …），任何 ACP 服务都能用 `TEAMAI_PROVIDER_*` 接上。
+- **自己托管。** `Dockerfile` + `docker-compose.yml` 一把起服务端，数据留在本地 SQLite。
+
+## 界面一览
+
+<table>
+<tr>
+  <td width="34%"><img src="docs/images/board.png" alt="任务看板"></td>
+  <td width="33%"><img src="docs/images/detail.png" alt="任务详情与评论"></td>
+  <td width="33%"><img src="docs/images/chat.png" alt="与 Agent 的私聊"></td>
+</tr>
+<tr>
+  <td align="center"><sub>看板：拖拽改状态、筛选、排序、保存视图</sub></td>
+  <td align="center"><sub>任务详情：评论里 @智能体 直接派活</sub></td>
+  <td align="center"><sub>1:1 私聊：消息直接触发 Agent 回复</sub></td>
+</tr>
+<tr>
+  <td><img src="docs/images/agents.png" alt="智能体与 Provider 目录"></td>
+  <td><img src="docs/images/cli.png" alt="命令行界面"></td>
+  <td><img src="docs/images/settings.png" alt="设置页"></td>
+</tr>
+<tr>
+  <td align="center"><sub>智能体：模型、Thinking、MCP 配置</sub></td>
+  <td align="center"><sub>CLI：本地与 <code>--server</code> 远程两套后端</sub></td>
+  <td align="center"><sub>设置：工作区、集成渠道、用量与审计</sub></td>
+</tr>
+</table>
+
+<sub>配图按 `crates/teamai-app` 的真实布局渲染（源码在 `docs/mockups/`）；发布前可用 `scripts/capture-screenshots.sh` 换成产品实拍图。</sub>
+
+| 能力 | 说明 |
 |---|---|
-| 工作区、成员、邀请、角色（owner / admin / member / viewer） | 支持多工作区创建、改名/改 slug、删除非当前工作区（HTTP `GET/POST /api/workspaces`、`PATCH/DELETE /api/workspaces/{id}`；CLI `workspace info/ls/new/edit/rm` 支持本机与 `--server`；MCP `teamai_workspace_create`/`update`/`delete`；桌面端设置页「新建工作区」「编辑工作区」「删除」二次确认；至少保留一个且当前工作区需先切换）（任务/智能体/项目/设置完全隔离）、不传 `--workspace` 时默认最早创建的工作区（新建或改名其他工作区不会静默抢占）；也可通过 `--workspace <slug\|编号>` 选择，以及桌面端设置页/MCP 进程内切换；HTTP 服务端可通过 `POST /api/workspaces/switch`（owner/admin）切换当前工作区，远程 CLI 可用 `workspace switch <slug\|编号>`；成员与邀请 CRUD、角色管理；成员列表支持按角色与类型过滤（HTTP `GET /api/members?role=owner|admin|member|viewer&kind=human|agent`、CLI `member ls --role/--kind`、MCP `teamai_member_list role/kind`）、拒绝重复邮箱与删除自己/最后一个所有者；支持为人类成员签发个人访问令牌（HTTP/CLI/MCP/桌面端设置页），HTTP 层按角色限制读/写/管理操作；支持按成员配置可运行的智能体白名单 |
-| 任务看板与状态机 | Todo / In Progress / In Review / Done 等默认列，拖拽移动，过滤、搜索、优先级、负责人、小队、截止日期、预估点数；桌面端任务卡片显示截止徽标并高亮逾期（Done/Cancelled 不计逾期），侧栏支持「逾期」「未指派」、项目/创建人/标签/优先级/状态列筛选（点「全部任务」清空）与列表排序（看板顺序/优先级/截止日期/最近创建/最近更新）；新建任务可选填截止日期/预估点数/父任务/标签/子任务阶段（桌面端新建表单、CLI `issue new --stage`、MCP `teamai_issue_create`）；任务列表支持按项目（none 只看未归属）/状态列/负责人（含只看未指派）/创建人/父任务（none 只看顶层）/优先级/标签（可逗号多选，需全部命中）/未加标签/小队（none 只看未挂小队）/关键词（标题/正文/编号/KEY/标签名/所属项目名/负责人名/小队名）/逾期筛选（HTTP `/api/issues?overdue=1`、CLI `issue ls --overdue`、MCP `teamai_issue_list` 的 `overdue`）与被阻塞筛选（HTTP `blocked=1`、CLI `issue ls --blocked`、MCP `teamai_issue_list` 的 `blocked`，统计显式未完成阻塞，以及同一父任务下更低阶段仍未完成的子任务）、无截止日期/无预估点数筛选（HTTP `no_due=1`/`no_estimate=1`、CLI `issue ls --no-due`/`--no-estimate`、MCP `teamai_issue_list` 的 `no_due`/`no_estimate`）、按截止日期区间筛选（HTTP `due_before`/`due_after`、CLI `issue ls --due-before/--due-after YYYY-MM-DD`、MCP `teamai_issue_list` 的 `due_before`/`due_after`，含边界且排除无截止任务）、按创建/更新时间区间筛选（HTTP `created_before`/`created_after`/`updated_before`/`updated_after`、CLI `issue ls --created-before/--created-after/--updated-before/--updated-after`、MCP 同名参数，含边界，日期或毫秒时间戳），并支持按 board/priority/due/created/updated 排序（HTTP `sort`、CLI `--sort`、MCP `sort`）与 limit/offset 分页（HTTP `limit`/`offset` 并通过 `X-Total-Count` 返回同筛选总条数、CLI `--limit`/`--offset`、MCP `limit`/`offset`/`total`）；标题/描述/优先级/截止/预估/阶段可经桌面端「编辑任务」、CLI `issue edit --stage`、HTTP PATCH、MCP `teamai_issue_update` 修改；负责人可经桌面端任务详情「改负责人」、CLI `issue assign`、HTTP PATCH、MCP `teamai_issue_assign` 指派/清空；任务标签可在详情页/CLI/API/MCP 挂载与移除；任务详情在桌面端、CLI `issue show` 与 MCP `teamai_issue_get` 展示创建人与创建/更新时间；MCP `teamai_issue_list` 每行额外返回项目 key/名称、截止、预估、阶段、创建人、父任务与创建/更新时间，顶层 `total` 为同筛选总条数；MCP `teamai_issue_get` 还返回最近 20 条任务动态（`activities` 字段，含摘要与结构化 kind）、评审记录（`reviews` 字段）、项目元数据（`project` 字段，含 key/vcs/默认分支/仓库地址）与更完整的运行摘要（起止时间/tokens/成本）；桌面端任务详情展示评审记录，待评审状态可填评审意见后点通过/要求修改；CLI `issue show` 输出「评审记录」段；任务可改到其他项目并重新编号（桌面端详情「改项目」、HTTP PATCH `project_id`、CLI `issue project`、MCP `teamai_issue_set_project`）；任务父任务可经桌面端详情「设置父任务」设置或清除（填 `none`），CLI/HTTP/MCP 同步支持（`--parent` / PATCH `parent` / `teamai_issue_set_parent`）；逾期未关闭任务由常驻循环每 30 秒扫描并给负责人（或创建者）发收件箱逾期提醒，同一截止日期只提醒一次，改期后可再次提醒，并发布 `overdue_reminder` 事件推送到出站渠道；桌面端任务详情支持二次确认删除与「复制任务」，CLI `issue rm`、HTTP DELETE、MCP `teamai_issue_delete` 同样可删；任务可复制（正文/项目/优先级/负责人/父任务/小队/标签/截止/预估照抄并回到排队列，HTTP `POST /api/issues/{id}/clone`、CLI `issue clone`、MCP `teamai_issue_clone`）；桌面端任务详情展示最近 5 次运行历史（状态/耗时/用量/尝试次数），点击某次运行可查看该次日志（日志页可按文本/思考/工具/权限/用量/系统/错误过滤），并可点「新建子任务」预填父任务 KEY 打开新建表单；子任务阶段从 1 开始（`null` 为未分组），值只相对同一父任务生效，低阶段未完成时会作为高阶段的隐式阻塞参与 `blocked` 筛选与派发拒绝（没有显式关系也会拒绝）；最低未完成阶段全部进入完成/取消后，父任务负责人会收到 `children_done` 收件箱通知（有更高已分阶段时按阶段通知；最后阶段与未分阶段子任务全部结束时汇总通知一次）；桌面端任务详情可为子任务点选阶段（默认 1..10，自动扩展至已有最大阶段+1，稀疏大阶段只补当前/最高/最高+1），子任务列表按阶段分组；CLI `issue new/edit --stage N|none`、`issue show` 展示阶段、`issue subtasks` 按阶段分组，HTTP/CLI/MCP 的子任务与阶段字段保持一致 |
-| 任务自定义属性 | 工作区级属性定义目录，11 种类型：text / number / select / multi_select / date / checkbox / url / actor / multi_actor / multi_text / multi_url；每工作区最多 20 个启用属性，名称 32 字且不能与内置字段重名；单选/多选必须有至少一个选项（最多 200 个，颜色支持 #RGB/#RRGGBB），按位置排序；定义只归档不删除，归档后已有值保留但拒绝新值；类型创建后不可修改，仍被任务使用的选项不能移除；成员属性仅接受真人成员，保存为 `member:<id>`，选项值保存为选项编号；任务值存入任务行 `properties`（单任务全部属性值 16KB 上限），设置/清除会记活动流；HTTP `GET /api/properties`（`include_archived`）、`POST /api/properties`、`GET/PATCH /api/properties/{属性}`（支持 name/description/icon/config/archived）、`PUT/DELETE /api/issues/{id}/properties/{属性}`（属性用编号或名字）；任务列表 `properties` JSON 筛选（同属性多个值 OR、不同属性 AND，支持 `__none__`、`contains`、数字 gt/gte/lt/lte、日期 before/after，选项/成员可用名字）与 `sort=property:<属性>`（数字/单选/日期/文本/URL）；CLI `property ls/show/new/edit/archive/unarchive`、`issue property ls/set/unset`、`issue ls --property Name=Value|Name>=Value` 与 `--sort property:<属性>`；MCP `teamai_property_list/get/create/update/archive/unarchive`、`teamai_issue_property_list/set/unset`，`teamai_issue_create`/`teamai_issue_list` 支持 `properties`，`teamai_issue_list` 支持 `sort=property:...`；桌面端设置页「属性」管理定义与归档，任务详情展示并点击编辑/清除任务属性值，侧栏支持按属性排序及单选/多选/复选框的选项级筛选；MCP 任务列表/详情返回可读属性值，`teamai_issue_property_list` 同时返回原始值 |
-| 保存视图与多布局 | 可把筛选、搜索、排序与布局保存为视图（HTTP `GET/POST /api/views`、`GET/PATCH/DELETE /api/views/{id}`、`GET /api/views/{id}/issues`；CLI `view ls/show/new/edit/rm` 与 `issue ls --view`；MCP `teamai_view_list/get/create/update/delete` 与 `teamai_issue_list` 的 `view`；桌面端顶栏「保存视图」与侧栏视图组，`issue ls --view` 当前不能与其他筛选参数同时使用）；范围支持 workspace/my/project，私有或工作区共享；query 支持状态/优先级/负责人/创建人/项目/标签/小队/日期/运行/未指派等筛选，display 支持 viewMode=list/board/table/gantt/swimlane、排序、分组与泳道分组；内置视图 all_issues/my_work/working/overdue/blocked；PATCH 必须带 `expected_revision` 乐观锁，冲突返回 409；每个成员每个工作区最多 100 个保存视图；私有视图仅所有者可见，共享视图所有者或 owner/admin 可改删，viewer 只读；桌面端提供看板/列表/表格/甘特/泳道五种布局切换、视图总数与首条任务预览，并可从当前搜索/筛选/排序/布局预填新建视图 |
-| 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复，双向落库；被未完成任务阻塞时拒绝派发与自动认领；同一父任务下低阶段子任务自动成为高阶段子任务的隐式阻塞（`open_blockers` 与 `/api/issues/{id}/blockers` 会返回它）；支持父子任务（防跨工作区、自引用与成环）；CLI `issue show` 与 MCP `teamai_issue_get` 展示父/子任务、未完成阻塞与关联任务；桌面端任务详情「添加关联」可创建阻塞/被阻塞/相关/重复关系，关联行可点「解除」 |
-| 审计事件流 | 工作区最近事件与单任务事件流；支持按事件类型（`kind`，如 `issue_created`/`comment_added`/`run_finished`，可逗号多选）过滤，HTTP `GET /api/events?issue=KEY|ID&kind=...`（仅 owner/admin，issue 支持编号或 KEY）、CLI `events --kind`、MCP 工具 `teamai_events` 的 `kind`；桌面端设置页展示最近 20 条审计事件并可按任务创建/状态/指派/更新、评论、运行结束、评审、逾期提醒、Autopilot、聊天消息、收件箱筛选（支持多选） |
-| 管理对象 CLI 对齐 | 智能体 `agent edit`（模型/并发/启停/runtime）、标签 `label edit/rm`、技能 `skill edit/enable/disable/rm/sync`、状态列 `state ls/edit/move`、Autopilot `autopilot edit/enable/disable/rm` 均支持本机与 `--server` 一致行为；技能可从仓库 `.teamai/skills/*.md` 同步（`POST /api/skills/sync`、MCP `teamai_skill_sync`、桌面端设置页「从仓库同步技能」），同名本地技能不覆盖；技能列表可按来源与启用状态过滤（HTTP `GET /api/skills?source=local|repo&enabled=true|false`、CLI `skill ls --source [--enabled|--disabled]`、MCP `teamai_skill_list source/enabled`、桌面端技能来源与启用状态筛选）；智能体列表也支持按启用状态过滤（HTTP `GET /api/agents?enabled=true|false`、CLI `agent ls --enabled|--disabled`、MCP `teamai_agent_list enabled`、桌面端设置页智能体启用状态筛选）；Autopilot 列表支持按启用状态与触发方式过滤（HTTP `GET /api/autopilots?enabled=true|false&trigger=manual|cron|webhook`、CLI `autopilot ls --enabled|--disabled --trigger`、MCP `teamai_autopilot_list enabled/trigger`、桌面端设置页筛选） |
-| 删除与收件箱操作 | CLI `issue rm`、`project rm`、`inbox read <收件箱id>`（收件箱列表带编号）与 MCP `teamai_issue_delete`、`teamai_inbox_read`、`teamai_inbox_read_all`；均支持本机与 `--server`；桌面端点击单条收件箱只标记该条已读（「全部已读」按钮仍可一次清空） |
-| 评论、活动流、评审关卡 | 评论 `@智能体` 自动接力派活；Agent 运行中再次 `@` 它时消息进入追加队列，不打断当前运行，成功后自动排下一轮并把追加内容带进提示词（失败/取消则放回队列）；评论接口返回 `relayed_to` 与 `queued_to`，CLI/MCP/桌面端提示已排队；评审通过/打回/仅意见；作者本人或管理员可编辑/删除评论（桌面端评论页编辑弹窗/删除二次确认并显示「已编辑」、CLI `issue comment-edit` / `comment-rm`、HTTP `PATCH/DELETE /api/issues/{id}/comments/{comment}`、MCP `teamai_comment_update` / `teamai_comment_delete`） |
-| 项目与项目文档 | 项目短码 `KEY-N` 编号；描述/仓库地址/默认分支可配置（HTTP/CLI/桌面端），按仓库地址自动推断 VCS；项目说明、仓库地址与项目文档一起作为长期上下文拼进 Agent 提示词；项目访问白名单（read/write/admin，HTTP/CLI/MCP/桌面端设置管理），非管理员在配置白名单后需显式授权才能访问项目文档与项目任务；项目文档支持从仓库 `.teamai/docs/*.md` 同步（HTTP `POST /api/projects/{id}/docs/sync`、CLI `project doc-sync`、MCP `teamai_project_doc_sync`、桌面端文档页按项目同步），只更新/清理 repo 来源且不覆盖同名本地文档；文档列表可按来源过滤（HTTP `GET /api/projects/{id}/docs?source=local|repo`、CLI `project docs --source`、MCP `teamai_project_doc_list source`、桌面端设置页文档来源筛选） |
-| Agent 上下文注入 | 派发时提示词自动拼接：最近交接评论、启用技能清单、项目说明/仓库地址/文档，以及父任务详情、父任务下其他子任务、当前子任务列表与关联任务（阻塞/被阻塞/相关/重复）；启用技能会写成 provider 原生技能目录（如 `.claude/skills`、`.agents/skills`、`.cursor/skills`，未知 provider 落到 `.agent_context/skills`）下的 `<slug>/SKILL.md`（带 `name`/`description` frontmatter），提示词只列技能名、描述与文件路径；写入失败回退到提示词正文注入，运行结束清理受管技能目录，用户已有同名目录不会被覆盖 |
-| 智能体与 Provider | 内置 31 个 CLI 预设（Claude Code / OpenAI Codex / Cursor Agent / GitHub Copilot CLI / OpenCode / OpenClaw / Hermes / Pi / Antigravity / CodeBuddy / DevEco Code / Grok / Kimi / Kiro CLI / Qoder CLI / Qoder CN / Qwen Code / QwenPaw / Reasonix / Trae CLI / DeepSeek Harness / Oh-My-Pi / MiniMax Code / Dim / CodeArts / ZeroClaw / Muse Code / Devin CLI / Amp / Factory Droid / ZCode），不原生 ACP 的 CLI 通过 ACP 适配器接入；任意 ACP agent 可用 `TEAMAI_PROVIDER_*` 新增或覆盖启动命令；Provider 目录与协议标记可查（HTTP `GET /api/providers`、CLI `provider ls [--acp]` / `provider show <name>`、MCP `teamai_provider_list`、桌面端设置页运行时「Provider 目录」）；模型目录与 thinking 级别：内置静态目录覆盖 claude/codex/cursor/copilot/grok/codebuddy（HTTP `GET /api/providers` 的 `models`、CLI `provider models <name>`、MCP `teamai_provider_models`），其余 provider 可用 `TEAMAI_MODELS_<NAME>`（逗号分隔模型 ID）补充；智能体保存 `model`/`thinking_level`，运行前通过 ACP `config_options` 应用，缺失模型选项时兼容 `session/set_model`；模型设置失败会终止本次运行，thinking 不受支持时只记 warning；Agent 级 `mcp_config` 在 ACP `session/new` / `session/load` 的 `mcpServers` 中注入（兼容 `mcpServers`/`mcp` 容器，支持 stdio 的 command/args/env 与 HTTP/SSE 的 url/headers，`enabled:false`/`disabled:true` 条目运行前跳过；HTTP/CLI/MCP/桌面端均可配置与清空） |
-| 运行时 | 本机 runtime + 远程 `teamai-daemon`；启动时按 31 个预设及自定义 provider 探测本机 CLI，并支持手动重新探测（HTTP `/api/runtimes`、`/api/runtimes/detect`，CLI `runtime ls` / `runtime detect`，MCP `teamai_runtime_list` / `teamai_runtime_detect`，桌面端设置页「重新探测本机 CLI」） |
-| 派发与执行 | 任务派发 → ACP 会话 → worktree 隔离 → 实时日志/工具调用/用量 → 自动评审流转；失败自动重试与心跳租约回收；同一任务、同一智能体的后续运行会尽量续接上次 ACP 会话（保存 session ID，Agent 声明 `loadSession` 时调用 `session/load`，失败或不支持则自动新建）；单次运行默认 60 分钟超时（`TEAMAI_RUN_TIMEOUT_SECS` 可调，超时按失败收尾且不自动重试），失败或已取消的运行可手动重试（HTTP `POST /api/runs/{id}/retry`、CLI `issue retry <KEY> [--run 运行id]`、MCP `teamai_run_retry`、桌面端运行日志页「重试这次运行」） |
-| 自动认领与小队 | 排队中指派给 Agent 成员的任务自动认领；小队任务默认由队长接活；智能体可绑定远程 runtime 并自动派发到对应机器 |
-| Autopilot | Cron 调度、手动触发、每台独立的 Webhook 密钥触发（`POST /webhooks/autopilots/{id}`），支持轮换密钥（HTTP `POST /api/autopilots/{id}/rotate-secret`、CLI `autopilot rotate-secret`、MCP `teamai_autopilot_rotate_secret`、桌面端设置页「轮换密钥」按钮）；触发历史记录查询（成功/失败、生成任务、派发详情）与设置页展示 |
-| 聊天与收件箱 | 工作区会话创建/列表/查看消息/发消息/改名/删除（桌面端会话头部「改名」「删除会话」二次确认、HTTP `PATCH`/`DELETE /api/chat/threads/{id}`、CLI `chat rename` / `chat rm`、MCP `teamai_chat_*`）、`@智能体` 从聊天派活；**1:1 私有 Chat**：按智能体新建仅自己可见的私聊（HTTP `POST /api/chat/threads` 带 `agent_id`、CLI `chat direct <智能体> [--title 标题]`、MCP `teamai_chat_thread_create` 带 `agent`、桌面端聊天页「私聊 智能体」按钮），消息直接触发智能体回复，不创建用户可见任务；私聊复用 ACP 会话续接、权限、日志与用量，但隐藏任务不进任务列表、看板、搜索与统计，运行事件只归属会话拥有者、不进入审计与出站渠道；回复中追加消息进入队列，可停止当前回复（HTTP `GET /api/chat/threads/{id}/active_run` / `POST /api/chat/threads/{id}/stop`、CLI `chat stop`、MCP `teamai_chat_stop`、桌面端「停止回复」）；收件箱未读计数、已读处理与逾期提醒（桌面端侧栏可按未读/逾期及通知类型多选筛选，选中类型后可一键把所选类型标记已读）；HTTP `/api/inbox`（未读数 `GET /api/inbox/unread_count?kind=...`）、CLI `inbox`（`--count` 可按 `--kind` 输出未读数）、MCP `teamai_inbox_list`（返回当前筛选 `unread_count`）支持按通知类型（`kind`，如 overdue/review_requested/children_done，可逗号多选）过滤，`read_all` 也可带 `kind`（可逗号多选）只把所选类型通知标记已读 |
-| 全局搜索 | 任务标题/正文/编号/标签名/所属项目名/负责人名/小队名与评论、项目文档、聊天消息以及项目/智能体/技能统一搜索（HTTP `GET /api/search?q=关键词&limit=N&kind=...`、CLI `search 关键词 [--limit N]`、MCP `teamai_search`、桌面端「搜索」页），结果按类型分组并返回总数，HTTP/CLI/MCP 可用 `kind`（issues/docs/chat/comments/projects/agents/skills，可逗号分隔）只查某类，桌面端搜索页可用类型按钮多选切换；桌面端任务/评论结果可点击打开任务（评论结果直接切到评论区）、聊天结果打开会话、文档结果跳到文档页；详情页的关联任务与被阻塞任务也可点击跳转 |
-| 用量分析 | 工作区总用量、按智能体、按任务的 token 与成本聚合；HTTP/CLI/MCP 可查聚合，桌面端设置页新增「用量」页展示总览、按智能体与按任务（最多 10 条） |
-| 集成、渠道与 PR 回链 | 代码托管集成 / 聊天渠道 / 任务 PR 关联的 CRUD（集成与渠道列表支持按启用状态与类型过滤：HTTP `GET /api/integrations|channels?enabled=true|false&kind=...`、CLI `integration/channel ls --enabled|--disabled --kind`、MCP `teamai_integration_list/channel_list` 的 `enabled`/`kind`、桌面端设置页筛选）；PR 回链支持外部 Webhook 主动同步状态（`POST /webhooks/pull-requests/{任务KEY}/{PR编号}`，`X-Teamai-Secret` 或 `?secret=` 对比关联集成的 `config.webhook_secret`/`config.secret`，支持 `{"status":"open|draft|merged|closed"}` 与 GitHub `pull_request` 负载；也支持 GitHub 直接 Webhook 的 `X-Hub-Signature-256`，用 `config.webhook_secret`/`secret` 对原始请求体做 HMAC-SHA256 验签）；渠道出站支持通用 Webhook、Slack、飞书、钉钉、企业微信（`room` 存 `http(s)://` Webhook 地址；Webhook 的 `config.secret` 作为 `X-Teamai-Secret` 头，飞书/钉钉的 `config.secret` 自动加签）与 Telegram（`room` 存 chat_id，`config.token` 存 Bot Token，`config.api_base` 可覆盖 API 地址），并按各平台消息结构发送；渠道可用 `config.events`（数组或逗号分隔字符串）只接收指定事件类型（如 `issue_created`/`comment_added`/`run_finished`/`overdue_reminder`，`*` 表示全部；不配置则接收全部关键事件）；推送失败会自动重试（`config.retry_attempts` 取 1-5，默认 3，退避 100ms 递增）；常驻进程（服务端 / 桌面端 / `teamai mcp`）订阅事件总线，对任务创建/状态/指派/评论/运行结束/评审/权限请求/Autopilot 触发等关键事件自动推送；通用 Webhook 渠道支持入站 `POST /webhooks/channels/{id}`（`X-Teamai-Secret` 或 `?secret=` 对比 `config.secret`；`config.project` 指定项目、`config.agent` 指定接手机器人并自动派发；仅启用的 Webhook 渠道；body 可带 `event_id` 去重）；Slack 渠道支持 Events API 入站 `POST /webhooks/channels/{id}/slack`（`config.signing_secret` 验签与 5 分钟时间窗，支持 `url_verification` 与消息事件转任务，忽略机器人/子类型消息）；飞书渠道支持事件订阅入站 `POST /webhooks/channels/{id}/feishu`（`config.verification_token` 校验 token，支持 `url_verification` 与 `im.message.receive_v1` 文本消息转任务，忽略应用/机器人与非文本消息；配置 `config.encrypt_key` 时解密 `{"encrypt": "..."}` 加密事件，并可用 `X-Lark-Signature` + 时间戳/nonce 校验外层请求）；钉钉渠道支持 Outgoing 机器人入站 `POST /webhooks/channels/{id}/dingtalk`（`timestamp`/`sign` 验签与 5 分钟时间窗，签名兼容 URL 编码，`config.signing_secret` 兼容 `app_secret`/`secret`，文本消息转任务）；Telegram 渠道支持 Bot Webhook 入站 `POST /webhooks/channels/{id}/telegram`（`X-Telegram-Bot-Api-Secret-Token` 对比 `config.webhook_secret`/`secret`，文本消息转任务，配置 `room` 时限制 chat_id）；企业微信渠道支持回调入站 `GET/POST /webhooks/channels/{id}/wecom`（`config.token` + `config.encoding_aes_key` 验签与 AES-CBC 解密，URL 校验返回 echostr 明文，文本消息 XML 转任务，可选 `config.corpid` 校验 receive_id）；各平台入站按事件/消息编号去重（通用 Webhook `event_id`、Slack `event_id`/`client_msg_id`、飞书 `header.event_id`/`message_id`、Telegram `update_id`、钉钉 `msgId`、企微 `MsgId`），平台重试不会重复建任务；也可经 HTTP `POST /api/channels/{id}/notify`、CLI `channel notify`、MCP `teamai_channel_notify` 手动发送；微信个人号无官方群机器人出站接口，PR 状态可在任务详情查看；桌面端任务详情可「添加 PR」、标记合并/关闭并解除关联；CLI `issue show` 与 MCP `teamai_issue_get` 列出关联 PR |
-| CLI | 本地 SQLite 与 `--server` 远程模式两套后端可用命令一致 |
-| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务（查看/创建/编辑/删除/复制/指派负责人/改项目/改阶段/评论/改评论/删评论/派活/评审/取消运行）、聊天（共享会话创建/列表/改名/删除、消息读取/发送/派活；带 `agent` 可创建 1:1 私聊，`teamai_chat_stop` 停止回复）、小队、项目（含创建/修改/删除、文档与仓库文档同步/访问白名单）、智能体（创建/修改/删除/绑定 runtime，支持 model/thinking_level/mcp_config）、Provider（列出 31 个内置预设与自定义 provider 的协议/启动命令/探测可执行文件与模型目录，`teamai_provider_models` 查询模型/thinking）、成员与邀请（增改删/邀请/接受/撤销/令牌/智能体访问范围）、收件箱（列表/标记已读/全部已读）、集成/渠道（CRUD + 推送/入站配置）、PR（列出/关联/改状态/解绑）、标签（CRUD/挂载）、技能（CRUD/启停/仓库同步）、关系、Autopilot（CRUD/触发/历史）、运行时（查看/探测）、工作区（查看/新建/更新/列表/切换/删除）、全局搜索（任务/评论/项目文档/聊天/项目/智能体/技能）与审计事件、用量、运行日志（最近一次或指定运行编号，可按 `kind` 逗号多选过滤）、保存视图（`teamai_view_list/get/create/update/delete`，`teamai_issue_list` 可带 `view` 套用内置/保存视图后再叠加筛选参数） |
-| 桌面端 | gpui-kit 工作台：看板、收件箱、共享聊天与 1:1 私有 Chat（可按智能体新建私聊，直接触发智能体回复并可停止）、全局搜索、智能体、设置页运行时展示 Provider 目录与已探测状态（含默认模型）、智能体表单支持模型、Thinking 级别与 MCP 配置 JSON、任务详情与「编辑任务」弹窗（标题/描述/优先级/截止日期/预估点数/子任务阶段）、设置（含项目文档、成员/邀请、集成/渠道等管理弹窗；项目文档列表显示本地/仓库同步来源；集成与渠道均可编辑配置 JSON，渠道可用已保存配置发送测试消息）；详情页父任务与子任务可点击跳转；切换任务会丢弃尚未发送的评论/评审草稿，避免误发到别的任务；切换聊天会话同样会丢弃未发送的消息草稿；设置页可编辑状态列名称/颜色并上下移动顺序（HTTP `PATCH /api/states/{id}`、`POST /api/states/{id}/move`，CLI `state move <列名|id> up|down`，MCP `teamai_state_list/update direction`）；自定义颜色用于看板列与详情状态高亮（支持 #RGB/#RRGGBB），调整顺序后看板状态列顺序同步变化；任务页支持看板/列表/表格/甘特/泳道五种布局切换与「保存视图」，侧栏展示内置/保存视图的总数与首条任务预览并可套用，设置页可管理保存视图 |
-| 自托管 | `Dockerfile` + `docker-compose.yml` 服务端镜像（非 root 运行、SQLite 数据卷、健康检查）；远程 `teamai-daemon` 与 Nginx/WebSocket 说明见 [SELF_HOSTING.md](SELF_HOSTING.md) |
+| 工作区与成员 | 多工作区隔离；成员、邀请、角色（owner / admin / member / viewer）与个人令牌 |
+| 任务看板与状态机 | 五种布局（看板/列表/表格/甘特/泳道）、状态机流转、筛选排序分页、复制克隆、子任务阶段、逾期提醒 |
+| 任务自定义属性 | 11 种类型的自定义字段，可筛选、排序、按值过滤 |
+| 保存视图与多布局 | 把筛选、排序、布局存成视图，私有或共享，带乐观锁 |
+| 任务关系与依赖 | 阻塞 / 被阻塞 / 相关 / 重复、父子任务；低阶段子任务自动形成隐式阻塞 |
+| 审计事件流 | 工作区与单任务事件流，可按事件类型过滤 |
+| 管理对象 | 智能体、标签、技能、状态列、Autopilot 在 CLI 与桌面端行为一致 |
+| 评论与评审 | 评论里 @智能体 直接派活；评审通过 / 打回；评论可编辑可删除 |
+| 项目与项目文档 | 项目短码、仓库地址、默认分支；文档可从仓库同步，按项目配访问白名单 |
+| Agent 上下文注入 | 派发时注入项目说明、文档、技能目录与父子任务关系 |
+| 智能体与 Provider | 31 个 CLI 预设 + 自定义 ACP provider，可配模型、thinking、Agent 级 MCP |
+| 运行时 | 本机 runtime 与远程 daemon，可探测本机已装的 Agent CLI |
+| 派发与执行 | ACP 会话 + worktree 隔离；实时日志、权限回调、超时重试、会话续接 |
+| 自动认领与小队 | 排队任务被指派后自动认领，小队任务默认由队长接 |
+| Autopilot | Cron / 手动 / Webhook 触发，密钥可轮换，保留触发历史 |
+| 聊天与收件箱 | 团队会话与 1:1 私聊，消息直接触发智能体回复；收件箱按类型筛选已读 |
+| 全局搜索 | 任务、评论、项目文档、聊天、项目、智能体、技能统一搜索 |
+| 用量分析 | 按工作区、智能体、任务聚合 token 与成本 |
+| 集成、渠道与 PR 回链 | 代码托管集成；飞书 / 钉钉 / 企微 / Slack / Telegram 出入站；PR 状态回链 |
+| CLI | 本地 SQLite 与 `--server` 远程两套后端，命令一致 |
+| MCP | stdio JSON-RPC 服务端，Agent 可直接操作任务、聊天、项目、成员等 |
+| 桌面端 | gpui-kit 工作台：看板、收件箱、聊天、搜索、智能体、设置 |
+| 自托管 | `Dockerfile` + `docker-compose.yml` 一把起服务端，数据留在本地 |
 
+每项能力对应的完整接口清单（HTTP 路径 / CLI 命令 / MCP 工具 / 桌面端入口）见 [docs/FEATURES.md](docs/FEATURES.md)。
 ## 架构
 
 Rust workspace（edition 2024，最低 Rust 1.88）：
@@ -49,6 +88,15 @@ Rust workspace（edition 2024，最低 Rust 1.88）：
 | `teamai-app` | `teamai-app` 二进制：gpui-kit 桌面工作台 |
 
 数据默认存放在 `~/.teamai/teamai.db`（可用 `--db` 指定）；worktree 默认在 `.teamai/worktrees`。
+
+配图与脚本：
+
+| 路径 | 说明 |
+|---|---|
+| `docs/images/` | README 用的界面配图（说明见 [docs/images/README.md](docs/images/README.md)） |
+| `docs/mockups/` | 配图的源码，按 `crates/teamai-app` 的真实布局复刻，`scripts/render-mockups.sh` 重新渲染 |
+| `scripts/seed-demo-data.sh` | 造一份演示数据，截图前先跑它 |
+| `scripts/capture-screenshots.sh` | 在有图形界面的机器上拍产品实拍图 |
 
 ## 快速开始
 
