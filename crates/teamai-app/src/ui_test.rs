@@ -4654,3 +4654,372 @@ fn 项目设置可配置重置工作流并预填(cx: &mut TestAppContext) {
         names
     );
 }
+
+#[gpui_kit::test]
+fn 新建任务标题可留空并由描述生成(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_compose(cx);
+            let body = this.new_body.clone().expect("描述输入框");
+            body.update(cx, |state, cx| {
+                state.set_value("自动生成标题", window, cx);
+            });
+            this.submit_new(cx);
+        });
+    });
+    重画(&mut vcx);
+    let created = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|issue| issue.title == "自动生成标题")
+        .expect("应自动生成标题并创建任务");
+    assert_eq!(created.body, "");
+    assert!(
+        !vcx.update(|_, cx| wb.read(cx).composing),
+        "普通创建成功后应关闭弹窗"
+    );
+}
+
+#[gpui_kit::test]
+fn 新建任务可带自定义属性与状态(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let prop = team
+        .create_property(teamai_core::property::IssueProperty::new(
+            team.workspace().id,
+            "环境",
+            teamai_core::property::PropertyType::Text,
+        ))
+        .unwrap();
+    let in_progress = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|state| state.category == StateCategory::InProgress)
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_compose(cx);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let title = this.new_title.clone().expect("标题输入框");
+            title.update(cx, |state, cx| {
+                state.set_value("带属性任务", window, cx);
+            });
+            let input = this
+                .new_properties
+                .get(&prop.id)
+                .cloned()
+                .expect("应给启用的自定义属性创建输入框");
+            input.update(cx, |state, cx| {
+                state.set_value("生产", window, cx);
+            });
+            this.new_state = Some(in_progress.id);
+            this.submit_new(cx);
+        });
+    });
+    重画(&mut vcx);
+    let created = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|issue| issue.title == "带属性任务")
+        .expect("应创建任务");
+    assert_eq!(created.state_id, in_progress.id);
+    assert_eq!(created.properties.get(&prop.id), Some(&serde_json::json!("生产")));
+    assert!(!vcx.update(|_, cx| wb.read(cx).composing));
+}
+
+#[gpui_kit::test]
+fn 新建任务失败会保留草稿(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let prop = team
+        .create_property(teamai_core::property::IssueProperty::new(
+            team.workspace().id,
+            "评分",
+            teamai_core::property::PropertyType::Number,
+        ))
+        .unwrap();
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_compose(cx);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let title = this.new_title.clone().expect("标题输入框");
+            title.update(cx, |state, cx| {
+                state.set_value("保留草稿", window, cx);
+            });
+            let input = this.new_properties.get(&prop.id).cloned().expect("属性输入框");
+            input.update(cx, |state, cx| {
+                state.set_value("不是数字", window, cx);
+            });
+            this.submit_new(cx);
+        });
+    });
+    重画(&mut vcx);
+    let (composing, title, prop_value, notice) = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (
+            this.composing,
+            this.new_title
+                .as_ref()
+                .map(|s| s.read(cx).value().to_string())
+                .unwrap_or_default(),
+            this.new_properties
+                .get(&prop.id)
+                .map(|s| s.read(cx).value().to_string())
+                .unwrap_or_default(),
+            this.notice.clone().unwrap_or_default(),
+        )
+    });
+    assert!(composing, "创建失败应保留弹窗");
+    assert_eq!(title, "保留草稿");
+    assert_eq!(prop_value, "不是数字");
+    assert!(notice.contains("数字"), "{notice}");
+    assert!(
+        !team
+            .issues(&teamai_store::IssueFilter::default())
+            .unwrap()
+            .iter()
+            .any(|issue| issue.title == "保留草稿"),
+        "失败时不应创建任务"
+    );
+}
+
+#[gpui_kit::test]
+fn 创建并继续保留选择并清空输入(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "连续创建项目",
+            "LOOP",
+        ))
+        .unwrap();
+    let in_progress = team
+        .states()
+        .unwrap()
+        .into_iter()
+        .find(|state| state.category == StateCategory::InProgress)
+        .unwrap();
+    let me = team.me().id;
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_compose(cx);
+            this.new_project = Some(project.id);
+            this.new_state = Some(in_progress.id);
+            this.new_assignee = Some(me);
+            cx.notify();
+        });
+    });
+    重画(&mut vcx);
+    vcx.update(|window, cx| {
+        wb.update(cx, |this, cx| {
+            let title = this.new_title.clone().expect("标题输入框");
+            title.update(cx, |state, cx| {
+                state.set_value("第一条", window, cx);
+            });
+            let body = this.new_body.clone().expect("描述输入框");
+            body.update(cx, |state, cx| {
+                state.set_value("正文", window, cx);
+            });
+            this.submit_new_continue(cx);
+        });
+    });
+    重画(&mut vcx);
+    let first = team
+        .issues(&teamai_store::IssueFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|issue| issue.title == "第一条")
+        .expect("应创建第一条任务");
+    assert_eq!(first.project_id, Some(project.id));
+    assert_eq!(first.state_id, in_progress.id);
+    assert_eq!(first.assignee, Some(me));
+    let (composing, kept_project, kept_state, kept_assignee, title, body) = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (
+            this.composing,
+            this.new_project,
+            this.new_state,
+            this.new_assignee,
+            this.new_title
+                .as_ref()
+                .map(|s| s.read(cx).value().to_string())
+                .unwrap_or_default(),
+            this.new_body
+                .as_ref()
+                .map(|s| s.read(cx).value().to_string())
+                .unwrap_or_default(),
+        )
+    });
+    assert!(composing, "创建并继续后弹窗应保持打开");
+    assert_eq!(kept_project, Some(project.id));
+    assert_eq!(kept_state, Some(in_progress.id));
+    assert_eq!(kept_assignee, Some(me));
+    assert_eq!(title, "", "标题应在新一轮中清空");
+    assert_eq!(body, "", "描述应在新一轮中清空");
+}
+
+#[gpui_kit::test]
+fn 切换项目会清理不属于工作流的状态(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let defaults = team.states().unwrap();
+    let base = |category: StateCategory| {
+        defaults
+            .iter()
+            .find(|state| state.category == category)
+            .unwrap()
+            .id
+    };
+    let a_done = team
+        .create_workflow_state("A 完成", StateCategory::Done, None)
+        .unwrap();
+    let b_done = team
+        .create_workflow_state("B 完成", StateCategory::Done, None)
+        .unwrap();
+    let workflow = |done: teamai_core::ids::StateId| {
+        vec![
+            base(StateCategory::Backlog),
+            base(StateCategory::Todo),
+            base(StateCategory::InProgress),
+            base(StateCategory::InReview),
+            done,
+            base(StateCategory::Cancelled),
+        ]
+    };
+    let project_a = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "项目 A",
+            "PA",
+        ))
+        .unwrap();
+    let project_b = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "项目 B",
+            "PB",
+        ))
+        .unwrap();
+    team.set_project_workflow(project_a.id, &workflow(a_done.id))
+        .unwrap();
+    team.set_project_workflow(project_b.id, &workflow(b_done.id))
+        .unwrap();
+    重画(&mut vcx);
+
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.select_new_project(Some(project_a.id));
+            this.new_state = Some(a_done.id);
+            assert!(
+                this.compose_states().iter().any(|state| state.id == a_done.id),
+                "项目 A 的工作流状态应可选"
+            );
+            this.select_new_project(Some(project_b.id));
+            assert_eq!(this.new_state, None, "切到项目 B 后应清掉 A 专属状态");
+
+            this.select_new_project(Some(project_a.id));
+            this.open_compose_in_state(b_done.id, cx);
+            assert_eq!(this.new_state, Some(b_done.id));
+            assert_eq!(
+                this.new_project, None,
+                "从看板列头新建不属于当前项目工作流的状态时应取消项目筛选"
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn 看板列头新建会预选状态(cx: &mut TestAppContext) {
+    let (_team, wb, mut vcx, _rt) = 起工作台(cx);
+    let in_progress = vcx.update(|_, cx| {
+        wb.read(cx)
+            .states
+            .iter()
+            .find(|state| state.category == StateCategory::InProgress)
+            .map(|state| state.id)
+            .expect("应有进行中状态")
+    });
+    重画(&mut vcx);
+    vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| this.open_compose_in_state(in_progress, cx));
+    });
+    重画(&mut vcx);
+    let (composing, state) = vcx.update(|_, cx| {
+        let this = wb.read(cx);
+        (this.composing, this.new_state)
+    });
+    assert!(composing);
+    assert_eq!(state, Some(in_progress));
+}
+
+#[gpui_kit::test]
+fn 详情新建子任务会预填项目与负责人(cx: &mut TestAppContext) {
+    let (team, wb, mut vcx, _rt) = 起工作台(cx);
+    let project = team
+        .create_project(teamai_core::project::Project::new(
+            team.workspace().id,
+            "子任务项目",
+            "SUB",
+        ))
+        .unwrap();
+    let me = team.me().id;
+    let parent = team
+        .create_issue(
+            NewIssue::new("带上下文父任务")
+                .project(project.id)
+                .assignee(me),
+        )
+        .unwrap();
+    let agent = team
+        .create_agent(Agent::new(team.workspace().id, "小码", "mcode"))
+        .unwrap();
+    let agent_member = team
+        .members()
+        .unwrap()
+        .into_iter()
+        .find(|member| member.agent_id == Some(agent.id))
+        .expect("智能体对应成员");
+    let agent_parent = team
+        .create_issue(NewIssue::new("智能体父任务").assignee(agent_member.id))
+        .unwrap();
+    重画(&mut vcx);
+
+    let (new_project, new_assignee, new_agent) = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.reload();
+            this.open_subtask_compose(parent.id, cx);
+            (this.new_project, this.new_assignee, this.new_agent)
+        })
+    });
+    assert_eq!(new_project, Some(project.id), "应预填父任务项目");
+    assert_eq!(new_assignee, Some(me), "应预填人类负责人");
+    assert_eq!(new_agent, None);
+
+    let (new_assignee, new_agent) = vcx.update(|_, cx| {
+        wb.update(cx, |this, cx| {
+            this.open_subtask_compose(agent_parent.id, cx);
+            (this.new_assignee, this.new_agent)
+        })
+    });
+    assert_eq!(new_assignee, None);
+    assert_eq!(new_agent, Some(agent.id), "应预填智能体负责人");
+}

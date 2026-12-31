@@ -4334,6 +4334,72 @@ async fn 任务创建与更新支持易读值() {
 }
 
 #[tokio::test]
+async fn 任务创建支持自动标题状态与自定义属性() {
+    let s = start("issue-create-experience").await;
+    let mut severity = teamai_core::property::IssueProperty::new(
+        s.team.workspace().id,
+        "严重度",
+        teamai_core::property::PropertyType::Select,
+    );
+    severity.config = teamai_core::property::PropertyConfig {
+        options: ["Critical", "Major"]
+            .into_iter()
+            .map(|name| teamai_core::property::PropertyOption {
+                id: String::new(),
+                name: name.into(),
+                color: "#6b7280".into(),
+            })
+            .collect(),
+    };
+    let severity = s.team.create_property(severity).unwrap();
+
+    let res = s
+        .post("/api/issues")
+        .json(&json!({"body": "快速创建自动标题"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let auto: Value = res.json().await.unwrap();
+    assert_eq!(auto["title"], "快速创建自动标题");
+    assert_eq!(auto["body"], "", "短单行描述提升为标题后正文清空");
+
+    let res = s
+        .post("/api/issues")
+        .json(&json!({
+            "body": "## 详细标题\n\n正文保留",
+            "state_id": "in_progress",
+            "properties": {"严重度": "Major"},
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let created: Value = res.json().await.unwrap();
+    assert_eq!(created["title"], "详细标题");
+    assert_eq!(created["body"], "## 详细标题\n\n正文保留");
+    let state_id: teamai_core::ids::StateId =
+        created["state_id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(
+        s.team.state(state_id).unwrap().category,
+        teamai_core::workflow::StateCategory::InProgress
+    );
+    assert_eq!(
+        created["properties"][severity.id.to_string()],
+        json!(severity.config.options[1].id),
+        "选项名应在创建时规范化为选项编号"
+    );
+
+    let res = s
+        .post("/api/issues")
+        .json(&json!({"title": "坏属性", "properties": {"严重度": "不存在"}}))
+        .send()
+        .await
+        .unwrap();
+    assert!(!res.status().is_success(), "无效属性值应拒绝创建");
+}
+
+#[tokio::test]
 async fn 聊天会话改名与删除接口() {
     let s = start("chat-rename-delete").await;
     let thread = s.team.create_thread("闲聊").unwrap();

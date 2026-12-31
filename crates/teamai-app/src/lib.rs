@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use teamai_core::agent::{Agent, AgentStatus, Runtime};
 use teamai_core::automation::{Autopilot, AutopilotFire, ChatMessage, ChatThread, TriggerKind};
-use teamai_core::ids::{AgentId, ChatThreadId, LabelId, MemberId, ProjectId, SquadId};
+use teamai_core::ids::{
+    AgentId, ChatThreadId, IssuePropertyId, LabelId, MemberId, ProjectId, SquadId, StateId,
+};
 use teamai_core::collab::InboxItem;
 use teamai_core::event::DomainEvent;
 use teamai_core::exec::{Review, Run, RunLogEntry};
@@ -560,6 +562,10 @@ pub struct Workbench {
     pub(crate) new_labels: std::collections::HashSet<LabelId>,
     /// 新建任务时选的小队。
     pub(crate) new_squad: Option<SquadId>,
+    /// 新建任务时选的状态列；为空时由项目和状态机默认 Todo。
+    pub(crate) new_state: Option<StateId>,
+    /// 新建任务时按自定义属性收集的输入框。
+    pub(crate) new_properties: std::collections::HashMap<IssuePropertyId, Entity<InputState>>,
     pub(crate) comment_box: Option<Entity<TextareaState>>,
     /// 待评审任务的评审意见输入框。
     pub(crate) review_note: Option<Entity<InputState>>,
@@ -642,6 +648,8 @@ impl Workbench {
             new_agent: None,
             new_labels: std::collections::HashSet::new(),
             new_squad: None,
+            new_state: None,
+            new_properties: std::collections::HashMap::new(),
             comment_box: None,
             review_note: None,
             comments: Vec::new(),
@@ -1056,12 +1064,13 @@ impl Workbench {
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_title.is_none() {
             self.new_title = Some(cx.new(|cx| {
-                InputState::new(window, cx).placeholder("一句话说清要做什么")
+                InputState::new(window, cx).placeholder("标题（可留空，由描述自动生成）")
             }));
         }
         if self.new_body.is_none() {
             self.new_body = Some(cx.new(|cx| {
-                let mut state = TextareaState::new(window, cx).placeholder("补充背景、验收标准（可留空）");
+                let mut state = TextareaState::new(window, cx)
+                    .placeholder("描述任务目标、背景或验收标准；标题留空时会自动生成");
                 state.set_auto_grow(ui::BODY_MIN_ROWS, ui::BODY_MAX_ROWS, cx);
                 state
             }));
@@ -1121,6 +1130,28 @@ impl Workbench {
             self.review_note = Some(cx.new(|cx| {
                 InputState::new(window, cx).placeholder("评审意见（可选）")
             }));
+        }
+    }
+
+    /// 新建任务弹窗里每个启用自定义属性各有一个输入框；按属性定义惰性创建。
+    fn ensure_compose_property_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.composing {
+            return;
+        }
+        let props: Vec<(IssuePropertyId, String)> = self
+            .properties
+            .iter()
+            .filter(|prop| !prop.archived)
+            .map(|prop| (prop.id, prop.property_type.label().to_string()))
+            .collect();
+        for (id, type_label) in props {
+            if !self.new_properties.contains_key(&id) {
+                let placeholder = format!("{type_label}，留空不设置");
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx).placeholder(placeholder)
+                });
+                self.new_properties.insert(id, input);
+            }
         }
     }
 
@@ -1358,25 +1389,111 @@ impl Workbench {
 
     // ------------------------------------------------------------ 写操作
 
+    /// 当前只筛了一个项目时，新建任务与看板状态列都以该项目为准。
+    pub(crate) fn active_project_filter(&self) -> Option<ProjectId> {
+        let mut ids = self.filters.iter().filter_map(|filter| {
+            filter
+                .strip_prefix("pj:")
+                .and_then(|raw| raw.parse::<ProjectId>().ok())
+        });
+        let first = ids.next()?;
+        if ids.next().is_some() {
+            return None;
+        }
+        Some(first)
+    }
+
+    fn states_for_project(&self, project_id: Option<ProjectId>) -> Vec<WorkflowState> {
+        if let Some(project_id) = project_id
+            && let Ok(workflow) = self.team.project_workflow_info(project_id)
+            && workflow.custom
+        {
+            return workflow.states;
+        }
+        self.states.clone()
+    }
+
+    pub(crate) fn compose_states(&self) -> Vec<WorkflowState> {
+        self.states_for_project(self.new_project)
+    }
+
+    pub(crate) fn board_states(&self) -> Vec<WorkflowState> {
+        self.states_for_project(self.active_project_filter())
+    }
+
+    pub(crate) fn select_new_project(&mut self, project: Option<ProjectId>) {
+        self.new_project = project;
+        if let Some(state_id) = self.new_state
+            && !self
+                .compose_states()
+                .iter()
+                .any(|state| state.id == state_id)
+        {
+            self.new_state = None;
+        }
+    }
+
     fn open_compose(&mut self, cx: &mut Context<Self>) {
         self.view = View::Board;
         self.composing = true;
         self.pending_parent_key = None;
         self.notice = None;
+        if let Some(project_id) = self.active_project_filter() {
+            self.select_new_project(Some(project_id));
+        }
+        if let Some(state_id) = self.new_state
+            && !self
+                .compose_states()
+                .iter()
+                .any(|state| state.id == state_id)
+        {
+            self.new_state = None;
+        }
         cx.notify();
     }
 
-    /// 打开新建表单，并预填父任务 KEY。
+    /// 看板列头「＋」：打开新建任务并预选该状态。
+    pub(crate) fn open_compose_in_state(
+        &mut self,
+        state_id: StateId,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_compose(cx);
+        if !self
+            .compose_states()
+            .iter()
+            .any(|state| state.id == state_id)
+        {
+            self.new_project = None;
+        }
+        self.new_state = Some(state_id);
+        cx.notify();
+    }
+
+    /// 打开新建表单，并预填父任务 KEY、项目与负责人。
     pub(crate) fn open_subtask_compose(&mut self, parent_id: IssueId, cx: &mut Context<Self>) {
-        let Some(key) = self.issue(parent_id).map(|i| self.issue_key(i)) else {
+        let Some(parent) = self.issue(parent_id).cloned() else {
             self.say("找不到父任务");
             cx.notify();
             return;
         };
+        let key = self.issue_key(&parent);
         self.view = View::Board;
         self.composing = true;
         self.notice = None;
         self.pending_parent_key = Some(key);
+        self.select_new_project(parent.project_id);
+        self.new_assignee = None;
+        self.new_agent = None;
+        if let Some(assignee) = parent.assignee
+            && let Some(member) = self.members.iter().find(|member| member.id == assignee)
+        {
+            if let Some(agent_id) = member.agent_id {
+                self.new_agent = Some(agent_id);
+            } else {
+                self.new_assignee = Some(assignee);
+            }
+        }
         cx.notify();
     }
 
@@ -1386,15 +1503,47 @@ impl Workbench {
         cx.notify();
     }
 
+    fn read_new_property_values(
+        &self,
+        cx: &Context<Self>,
+    ) -> Result<
+        std::collections::BTreeMap<IssuePropertyId, serde_json::Value>,
+        String,
+    > {
+        let mut values = std::collections::BTreeMap::new();
+        for prop in self.properties.iter().filter(|prop| !prop.archived) {
+            let Some(input) = self.new_properties.get(&prop.id) else {
+                continue;
+            };
+            let raw = input.read(cx).value().to_string();
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let value = parse_property_value_input(prop, &raw, &self.members)?;
+            values.insert(prop.id, value);
+        }
+        Ok(values)
+    }
+
     fn submit_new(&mut self, cx: &mut Context<Self>) {
+        self.submit_new_mode(false, cx);
+    }
+
+    /// 创建成功后保留弹窗与项目/状态/负责人等选择，继续录入下一条。
+    pub(crate) fn submit_new_continue(&mut self, cx: &mut Context<Self>) {
+        self.submit_new_mode(true, cx);
+    }
+
+    fn submit_new_mode(&mut self, keep_open: bool, cx: &mut Context<Self>) {
         let title = Self::read_input(&self.new_title, cx, |s| s.value().to_string());
         let title = title.trim().to_string();
-        if title.is_empty() {
-            self.say("标题不能为空");
+        let body = Self::read_input(&self.new_body, cx, |s| s.value().to_string());
+        let body = body.trim().to_string();
+        if title.is_empty() && body.is_empty() {
+            self.say("标题和描述至少填写一个");
             cx.notify();
             return;
         }
-        let body = Self::read_input(&self.new_body, cx, |s| s.value().to_string());
         let due_raw = Self::read_input(&self.new_due, cx, |s| s.value().to_string());
         let due_raw = due_raw.trim();
         let due_at = if due_raw.is_empty() {
@@ -1433,13 +1582,24 @@ impl Workbench {
                 return;
             }
         };
-        self.create_issue(
+        let properties = match self.read_new_property_values(cx) {
+            Ok(properties) => properties,
+            Err(error) => {
+                self.say(error);
+                cx.notify();
+                return;
+            }
+        };
+        self.create_issue_with_options(
             title,
-            body.trim().to_string(),
+            body,
             due_at,
             estimate,
             parent_key.trim(),
             stage,
+            self.new_state,
+            properties,
+            keep_open,
         );
         cx.notify();
     }
@@ -1448,6 +1608,7 @@ impl Workbench {
     ///
     /// 项目、负责人、智能体、小队、标签都取表单上的选择，
     /// 一个都不落到「第一个」这种默认值上去。
+    #[cfg(test)]
     fn create_issue(
         &mut self,
         title: String,
@@ -1456,23 +1617,50 @@ impl Workbench {
         estimate: Option<i32>,
         parent_key: &str,
         stage: Option<i32>,
-    ) {
+    ) -> bool {
+        self.create_issue_with_options(
+            title,
+            body,
+            due_at,
+            estimate,
+            parent_key,
+            stage,
+            self.new_state,
+            std::collections::BTreeMap::new(),
+            false,
+        )
+    }
+
+    fn create_issue_with_options(
+        &mut self,
+        title: String,
+        body: String,
+        due_at: Option<i64>,
+        estimate: Option<i32>,
+        parent_key: &str,
+        stage: Option<i32>,
+        state_id: Option<StateId>,
+        properties: std::collections::BTreeMap<IssuePropertyId, serde_json::Value>,
+        keep_open: bool,
+    ) -> bool {
         let mut new = NewIssue::new(title).body(body);
         new.priority = self.new_priority;
         new.due_at = due_at;
         new.estimate = estimate;
         new.stage = stage;
+        new.state_id = state_id;
+        new.properties = properties;
         if !parent_key.is_empty() && parent_key != "none" && parent_key != "-" && parent_key != "0"
         {
             match self.team.issue_by_key(parent_key) {
                 Ok(Some(parent)) => new.parent = Some(parent.id),
                 Ok(None) => {
                     self.say(format!("找不到父任务：{parent_key}"));
-                    return;
+                    return false;
                 }
                 Err(e) => {
                     self.say(format!("父任务无效：{e}"));
-                    return;
+                    return false;
                 }
             }
         }
@@ -1489,7 +1677,7 @@ impl Workbench {
                 Some(member_id) => new.assignee = Some(member_id),
                 None => {
                     self.say("这个智能体还没有对应的成员，无法指派");
-                    return;
+                    return false;
                 }
             }
         } else {
@@ -1499,31 +1687,39 @@ impl Workbench {
             Ok(issue) => {
                 self.reset_detail_drafts();
                 self.selected = Some(issue.id);
-                self.composing = false;
+                self.composing = keep_open;
                 let dispatched = self.claim_now(issue.id);
                 self.say(if dispatched {
                     format!("已创建 #{}，已派给负责人", issue.number)
                 } else {
                     format!("已创建 #{}", issue.number)
                 });
+                // 输入框整个丢掉，下次渲染重建一个空的
+                self.new_title = None;
+                self.new_body = None;
+                self.new_due = None;
+                self.new_estimate = None;
+                self.new_parent = None;
+                self.new_stage = None;
+                self.pending_parent_key = None;
+                self.new_properties.clear();
+                if !keep_open {
+                    self.new_priority = IssuePriority::None;
+                    self.new_project = None;
+                    self.new_state = None;
+                    self.new_assignee = None;
+                    self.new_agent = None;
+                    self.new_labels.clear();
+                    self.new_squad = None;
+                }
+                self.reload();
+                true
             }
-            Err(e) => self.say(format!("创建失败：{e}")),
+            Err(e) => {
+                self.say(format!("创建失败：{e}"));
+                false
+            }
         }
-        // 输入框整个丢掉，下次渲染重建一个空的
-        self.new_title = None;
-        self.new_body = None;
-        self.new_due = None;
-        self.new_estimate = None;
-        self.new_parent = None;
-        self.new_stage = None;
-        self.pending_parent_key = None;
-        self.new_priority = IssuePriority::None;
-        self.new_project = None;
-        self.new_assignee = None;
-        self.new_agent = None;
-        self.new_labels.clear();
-        self.new_squad = None;
-        self.reload();
     }
 
     fn open_thread(&mut self, id: ChatThreadId, cx: &mut Context<Self>) {
@@ -4754,6 +4950,7 @@ impl Workbench {
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_inputs(window, cx);
+        self.ensure_compose_property_inputs(window, cx);
         self.ensure_manage_inputs(window, cx);
         if let Some(text) = self.pending_search.take()
             && let Some(input) = self.search_box.clone()

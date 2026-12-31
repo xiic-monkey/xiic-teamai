@@ -2241,6 +2241,64 @@ fn 任务创建支持完整字段() {
 }
 
 #[test]
+fn 任务创建支持自动标题状态与属性() {
+    let (_team, server) = fixture("issue-create-experience");
+    let prop = call(
+        &server,
+        "teamai_property_create",
+        json!({
+            "name": "严重度",
+            "type": "select",
+            "options": ["Critical", "Major"]
+        }),
+    );
+    assert_eq!(prop["isError"], false, "{}", text_of(&prop));
+    let prop: Value = serde_json::from_str(&text_of(&prop)).unwrap();
+    let prop_id = prop["id"].as_str().unwrap().to_string();
+
+    let auto = call(
+        &server,
+        "teamai_issue_create",
+        json!({"body": "自动标题任务"}),
+    );
+    assert_eq!(auto["isError"], false, "{}", text_of(&auto));
+    let auto: Value = serde_json::from_str(&text_of(&auto)).unwrap();
+    assert_eq!(auto["title"], "自动标题任务");
+    assert_eq!(auto["created"], "MAIN-1");
+
+    let created = call(
+        &server,
+        "teamai_issue_create",
+        json!({
+            "body": "## 详细标题\n\n正文保留",
+            "state": "in_progress",
+            "properties": {"严重度": "Major"}
+        }),
+    );
+    assert_eq!(created["isError"], false, "{}", text_of(&created));
+    let created: Value = serde_json::from_str(&text_of(&created)).unwrap();
+    assert_eq!(created["title"], "详细标题");
+    assert_eq!(created["created"], "MAIN-2");
+    assert_eq!(created["property_count"], 1);
+
+    let fetched = call(&server, "teamai_issue_get", json!({"key": "MAIN-2"}));
+    let fetched: Value = serde_json::from_str(&text_of(&fetched)).unwrap();
+    assert_eq!(fetched["category"], "in_progress");
+    assert_eq!(fetched["properties"]["严重度"], "Major");
+    assert!(!prop_id.is_empty());
+
+    let bad = call(
+        &server,
+        "teamai_issue_create",
+        json!({"title": "坏属性", "properties": {"严重度": "不存在"}}),
+    );
+    assert_eq!(bad["isError"], true, "无效属性值应拒绝创建");
+
+    let no_title = call(&server, "teamai_issue_create", json!({}));
+    assert_eq!(no_title["isError"], true, "标题和描述都为空应报错");
+}
+
+#[test]
 fn 任务阶段工具支持创建修改分组与隐式阻塞() {
     let (_team, server) = fixture("issue-stage");
     let parent = call(&server, "teamai_issue_create", json!({"title": "父任务"}));

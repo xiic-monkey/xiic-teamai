@@ -995,6 +995,40 @@ fn drive(backend: &Backend) -> (Vec<Run>, Vec<String>) {
     take(backend, &["issue", "unsubscribe", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "subscribers", "1"], &mut runs, &mut ids);
     take(backend, &["issue", "subscribe", "1"], &mut runs, &mut ids);
+    // 任务创建体验：标题可省略，创建时可指定状态与自定义属性
+    take(
+        backend,
+        &["issue", "new", "--body", "自动标题建任务"],
+        &mut runs,
+        &mut ids,
+    );
+    let created = backend.run(&[
+        "issue",
+        "new",
+        "创建即写属性",
+        "--body",
+        "创建时写入",
+        "--state",
+        "in_progress",
+        "--property",
+        "严重度=Major",
+        "--property",
+        "备注=创建即写",
+    ]);
+    let created_key = created
+        .output
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .to_string();
+    runs.push(created);
+    take(
+        backend,
+        &["issue", "show", created_key.as_str()],
+        &mut runs,
+        &mut ids,
+    );
 
     (runs, ids)
 }

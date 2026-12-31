@@ -906,15 +906,23 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
 
     match sub {
         "new" => {
-            let title = args.pos(0).ok_or(
-                "用法：teamai issue new <标题> [--body 正文] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]",
-            )?;
+            let usage = "用法：teamai issue new [标题] [--body 正文] [--project 短码] [--state 列名|类别|编号] [--squad 小队] [--priority high] [--assignee 名字|none] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签] [--property 属性=值]";
+            let title = args.pos(0).unwrap_or_default();
+            let body_flag = args.opt("--body");
+            if title.trim().is_empty()
+                && !body_flag.as_deref().is_some_and(|body| !body.trim().is_empty())
+            {
+                return Err(usage.into());
+            }
             let mut new = NewIssue::new(title);
-            if let Some(body) = args.opt("--body") {
+            if let Some(body) = body_flag {
                 new.body = body;
             }
             if let Some(key) = args.opt("--project") {
                 new.project_id = Some(backend::find_project(ctx, &key)?.id);
+            }
+            if let Some(state) = args.opt("--state") {
+                new.state_id = Some(resolve_state_id(ctx, &state)?);
             }
             if let Some(squad) = args.opt("--squad") {
                 new.squad_id = Some(backend::find_squad(ctx, &squad)?.id);
@@ -923,7 +931,11 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 new.priority = parse_priority(&p)?;
             }
             if let Some(name) = args.opt("--assignee") {
-                new.assignee = Some(backend::find_member(ctx, &name)?.id);
+                new.assignee = if name == "none" || name == "-" || name == "unassigned" {
+                    None
+                } else {
+                    Some(backend::find_member(ctx, &name)?.id)
+                };
             }
             if let Some(parent) = args.opt("--parent") {
                 new.parent = Some(backend::find_issue(ctx, &parent)?.id);
@@ -955,6 +967,14 @@ fn cmd_issue(ctx: &Ctx, rt: &tokio::runtime::Runtime, raw: &[String]) -> CliResu
                 for name in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     new.labels.push(backend::find_label(ctx, name)?.id);
                 }
+            }
+            for raw in args.opts("--property") {
+                let (name, value_raw) = raw
+                    .split_once('=')
+                    .ok_or("--property 格式应为 属性=值")?;
+                let prop = backend::find_property(ctx, name.trim())?;
+                let value = parse_issue_property_arg(&prop, value_raw)?;
+                new.properties.insert(prop.id, value);
             }
             let issue = ctx.create_issue(new)?;
             let lookup = ctx.lookup()?;
@@ -4355,7 +4375,8 @@ fn print_help() {
   ws rm <slug|编号>               删除非当前工作区（至少保留一个）
   ws edit <slug|编号> [--name 名字] [--slug 短名]
                                   修改工作区名字/短名（当前工作区立即生效）
-  issue new <标题> [--body B] [--project 短码] [--squad 小队] [--priority high] [--assignee 名字] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签]
+  issue new [标题] [--body B] [--project 短码] [--state 列名|类别|编号] [--squad 小队] [--priority high] [--assignee 名字|none] [--parent KEY] [--stage N] [--due YYYY-MM-DD] [--estimate N] [--label 标签,标签] [--property 属性=值]
+                                  标题可省略，由描述自动生成；--property 可重复
   issue ls [--view 视图id|名字|内置视图] [--open] [--overdue] [--blocked] [--unlabeled] [--no-due] [--no-estimate] [--due-before YYYY-MM-DD] [--due-after YYYY-MM-DD] [--created-before T] [--created-after T] [--updated-before T] [--updated-after T] [--state 列名|类别] [--search 关键词] [--project 短码|none] [--squad 小队|none] [--assignee 名字|none] [--creator 名字|我] [--parent KEY|none] [--priority P] [--label 标签,标签] [--property 属性=值] [--sort board|priority|due|created|updated|property:<属性>] [--limit N] [--offset N]
   issue show <KEY>
   issue edit <KEY> [--title 标题] [--body 正文] [--priority P] [--due YYYY-MM-DD|none] [--estimate N|none] [--stage N|none]

@@ -286,7 +286,7 @@ impl Workbench {
                 div()
                     .text_xs()
                     .text_color(p.text_3)
-                    .child("一句话说清要做什么；背景与验收标准可以后补。"),
+                    .child("写清要做什么即可；标题可留空，由描述自动生成。"),
             );
 
         if let Some(state) = self.new_title.clone() {
@@ -413,17 +413,93 @@ impl Workbench {
                         .text_color(if on { p.accent } else { p.text_2 })
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _e, _w, cx| {
-                            this.new_project = if this.new_project == Some(id) {
+                            let next = if this.new_project == Some(id) {
                                 None
                             } else {
                                 Some(id)
                             };
+                            this.select_new_project(next);
                             cx.notify();
                         }))
                         .child(project.key.clone()),
                 );
             }
             body = body.child(field_label("项目", p)).child(row);
+        }
+
+        // ---- 状态列（随项目工作流变化）
+        let compose_states = self.compose_states();
+        let mut state_row = div().flex().flex_wrap().items_center().gap(px(ui::SP_2));
+        {
+            let on = self.new_state.is_none();
+            state_row = state_row.child(
+                div()
+                    .id(ElementId::from("new-state-default"))
+                    .px(px(ui::SP_3))
+                    .py(px(3.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on { p.accent } else { p.line })
+                    .bg(if on { p.accent_soft } else { p.panel_2 })
+                    .text_xs()
+                    .text_color(if on { p.accent } else { p.text_2 })
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.new_state = None;
+                        cx.notify();
+                    }))
+                    .child("默认"),
+            );
+        }
+        for state in compose_states {
+            let id = state.id;
+            let on = self.new_state == Some(id);
+            let color = state_color(&state, p);
+            state_row = state_row.child(
+                div()
+                    .id(ElementId::from(format!("new-state-{}", id)))
+                    .px(px(ui::SP_3))
+                    .py(px(3.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if on { color } else { p.line })
+                    .bg(if on { color.alpha(0.14) } else { p.panel_2 })
+                    .text_xs()
+                    .text_color(if on { color } else { p.text_2 })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.new_state = if this.new_state == Some(id) {
+                            None
+                        } else {
+                            Some(id)
+                        };
+                        cx.notify();
+                    }))
+                    .child(state.name.clone()),
+            );
+        }
+        body = body.child(field_label("状态列", p)).child(state_row);
+
+        // ---- 自定义属性（按属性定义惰性创建输入框）
+        for prop in self.properties.clone() {
+            if prop.archived {
+                continue;
+            }
+            let Some(input) = self.new_properties.get(&prop.id).cloned() else {
+                continue;
+            };
+            body = body.child(field_label(&prop.name, p)).child(
+                div()
+                    .h(px(ui::INPUT_H))
+                    .flex()
+                    .items_center()
+                    .px(px(ui::SP_3))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.panel_2)
+                    .child(TextInput::new(&input).w_full()),
+            );
         }
 
         // ---- 负责人（人）
@@ -596,6 +672,11 @@ impl Workbench {
                         Button::new("compose-cancel")
                             .label("取消")
                             .on_click(cx.listener(|this, _e, _w, cx| this.close_compose(cx))),
+                    )
+                    .child(
+                        Button::new("compose-submit-continue")
+                            .label("创建并继续")
+                            .on_click(cx.listener(|this, _e, _w, cx| this.submit_new_continue(cx))),
                     )
                     .child(
                         Button::new("compose-submit")
@@ -2518,7 +2599,7 @@ impl Workbench {
             _ => "assignee",
         };
         let groups = self.grouped_issues(items, lane_grouping);
-        let states = self.states.clone();
+        let states = self.board_states();
         let mut lanes: Vec<gpui_kit::AnyElement> = Vec::new();
         for (lane, issues) in groups {
             let mut columns: Vec<gpui_kit::AnyElement> = Vec::new();
@@ -2617,7 +2698,7 @@ impl Workbench {
     }
 
     fn render_board(&mut self, p: &Palette, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let states = self.states.clone();
+        let states = self.board_states();
         let mut columns: Vec<gpui_kit::AnyElement> = Vec::new();
 
         for state in &states {
@@ -2685,6 +2766,17 @@ impl Workbench {
                                     .child(state.name.clone()),
                             )
                             .child(div().flex_1())
+                            .child(
+                                Button::new(ElementId::from(format!(
+                                    "new-issue-in-{}",
+                                    state_id
+                                )))
+                                .compact()
+                                .label("＋")
+                                .on_click(cx.listener(move |this, _e, _w, cx| {
+                                    this.open_compose_in_state(state_id, cx);
+                                })),
+                            )
                             .child(
                                 div()
                                     .text_xs()

@@ -3916,7 +3916,7 @@ impl McpServer {
         let title = args
             .get("title")
             .and_then(Value::as_str)
-            .ok_or("必须给 title")?;
+            .unwrap_or("");
         let mut new = NewIssue::new(title);
         if let Some(body) = args.get("body").and_then(Value::as_str) {
             new.body = body.to_string();
@@ -3924,13 +3924,17 @@ impl McpServer {
         if let Some(p) = args.get("priority").and_then(Value::as_str) {
             new.priority = parse_priority(p)?;
         }
-        if let Some(name) = args.get("assignee").and_then(Value::as_str) {
-            let members = self.team.members().map_err(|e| e.to_string())?;
-            let member = members
-                .iter()
-                .find(|m| m.name == name)
-                .ok_or_else(|| format!("找不到成员 {name}"))?;
-            new.assignee = Some(member.id);
+        if let Some(name) = args
+            .get("assignee")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if matches!(name, "none" | "-" | "unassigned") {
+                new.assignee = None;
+            } else {
+                new.assignee = Some(self.find_member(name)?.id);
+            }
         }
         if let Some(parent) = args
             .get("parent")
@@ -3995,11 +3999,7 @@ impl McpServer {
             new.squad_id = Some(self.find_squad(name)?.id);
         }
         if let Some(project) = args.get("project").and_then(Value::as_str) {
-            let projects = self.team.projects().map_err(|e| e.to_string())?;
-            let found = projects
-                .iter()
-                .find(|p| p.key.eq_ignore_ascii_case(project) || p.name == project)
-                .ok_or_else(|| format!("找不到项目 {project}"))?;
+            let found = self.find_project(project)?;
             new.project_id = Some(found.id);
         } else if let Some(first) = self
             .team
@@ -4010,8 +4010,16 @@ impl McpServer {
         {
             new.project_id = Some(first.id);
         }
+        if let Some(state) = args
+            .get("state")
+            .or_else(|| args.get("state_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            new.state_id = Some(self.resolve_state(state)?.id);
+        }
 
-        let mut property_assignments = Vec::new();
         if let Some(raw) = args.get("properties") {
             let object = json_object_arg(raw, "properties")?;
             for (name, value) in object {
@@ -4019,23 +4027,10 @@ impl McpServer {
                     .team
                     .property_by_ref(&name)
                     .map_err(|e| e.to_string())?;
-                if prop.archived {
-                    return Err(format!("属性「{}」已归档，不能再接收新值", prop.name));
-                }
-                let value = self
-                    .team
-                    .normalize_issue_property_value(&prop, value)
-                    .map_err(|e| e.to_string())?;
-                property_assignments.push((prop.id, value));
+                new.properties.insert(prop.id, value);
             }
         }
-        let mut issue = self.team.create_issue(new).map_err(|e| e.to_string())?;
-        for (property, value) in property_assignments {
-            issue = self
-                .team
-                .set_issue_property(issue.id, property, value)
-                .map_err(|e| e.to_string())?;
-        }
+        let issue = self.team.create_issue(new).map_err(|e| e.to_string())?;
         let key = self.key_of(issue.project_id, issue.number);
         let members = self.team.members().map_err(|e| e.to_string())?;
         let assignee = issue
@@ -5415,14 +5410,15 @@ fn tool_list() -> Value {
         },
         {
             "name": "teamai_issue_create",
-            "description": "新建任务。会把活记到看板上；指定 squad 且不指定 assignee 时负责人默认归队长，队长是智能体则会被自动派活。",
+            "description": "新建任务。会把活记到看板上；指定 squad 且不指定 assignee 时负责人默认归队长，队长是智能体则会被自动派活。标题可省略，由描述自动生成。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "一句话说清要做什么"},
-                    "body": {"type": "string", "description": "背景、验收标准"},
+                    "title": {"type": "string", "description": "一句话说清要做什么；省略时从 body 自动生成"},
+                    "body": {"type": "string", "description": "背景、验收标准；单行短文本可作为标题"},
                     "priority": {"type": "string", "description": "urgent/high/medium/low/none"},
                     "project": {"type": "string", "description": "项目短码，不填就用默认项目"},
+                    "state": {"type": "string", "description": "状态列名字、类别或编号；受项目工作流约束，不填落到 Todo"},
                     "squad": {"type": "string", "description": "小队名，不填就不挂小队"},
                     "assignee": {"type": "string", "description": "负责人名字（成员或智能体），不填就按小队队长规则"},
                     "parent": {"type": "string", "description": "父任务 KEY，可选"},
@@ -5432,8 +5428,7 @@ fn tool_list() -> Value {
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "标签名字或编号列表"},
                     "label": {"type": "string", "description": "单个标签名字或编号（也可用 labels）"},
                     "properties": {"type": ["object", "string"], "description": "创建时顺便设置的自定义属性：{属性名或编号: 值}；成员/选项可用名字"}
-                },
-                "required": ["title"]
+                }
             }
         },
         {

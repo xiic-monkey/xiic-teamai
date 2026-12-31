@@ -33,6 +33,7 @@
 | 工作区与成员 | 多工作区隔离；成员、邀请、角色（owner / admin / member / viewer）与个人令牌 |
 | 任务看板与状态机 | 五种布局（看板/列表/表格/甘特/泳道）、状态机流转、筛选排序分页、复制克隆、子任务阶段、逾期提醒 |
 | 状态库与项目工作流 | 状态列可新建/删除并自定义颜色；项目可配置专属状态列顺序，任务创建、流转、批量编辑按项目工作流校验，跨项目自动映射同类别状态 |
+| 任务创建体验 | 标题可留空由描述自动生成；创建时一次填好状态、自定义属性、项目、负责人、标签、截止与阶段；失败保留草稿，支持「创建并继续」与看板列头按列新建 |
 | 任务自定义属性 | 11 种类型的自定义字段，可筛选、排序、按值过滤 |
 | 保存视图与多布局 | 把筛选、排序、布局存成视图，私有或共享，带乐观锁 |
 | 批量编辑与撤销 | 一次改多个任务的状态/优先级/负责人/项目/小队/阶段/标签；快照可撤销，后续字段被改则拒绝覆盖 |
@@ -119,6 +120,8 @@ teamai workspace new "二队" --slug team-b
 teamai workspace edit team-b --name "二队" --slug team-b2
 teamai --workspace team-b2 issue ls
 teamai issue new "修登录超时" --body "复现步骤..." --priority high --due 2026-12-31 --estimate 3 --parent MAIN-1 --stage 1 --label 紧急
+teamai issue new --body "发现登录校验缺陷"           # 标题可省略，由描述自动生成
+teamai issue new "带状态和属性" --state in_progress --property 严重度=Critical --property 备注=创建即写
 teamai issue ls [--open] [--search 登录] [--project MAIN] [--squad 后端组] [--assignee 小王|none] [--priority high] [--label 紧急]
 teamai issue show 1
 teamai logs 1 --run <运行id>    # 看指定历史运行日志；省略 --run 看最近一次；可加 --kind text,tool,error 过滤

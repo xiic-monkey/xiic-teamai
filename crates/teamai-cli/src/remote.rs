@@ -1499,6 +1499,11 @@ impl Remote {
     }
 
     pub fn create_issue(&self, new: &NewIssue) -> CliResult<Issue> {
+        let properties: serde_json::Map<String, Value> = new
+            .properties
+            .iter()
+            .map(|(id, value)| (id.to_string(), value.clone()))
+            .collect();
         let body = json!({
             "title": new.title,
             "body": new.body,
@@ -1512,6 +1517,7 @@ impl Remote {
             "due_at": new.due_at,
             "estimate": new.estimate,
             "stage": new.stage,
+            "properties": Value::Object(properties),
         });
         self.block(self.post("/api/issues", body))
     }

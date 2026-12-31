@@ -11,9 +11,10 @@ use teamai_core::ids::*;
 use teamai_core::issue::{
     Activity, ActivityKind, Comment, Issue, IssuePriority, Label,
 };
+use teamai_core::property::MAX_PROPERTY_BAG_BYTES;
 use teamai_core::workflow::StateCategory;
 
-/// 建任务的入参。除标题外都可省。
+/// 建任务的入参。标题可留空由描述自动生成；标题与描述不能同时为空。
 #[derive(Debug, Clone, Default)]
 pub struct NewIssue {
     pub title: String,
@@ -30,6 +31,8 @@ pub struct NewIssue {
     pub estimate: Option<i32>,
     /// 子任务阶段（1 起）；顶层任务上的值无实际作用。
     pub stage: Option<i32>,
+    /// 创建时直接写入的自定义属性值（未规范化的原始输入）。
+    pub properties: std::collections::BTreeMap<IssuePropertyId, serde_json::Value>,
 }
 
 impl NewIssue {
@@ -76,6 +79,7 @@ impl Team {
     // ------------------------------------------------------------ 创建
 
     pub fn create_issue(&self, new: NewIssue) -> ServiceResult<Issue> {
+        let (title, body) = Self::new_issue_title_and_body(&new.title, &new.body)?;
         if let Some(p) = new.project_id {
             let _ = self.project(p)?;
         }
@@ -106,10 +110,10 @@ impl Team {
             self.workspace().id,
             new.project_id,
             0,
-            new.title,
+            title,
             state_id,
         );
-        issue.body = new.body;
+        issue.body = body;
         issue.priority = new.priority;
         issue.assignee = assignee;
         issue.creator = Some(self.me().id);
@@ -119,6 +123,29 @@ impl Team {
         issue.due_at = new.due_at;
         issue.estimate = new.estimate;
         issue.stage = new.stage;
+        if !new.properties.is_empty() {
+            let mut bag = std::collections::BTreeMap::new();
+            for (property_id, raw) in new.properties {
+                let prop = self.property(property_id)?;
+                if prop.archived {
+                    return Err(ServiceError::invalid(format!(
+                        "属性「{}」已归档，不能再接收新值",
+                        prop.name
+                    )));
+                }
+                let value = self.normalize_issue_property_value(&prop, raw)?;
+                bag.insert(property_id, value);
+            }
+            let size = serde_json::to_vec(&bag)
+                .map_err(|e| ServiceError::invalid(format!("序列化属性值失败：{e}")))?
+                .len();
+            if size > MAX_PROPERTY_BAG_BYTES {
+                return Err(ServiceError::invalid(
+                    "这条任务的自定义属性总值超过 16KB 上限",
+                ));
+            }
+            issue.properties = bag;
+        }
         issue.validate()?;
         if let Some(parent) = issue.parent {
             self.validate_parent(None, parent)?;
@@ -158,6 +185,50 @@ impl Team {
             )?;
         }
         Ok(issue)
+    }
+
+    fn new_issue_title_and_body(
+        title: &str,
+        body: &str,
+    ) -> ServiceResult<(String, String)> {
+        if !title.trim().is_empty() {
+            return Ok((title.to_string(), body.to_string()));
+        }
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            return Err(ServiceError::invalid(
+                "任务标题不能为空；也可以填写描述来自动生成标题",
+            ));
+        }
+        let single_line = !trimmed.contains('\n');
+        let plain = single_line
+            && trimmed.chars().count() <= 60
+            && !trimmed.contains("http://")
+            && !trimmed.contains("https://")
+            && !trimmed.contains('@')
+            && !trimmed.contains('#')
+            && !trimmed.contains('`')
+            && !trimmed.starts_with('-')
+            && !trimmed.starts_with('*')
+            && !trimmed.starts_with('>')
+            && !trimmed.starts_with("1.")
+            && !trimmed.starts_with("1)");
+        if plain {
+            return Ok((trimmed.to_string(), String::new()));
+        }
+        let first_line = trimmed
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or(trimmed);
+        let clean = strip_title_prefix(first_line);
+        let clean = if clean.is_empty() { first_line } else { clean };
+        let mut title: String = clean.chars().take(80).collect();
+        if clean.chars().count() > 80 {
+            title = clean.chars().take(79).collect::<String>();
+            title.push('…');
+        }
+        Ok((title, body.to_string()))
     }
 
     // ------------------------------------------------------------ 字段
@@ -957,4 +1028,21 @@ impl Team {
         }
         Ok(())
     }
+}
+
+/// 从描述第一行提取标题：去掉常见 Markdown 前缀与有序列表编号。
+fn strip_title_prefix(line: &str) -> &str {
+    let trimmed = line.trim_start();
+    if let Some(pos) = trimmed.find(['.', ')']) {
+        let prefix = &trimmed[..pos];
+        if pos > 0
+            && pos <= 3
+            && prefix.chars().all(|c| c.is_ascii_digit())
+        {
+            return trimmed[pos + 1..].trim_start();
+        }
+    }
+    trimmed
+        .trim_start_matches(|c: char| matches!(c, '#' | '>' | '*' | '-' | '+') || c.is_whitespace())
+        .trim()
 }

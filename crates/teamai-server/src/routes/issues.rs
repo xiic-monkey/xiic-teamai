@@ -367,6 +367,7 @@ pub async fn by_key(
 
 #[derive(Debug, Deserialize)]
 pub struct CreateIssue {
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub body: String,
@@ -383,6 +384,9 @@ pub struct CreateIssue {
     pub estimate: Option<i32>,
     /// 子任务阶段（1 起）；不传为未分组。
     pub stage: Option<i32>,
+    /// 创建时同时设置的自定义属性：{属性名或编号: 值}。
+    #[serde(default)]
+    pub properties: std::collections::BTreeMap<String, Value>,
 }
 
 pub async fn create(
@@ -429,6 +433,10 @@ pub async fn create(
     new.due_at = req.due_at;
     new.estimate = req.estimate;
     new.stage = req.stage;
+    for (name, value) in req.properties {
+        let prop = st.team.property_by_ref(&name)?;
+        new.properties.insert(prop.id, value);
+    }
 
     let issue = st.team.create_issue(new)?;
     Ok((StatusCode::CREATED, Json(issue)))
